@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic AI Context Judgment Output Contract",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "uncertainties"],
+  "properties": {
+    "case_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Fixed or dev case identifier, e.g., C01, C02, C03, P01"
+    },
+    "result": {
+      "type": "object",
+      "required": ["candidates", "summary"],
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "candidate_id",
+              "observed_features",
+              "verdict",
+              "contextual_function",
+              "traceable_evidence",
+              "handling_direction",
+              "boundary_protection"
+            ],
+            "properties": {
+              "candidate_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "observed_features": {
+                "type": "string",
+                "minLength": 4
+              },
+              "surface_trigger_note": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": "string",
+                "enum": ["应修改", "应保留"]
+              },
+              "contextual_function": {
+                "type": "string",
+                "minLength": 4
+              },
+              "traceable_evidence": {
+                "type": "object",
+                "required": ["location", "quote", "context_link"],
+                "properties": {
+                  "location": { "type": "string", "minLength": 2 },
+                  "quote": { "type": "string", "minLength": 2 },
+                  "context_link": { "type": "string", "minLength": 2 }
+                }
+              },
+              "handling_direction": {
+                "type": "string",
+                "minLength": 6
+              },
+              "boundary_protection": {
+                "type": "object",
+                "properties": {
+                  "clean_only": { "type": "string" },
+                  "must_preserve": { "type": "string" },
+                  "protected_function": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "required": ["total_candidates", "revise_count", "keep_count", "scope_respected"],
+          "properties": {
+            "total_candidates": { "type": "integer", "minimum": 0 },
+            "revise_count": { "type": "integer", "minimum": 0 },
+            "keep_count": { "type": "integer", "minimum": 0 },
+            "scope_respected": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["source_file", "extractor_version", "candidate_index"],
+      "properties": {
+        "source_file": { "type": "string" },
+        "source_sha256": { "type": "string" },
+        "sha256_matched": { "type": ["boolean", "null"] },
+        "extractor_version": { "type": "string" },
+        "reproducibility": {
+          "type": "object",
+          "properties": {
+            "skill_name": { "type": "string" },
+            "python_version": { "type": "string" },
+            "model": { "type": "string" },
+            "random_setting": { "type": "string" },
+            "synthetic_example": { "type": "boolean" }
+          }
+        },
+        "candidate_index": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["candidate_id", "location", "verdict"],
+            "properties": {
+              "candidate_id": { "type": "string" },
+              "location": { "type": "string" },
+              "verdict": { "type": "string", "enum": ["应修改", "应保留"] }
+            }
+          }
+        }
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": ["成功", "部分完成", "无法判断", "失败"]
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

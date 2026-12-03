@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic AI Context Judgment Runtime Configuration",
+  "type": "object",
+  "properties": {
+    "genre": {
+      "type": "string",
+      "enum": [
+        "general_academic",
+        "medical_review",
+        "ecology_paper",
+        "sociology_proposal",
+        "cs_proposal"
+      ],
+      "default": "general_academic"
+    },
+    "language": {
+      "type": "string",
+      "enum": ["zh", "en", "bilingual"],
+      "default": "zh"
+    },
+    "author_scope": {
+      "type": "string",
+      "default": "only_flagged_candidates",
+      "description": "Author-defined editing boundary; defaults to flagged candidates only."
+    },
+    "locked_ranges": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "Paragraph or section identifiers explicitly locked against edits."
+    },
+    "context_window": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 2
+    },
+    "strict_binary": {
+      "type": "boolean",
+      "default": true
+    },
+    "require_quote_verification": {
+      "type": "boolean",
+      "default": true
+    }
+  }
+}

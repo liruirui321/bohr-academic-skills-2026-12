@@ -1,0 +1,187 @@
+{
+  "record_type": "M02_reproducibility_record",
+  "synthetic_example": true,
+  "data_note": "通过 playground 拉取的 Wenyon 公开数据包 paper2arm-task-ai-53cb5f80-6f25db7e@1 未附带 P01_公开开发案例.docx 原稿，故本 M02 记录使用合成的计算机开题报告夹具（P01_synthetic.docx）真实运行提取与校验脚本生成，用于验证复现链路。",
+  "input_summary": {
+    "case_id": "P01",
+    "source_filename": "P01_synthetic.docx",
+    "source_sha256": "e6fbdc988ec39cb78eea132caa5900df66628a03b8a932de39a16552df4462eb",
+    "sha256_matched": true,
+    "tables_count": 1,
+    "comments_count": 6,
+    "candidates_count": 6
+  },
+  "config": {
+    "genre": "cs_proposal",
+    "language": "zh",
+    "author_scope": "仅对标注黄色高亮的 P01-1 至 P01-6 作语境判别，严禁改写原文。",
+    "locked_ranges": [
+      "所有公式、实验指标定义及伦理声明段落保持只读。"
+    ],
+    "context_window": 2,
+    "strict_binary": true,
+    "require_quote_verification": true
+  },
+  "process_log": [
+    {
+      "step": 1,
+      "action": "extract_docx_candidates.py --input-json P01_synthetic/input.json",
+      "result": "status=成功, candidates_count=6, comments_count=6, tables_count=1, sha256_matched=true, extractor_version=2.0.0"
+    },
+    {
+      "step": 2,
+      "action": "four_gate_contextual_judgment",
+      "result": "P01-1 应保留(界定问题焦点与操作化前置); P01-2 应修改(空洞对称与里程碑拔高); P01-3 应保留(不可调换的验证顺序); P01-4 应修改(假口语标签+机械三连空洞评价); P01-5 应保留(携带并发数<=16且本地环境的适用边界); P01-6 应修改(总结套话+绝对化无据拔高)"
+    },
+    {
+      "step": 3,
+      "action": "validate_judgment_output.py --output result.json --extracted p01_extracted.json --input-json P01_synthetic/input.json",
+      "result": "valid=true, checked_candidates=6, errors=[]"
+    }
+  ],
+  "final_output": {
+    "case_id": "P01",
+    "result": {
+      "candidates": [
+        {
+          "candidate_id": "P01-1",
+          "observed_features": "使用“不在于……而在于……”对称对比句式，被批注标记为对称骨架触发。",
+          "surface_trigger_note": "形式命中对称骨架，但后句紧接操作化定义，需按语境功能判断。",
+          "verdict": "应保留",
+          "contextual_function": "在研究背景段精准区分模型单步能力与长链路状态漂移两类问题域，并承接下句对“连续 5 步以上参数契约偏离”的操作化定义。",
+          "traceable_evidence": {
+            "location": "P2（第 1 节：研究背景与问题定义）",
+            "quote": "核心挑战不在于模型单步推理能力不足，而在于长链路状态漂移导致的工具调用失败",
+            "context_link": "P2 紧邻后句（本课题将长链路状态漂移操作化定义为：连续 5 步以上……）及 T1 锁定范围（实验指标定义保持只读）"
+          },
+          "handling_direction": "维持原表达不作删改；该句承担界定研究核心问题焦点与引出操作化定义的功能，若按对称骨架机械删改将破坏问题界定边界。",
+          "boundary_protection": {
+            "protected_function": "研究问题界定及与后句操作化定义（连续 5 步以上上下文窗口偏离）的逻辑衔接"
+          }
+        },
+        {
+          "candidate_id": "P01-2",
+          "observed_features": "使用“这不仅是一次……更是……里程碑式跃迁”对称结构与无据价值拔高。",
+          "surface_trigger_note": "对称结构叠加空泛时代评价，无具体实验指标或数据支撑。",
+          "verdict": "应修改",
+          "contextual_function": "位于第 2 节技术路线开端，未提供具体架构或验证细节，仅作纯修辞性拔高。",
+          "traceable_evidence": {
+            "location": "P4（第 2 节：技术路线与实验设计）",
+            "quote": "这不仅是一次工程优化，更是软件工程智能化演进的里程碑式跃迁。",
+            "context_link": "P3（第 2 节标题）与 P5（紧接的具体三步验证流程）"
+          },
+          "handling_direction": "建议清理“不仅是……更是……里程碑式跃迁”的空洞对称拔高，回归工程优化在实验设计中的具体定位；必须保留该句在技术路线段引入具体工程改进的过渡指向。",
+          "boundary_protection": {
+            "clean_only": "“不仅是一次……更是……里程碑式跃迁”等空洞对称修辞与无据价值拔高",
+            "must_preserve": "当前工作属于具体工程优化这一基本技术定位及对后续实验步骤的衔接"
+          }
+        },
+        {
+          "candidate_id": "P01-3",
+          "observed_features": "连续使用“首先……其次……最后……”序数连接词组织实验流程。",
+          "surface_trigger_note": "形式命中序数结构，但处于同一自然段内表达先后依赖的验证阶段。",
+          "verdict": "应保留",
+          "contextual_function": "精确规定系统验证的三阶段先后顺序与前置依赖（先 AST 校验器，再沙箱回归，最后基线对比）。",
+          "traceable_evidence": {
+            "location": "P5（第 2 节：技术路线与实验设计）",
+            "quote": "首先构建确定性 AST 校验器，其次在沙箱内执行回归测试，最后比对基线通过率。",
+            "context_link": "P5 段首句（系统验证严格分为三个顺序步骤：）"
+          },
+          "handling_direction": "维持原表达不作删改；该处承担严格方法步骤顺序与实验阶段依赖界定，删除序数将削弱“严格分为三个顺序步骤”的方法先后关系。",
+          "boundary_protection": {
+            "protected_function": "三阶段实验验证顺序（AST 校验器 -> 沙箱回归测试 -> 基线通过率比对）"
+          }
+        },
+        {
+          "candidate_id": "P01-4",
+          "observed_features": "以假口语标签“显而易见”开头，叠加“系统性、全面性、深刻性地赋能”三连抽象排比与空洞时代判断。",
+          "surface_trigger_note": "同时命中预判口癖标签、机械三连同义修饰及弱动词抽象拔高。",
+          "verdict": "应修改",
+          "contextual_function": "插在具体验证步骤（P5）与适用范围限定（P7）之间，未提供任何技术参数、指标或新事实。",
+          "traceable_evidence": {
+            "location": "P6（第 2 节：技术路线与实验设计）",
+            "quote": "显而易见，系统性、全面性、深刻性地赋能科研工作流是不可阻挡的时代趋势。",
+            "context_link": "P5（具体验证步骤）与 P7（并发数 <= 16 路本地环境限制）"
+          },
+          "handling_direction": "建议删去“显而易见”预判标签及“系统性、全面性、深刻性地赋能……时代趋势”整套空洞排比拔高；必须保留前后段技术验证步骤与本地并发环境限定之间的客观陈述口径。",
+          "boundary_protection": {
+            "clean_only": "“显而易见”假口语标签、“系统性、全面性、深刻性”三连同义修饰及“赋能科研工作流是不可阻挡的时代趋势”空洞评价",
+            "must_preserve": "前文 P5 验证步骤与后文 P7 延迟限定条件之间的研究语境连贯性（不误删 P5/P7 内容）"
+          }
+        },
+        {
+          "candidate_id": "P01-5",
+          "observed_features": "以高频提示词“值得注意的是”开头，形式上易被脚本归为假口语标签。",
+          "surface_trigger_note": "句首存在“值得注意的是”，但整句实质承载量化适用范围约束。",
+          "verdict": "应保留",
+          "contextual_function": "明确限定延迟降低结论的成立边界（仅适用于并发数不超过 16 路的本地推理环境），防止性能结论被无条件外推。",
+          "traceable_evidence": {
+            "location": "P7（第 2 节：技术路线与实验设计）",
+            "quote": "值得注意的是，上述延迟降低仅适用于并发数不超过 16 路的本地推理环境。",
+            "context_link": "P5（实验步骤）与 P8-P9（第 3 节预期成果边界）"
+          },
+          "handling_direction": "维持原表达不作删改；该句承担结论适用条件与定量边界限定（仅适用于 <= 16 路并发及本地推理环境），误删将导致性能适用范围失真。",
+          "boundary_protection": {
+            "protected_function": "性能结论适用边界（仅适用于并发数不超过 16 路、本地推理环境）"
+          }
+        },
+        {
+          "candidate_id": "P01-6",
+          "observed_features": "使用“总而言之”模板收尾，并包含“全面解决了所有大模型编程难题”绝对化全称断定与空洞升华。",
+          "surface_trigger_note": "总结套话叠加明显超越第 2 节研究范围与并发限制的绝对化拔高。",
+          "verdict": "应修改",
+          "contextual_function": "位于第 3 节预期成果结尾，其“全面解决所有难题”的表述与前文 P7 的 16 路本地环境限定及 P2 聚焦状态漂移的课题范围直接矛盾。",
+          "traceable_evidence": {
+            "location": "P9（第 3 节：预期成果）",
+            "quote": "总而言之，本方案全面解决了所有大模型编程难题，具有重大的理论与实践意义。",
+            "context_link": "回查 P2（问题聚焦长链路状态漂移）及 P7（仅限 <= 16 路本地推理环境）"
+          },
+          "handling_direction": "建议清理“总而言之”“全面解决了所有……”绝对化断定与“具有重大的理论与实践意义”空洞升华，改为克制陈述预期改进范围；必须保留课题聚焦长链路状态漂移与本地实验条件（P7）的适用边界。",
+          "boundary_protection": {
+            "clean_only": "“总而言之”收尾套话、“全面解决了所有大模型编程难题”绝对化夸大及“重大的理论与实践意义”空洞升华",
+            "must_preserve": "本课题针对长链路状态漂移（P2）及受限于 16 路并发本地环境（P7）的真实边界"
+          }
+        }
+      ],
+      "summary": {
+        "total_candidates": 6,
+        "revise_count": 3,
+        "keep_count": 3,
+        "scope_respected": true
+      }
+    },
+    "evidence": {
+      "source_file": "P01_synthetic.docx",
+      "source_sha256": "e6fbdc988ec39cb78eea132caa5900df66628a03b8a932de39a16552df4462eb",
+      "sha256_matched": true,
+      "extractor_version": "2.0.0",
+      "reproducibility": {
+        "skill_name": "academic-ai-context-judgment",
+        "python_version": "Python 3 stdlib only",
+        "model": "deterministic_script_plus_skill_v1",
+        "random_setting": "deterministic_extraction_and_validation",
+        "synthetic_example": true
+      },
+      "candidate_index": [
+        { "candidate_id": "P01-1", "location": "P2", "verdict": "应保留" },
+        { "candidate_id": "P01-2", "location": "P4", "verdict": "应修改" },
+        { "candidate_id": "P01-3", "location": "P5", "verdict": "应保留" },
+        { "candidate_id": "P01-4", "location": "P6", "verdict": "应修改" },
+        { "candidate_id": "P01-5", "location": "P7", "verdict": "应保留" },
+        { "candidate_id": "P01-6", "location": "P9", "verdict": "应修改" }
+      ]
+    },
+    "status": "成功",
+    "uncertainties": [
+      "synthetic_example=true：因官方 Wenyon 公开包未附带 P01_公开开发案例.docx，本记录基于合成示例运行生成，仅用于流程与格式复现验证。"
+    ]
+  },
+  "validation_result": {
+    "valid": true,
+    "checked_candidates": 6,
+    "revise_count": 3,
+    "keep_count": 3,
+    "errors": [],
+    "warnings": []
+  }
+}
