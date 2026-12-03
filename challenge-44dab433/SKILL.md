@@ -44,9 +44,15 @@ Read [references/defensive-cleanup-playbook.md](references/defensive-cleanup-pla
 | **Bucket D. Causal Escalation Trap** | Trimming hedges in observational/correlational findings. | **Preserve correlational/descriptive epistemic level** (`相关/提示/伴随`), NEVER upgrade to `证明因果/直接导致`. |
 
 ### Step 4: Draft Complete Revised Manuscript & Traceable Major Changes
-1. Produce the **complete revised manuscript** (`result.text`) preserving original section/paragraph organization, logical coherence, publication register, and exact language (`zh` or `en`) of the draft.
-2. Build `evidence`: list every consulted material (`{"material_id": "...", "supports": "..."}`) mapping concrete claims, numbers, negative outcomes, and preserved limits back to source materials (`evidence.md`, `original.txt`, etc.).
-3. Build `changes`: record major edits (and key kept-boundary checks when helpful) with `location`, `action`, `original_excerpt`, `revised_excerpt`, `reason`, and `evidence_basis`. Keep `changes` concise and accurate without altering `result.text` completeness.
+1. **Collapse stacked hedges & deduplicate limitation echoes**:
+   - Flatten double/triple nested hedges (`或许可能略微在一定程度上提示` / `may tentatively possibly`) into one evidence-calibrated verb (`提示`/`表明`/`indicate`).
+   - When `limitation_echoes` shows the same documented limit (e.g. `单中心`/`非随机`/`观察性`) repeated across 2–4 non-locked paragraphs, keep it clearly stated **once** in its logical scope/limitations paragraph instead of repeating it to undermine every finding.
+   - Remove generic unrecorded boilerplate (`未来还需更多大样本多中心研究加以验证`) unless backed by a concrete follow-up design in `evidence.md`.
+   - **Closing-Paragraph Discipline**: When removing a self-deprecating or boilerplate closing paragraph (`...may tentatively offer a small hint for future instructors / 勉强提供微薄参考`), NEVER replace it by inventing unrecorded practical guidance, pedagogical suggestions, or clinical policy advice absent from `evidence.md`; close strictly by synthesizing ONLY documented empirical findings, scope boundaries, and documented follow-up plans.
+2. **Honor natural-language `scope_constraints` & `word_count_target`**: obey any `仅修改第X段`/`不修改...` constraint verbatim, leave already-clean passages untouched, and respect any word-count target range strictly (`cnt >= min` and `<= max`) without padding ungrounded claims or dropping scientific boundaries.
+3. Produce the **complete revised manuscript** (`result.text`) preserving original section/paragraph organization, logical coherence, publication register, and exact language (`zh` or `en`) of the draft.
+4. Build `evidence`: list every consulted material (`{"material_id": "...", "supports": "..."}`) mapping concrete claims, numbers, negative outcomes, and preserved limits back to source materials (`evidence.md`, `original.txt`, etc.).
+5. Build `changes`: record major edits (and key kept-boundary checks when helpful) with `location`, `action`, `original_excerpt`, `revised_excerpt`, `reason`, and `evidence_basis`. Keep `changes` concise and accurate without altering `result.text` completeness.
 
 ### Step 5: Emit `/app/output/result.json` (and Matching Response JSON)
 Conform strictly to `output-contract.md` v0.6 and [references/output-schema.json](references/output-schema.json):
@@ -79,7 +85,7 @@ Conform strictly to `output-contract.md` v0.6 and [references/output-schema.json
 > - `evidence` is an **array of `{material_id, supports}` objects**.
 > - `changes` is a **top-level array** (empty `[]` only if draft already had zero edits needed; NEVER substitute `changes` for `result.text`).
 > - `status` is an **object `{code, reason}`** where `code` is one of `"success"`, `"partial"`, `"unable_to_determine"`, `"refused"`, `"failed"`.
-> - If `output_mode` or prompt requests JSON directly in the final response as well, output the validated JSON cleanly while still saving `/app/output/result.json`.
+> - **Dual-channel delivery**: ALWAYS save `/app/output/result.json` AND output the validated UTF-8 JSON object cleanly in the final response (ensuring 100% compatibility whether `output_mode` reads `/app/output/result.json` or the final response text).
 
 ### Step 6: Run 8-Point Deterministic Fidelity & Contract Validation
 Validate `/app/output/result.json` before completing:

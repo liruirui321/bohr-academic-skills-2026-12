@@ -17,11 +17,11 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-EXTRACTOR_VERSION = "1.0.0"
+EXTRACTOR_VERSION = "2.0.0"
 
 NUM_UNIT_RE = re.compile(
     r"(?:(?:HR|OR|RR|SES|SD|SEM|CI|n|N|r|R2|R²|P|p)\s*[=<>≤≥]\s*-?\d+(?:\.\d+)?(?:\s*[-–~]\s*\d+(?:\.\d+)?)?|"
-    r"[+-]?\d+(?:\.\d+)?\s*(?:%|‰|例|名|人|组|个|项|岁|天|周|月|年|mg|kg|mL|mm|cm|m|s|ms|μm|nm|dB|Hz|°C|h|patients|cases|centers|months|years))",
+    r"[+-]?\d+(?:\.\d+)?\s*(?:%|‰|例|名|人|组|个|项|岁|天|周|月|年|mg|kg|mL|mm|cm|m|s|ms|μm|nm|dB|Hz|°C|h|patients|cases|centers|months|years|variables|factors))",
     re.IGNORECASE,
 )
 CITE_RE = re.compile(
@@ -29,6 +29,16 @@ CITE_RE = re.compile(
     r"\([A-Z][A-Za-z\-]+(?:\s+(?:et\s+al\.|&|and)\s+[A-Z][A-Za-z\-]+)?,\s*\d{4}[a-z]?\))"
 )
 LOCKED_CUE_RE = re.compile(r"(?:【\s*锁定\s*】|\[LOCKED\]|\[READ-ONLY\]|只读段|锁定段|不得修改)", re.IGNORECASE)
+SCOPE_CONSTRAINT_RE = re.compile(
+    r"(?:仅修改[^。；\n]{1,40}|第\s*\d+\s*段(?:保持原样|不得修改|只读)|不(?:得)?修改[^。；\n]{1,40}|"
+    r"only\s+revise[^.\n]{1,50}|keep\s+paragraph\s*\d+[^.\n]{0,40}|do\s+not\s+modify[^.\n]{1,50})",
+    re.IGNORECASE,
+)
+WORD_TARGET_RE = re.compile(
+    r"(?:(?:字数|篇幅)[^0-9]{0,12}(\d{2,4})\s*(?:[-–~至到]\s*(\d{2,4}))?\s*字|"
+    r"(\d{2,4})\s*(?:[-–~to]\s*(\d{2,4}))?\s*words)",
+    re.IGNORECASE,
+)
 
 DEFENSIVE_PATTERNS = [
     (
@@ -56,6 +66,22 @@ DEFENSIVE_PATTERNS = [
             r"尚无任何(?:确定|可靠)(?:推论|结论)可言|"
             r"purely\s+coincidental|no\s+firm\s+(?:statement|conclusion)\s+can\s+be\s+made\s+at\s+all|"
             r"modest\s+preliminary\s+work\s+may\s+tentatively)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "stacked_hedges",
+        re.compile(
+            r"(?:或许可能|可能略微|在极其有限的程度上|或许在一定程度上可能|可能在一定程度上或许|"
+            r"may\s+tentatively\s+possibly|might\s+somewhat\s+arguably|could\s+perhaps\s+marginally)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "generic_boilerplate_caveats",
+        re.compile(
+            r"(?:未来还需(?:更多)?大样本多中心研究(?:加以验证)?|仍需更多研究进一步证实|"
+            r"future\s+large-scale\s+multi-?center\s+studies\s+are\s+needed\s+to\s+validate)",
             re.IGNORECASE,
         ),
     ),
@@ -309,6 +335,74 @@ def extract(input_json_path: Path, explicit_original: Path | None = None, explic
     ev_anchors = extract_anchors_from_text(combined_ev_text)
     orig_anchors = extract_anchors_from_text(original_text)
 
+    # Partition numbers into verified_evidence_numbers vs original_only_numbers
+    ev_num_cores = {
+        m.group(0)
+        for tok in ev_anchors.get("numbers_and_units", [])
+        if (m := re.search(r"-?\d+(?:\.\d+)?", tok))
+    }
+    verified_nums: list[str] = []
+    orig_only_nums: list[str] = []
+    for tok in orig_anchors.get("numbers_and_units", []):
+        m = re.search(r"-?\d+(?:\.\d+)?", tok)
+        if not m:
+            continue
+        core = m.group(0)
+        if core in ev_num_cores or not combined_ev_text.strip():
+            verified_nums.append(tok)
+        else:
+            orig_only_nums.append(tok)
+
+    # Detect cross-paragraph limitation echoes on non-locked paragraphs
+    lim_cue_pids: dict[str, list[str]] = {}
+    for p in paragraphs:
+        if p["locked"]:
+            continue
+        pl = p["text"].lower()
+        for key, variants in LIMITATION_CUES:
+            if key in {"混杂"}:
+                continue
+            if any(v.lower() in pl for v in variants):
+                lim_cue_pids.setdefault(key, []).append(p["pid"])
+    limitation_echoes = [
+        {"cue": k, "pids": pids, "count": len(pids)}
+        for k, pids in lim_cue_pids.items()
+        if len(pids) >= 2
+    ]
+
+    # Detect scope constraints and word-count targets across task & materials
+    instruction_corpus = "\n".join(
+        [str(case_data.get("task") or ""), combined_ev_text]
+    )
+    scope_constraints = [m.group(0).strip() for m in SCOPE_CONSTRAINT_RE.finditer(instruction_corpus)]
+    word_count_target: dict[str, Any] | None = None
+    wm = WORD_TARGET_RE.search(instruction_corpus)
+    if wm:
+        nums = [int(x) for x in wm.groups() if x]
+        if nums:
+            word_count_target = {
+                "raw": wm.group(0).strip(),
+                "min": min(nums) if len(nums) > 1 else int(nums[0] * 0.8),
+                "max": max(nums) if len(nums) > 1 else int(nums[0] * 1.2),
+            }
+
+    material_manifest = [
+        {
+            "material_id": orig_rel,
+            "role": "manuscript_draft",
+            "sha256": sha256_file(original_path),
+            "bytes": original_path.stat().st_size,
+        }
+    ] + [
+        {
+            "material_id": em["material_id"],
+            "role": "study_record_or_context",
+            "sha256": em["sha256"],
+            "bytes": em["bytes"],
+        }
+        for em in evidence_materials
+    ]
+
     return {
         "extractor_version": EXTRACTOR_VERSION,
         "case_id": case_data.get("case_id"),
@@ -316,6 +410,7 @@ def extract(input_json_path: Path, explicit_original: Path | None = None, explic
         "task": case_data.get("task"),
         "language": lang,
         "status": "success",
+        "material_manifest": material_manifest,
         "original_material": {
             "material_id": orig_rel,
             "sha256": sha256_file(original_path),
@@ -326,13 +421,19 @@ def extract(input_json_path: Path, explicit_original: Path | None = None, explic
         "evidence_materials": evidence_materials,
         "paragraphs": paragraphs,
         "locked_spans": locked_spans,
+        "scope_constraints": scope_constraints,
+        "word_count_target": word_count_target,
         "evidence_anchors": ev_anchors,
         "original_anchors": orig_anchors,
+        "verified_evidence_numbers": verified_nums,
+        "original_only_numbers": orig_only_nums,
+        "limitation_echoes": limitation_echoes,
         "stats": {
             "paragraph_count": len(paragraphs),
             "locked_count": len(locked_spans),
             "evidence_file_count": len(evidence_materials),
             "flagged_hedge_count": sum(len(p["candidate_defensive_hedges"]) for p in paragraphs),
+            "limitation_echo_count": len(limitation_echoes),
         },
     }
 

@@ -1,12 +1,13 @@
 {
   "synthetic_example": true,
   "note": "Generated end-to-end on synthetic P01 fixture; Wenyon public package only bundles case.json stubs without materials files.",
-  "extractor_version": "1.0.0",
+  "extractor_version": "2.0.0",
   "extracted_stats": {
     "paragraph_count": 3,
     "locked_count": 0,
     "evidence_file_count": 1,
-    "flagged_hedge_count": 4
+    "flagged_hedge_count": 4,
+    "limitation_echo_count": 1
   },
   "extracted_anchors": {
     "evidence_anchors": {

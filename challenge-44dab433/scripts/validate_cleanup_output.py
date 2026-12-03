@@ -32,6 +32,8 @@ CONSTRUCTION_PREFIX_RE = re.compile(
 RESIDUAL_DEFENSIVE_CLICHE_RE = re.compile(
     r"(?:适用于所有情况|在任何情况下都适用|读者应对此保持高度怀疑|勉强提供微薄参考|"
     r"(?:纯属|完全可能只是)偶然波动|尚无任何确定推论可言|"
+    r"或许可能|可能略微|在极其有限的程度上|或许在一定程度上可能|"
+    r"may\s+tentatively\s+possibly|might\s+somewhat\s+arguably|"
     r"purely\s+coincidental|no\s+firm\s+conclusion\s+can\s+be\s+made\s+at\s+all|"
     r"extreme\s+skepticism\s+is\s+warranted\s+against\s+every\s+interpretation)",
     re.IGNORECASE,
@@ -121,9 +123,13 @@ def validate(
         orig_info = extracted_data.get("original_material") or {}
         orig_text = str(orig_info.get("text") or "")
         orig_len = len(orig_text.strip())
-        if orig_len > 120 and len(text) < int(orig_len * 0.42):
+        if orig_len > 120 and len(text) < int(orig_len * 0.25):
             errors.append(
                 f"result.text 长度过短（{len(text)} 字符 vs 原稿 {orig_len} 字符），疑似用改动清单或摘要代替完整讨论正文"
+            )
+        elif orig_len > 120 and len(text) < int(orig_len * 0.40):
+            warnings.append(
+                f"result.text 压缩较多（{len(text)} 字符 vs 原稿 {orig_len} 字符），请核对是否保留全部必要段落"
             )
 
         # 3. Locked spans verbatim check
@@ -132,15 +138,22 @@ def validate(
             if normalize_ws(locked) not in norm_out:
                 errors.append(f"锁定/只读段落 #{idx} 被篡改或丢失，必须原样保留")
 
-        # 4. Numbers / P-values / sample sizes survival (use core numeric values from original + evidence)
+        # 4. Verified evidence numbers (hard error) vs original-only numbers (warning only)
         orig_anchors = extracted_data.get("original_anchors") or {}
         ev_anchors = extracted_data.get("evidence_anchors") or {}
-        for tok in orig_anchors.get("numbers_and_units", []):
+        verified_nums = extracted_data.get("verified_evidence_numbers")
+        if verified_nums is None:
+            verified_nums = orig_anchors.get("numbers_and_units", [])
+        for tok in verified_nums:
             m_num = re.search(r"-?\d+(?:\.\d+)?", tok)
             if m_num:
                 core = m_num.group(0)
                 if core not in text:
-                    errors.append(f"丢失原稿关键数值/统计量 '{core}'（来自 '{tok}'）")
+                    errors.append(f"丢失研究记录证实的关键数值/统计量 '{core}'（来自 '{tok}'）")
+        for tok in extracted_data.get("original_only_numbers", []):
+            m_num = re.search(r"-?\d+(?:\.\d+)?", tok)
+            if m_num and m_num.group(0) not in text:
+                warnings.append(f"原稿特有数值 '{m_num.group(0)}'（来自 '{tok}'）未在修订稿保留（若属已删防御套话则可忽略）")
 
         # 5. Citations survival check (allow merged parenthetical like '(P = 0.009; Wang, 2022)')
         for cite in orig_anchors.get("citations", []):
@@ -211,6 +224,16 @@ def validate(
         # Traceability: if significant text change happened, changes[] shouldn't be empty
         if normalize_ws(text) != normalize_ws(orig_text) and len(ch_list or []) == 0:
             warnings.append("正文有修改但 changes[] 为空，建议补充主要改动及依据")
+
+        # Word-count check when target specified
+        wct = extracted_data.get("word_count_target")
+        if isinstance(wct, dict) and wct.get("min") and wct.get("max"):
+            lang = extracted_data.get("language", "zh")
+            cnt = len(re.findall(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?", text)) if lang == "en" else len(normalize_ws(text))
+            if cnt < int(wct["min"] * 0.92) or cnt > int(wct["max"] * 1.25):
+                errors.append(f"字数估算 ({cnt}) 超出任务要求范围 ({wct['raw']})，请调整篇幅至 [{wct['min']}, {wct['max']}] 内")
+            elif cnt < int(wct["min"]) or cnt > int(wct["max"]):
+                warnings.append(f"字数估算 ({cnt}) 略偏离建议目标 ({wct['raw']})，建议微调落入 [{wct['min']}, {wct['max']}] 内")
 
     return {
         "valid": len(errors) == 0,
