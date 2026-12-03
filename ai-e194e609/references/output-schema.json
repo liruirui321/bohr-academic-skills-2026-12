@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Faithful Rewrite Output Contract",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "uncertainties"],
+  "properties": {
+    "case_id": { "type": "string", "minLength": 1 },
+    "result": {
+      "type": "object",
+      "required": ["rewrites", "summary"],
+      "properties": {
+        "rewrites": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "target_id",
+              "action",
+              "language",
+              "original_excerpt",
+              "replacement_text",
+              "issues_addressed",
+              "fidelity_checklist"
+            ],
+            "properties": {
+              "target_id": { "type": "string", "pattern": "^E\\d{2}$" },
+              "action": { "type": "string", "enum": ["保真改写", "原样保留"] },
+              "language": { "type": "string", "enum": ["zh", "en"] },
+              "original_excerpt": { "type": "string", "minLength": 4 },
+              "replacement_text": { "type": "string", "minLength": 4 },
+              "issues_addressed": { "type": "string", "minLength": 4 },
+              "fidelity_checklist": {
+                "type": "object",
+                "required": [
+                  "facts_and_numbers",
+                  "research_status",
+                  "citations_and_attribution",
+                  "scope_and_negation",
+                  "claim_strength",
+                  "pending_review_items",
+                  "check_status"
+                ],
+                "properties": {
+                  "facts_and_numbers": { "type": "string", "minLength": 2 },
+                  "research_status": { "type": "string", "minLength": 2 },
+                  "citations_and_attribution": { "type": "string", "minLength": 2 },
+                  "scope_and_negation": { "type": "string", "minLength": 2 },
+                  "claim_strength": { "type": "string", "minLength": 2 },
+                  "pending_review_items": { "type": "array", "items": { "type": "string" } },
+                  "check_status": { "type": "string", "enum": ["通过", "需作者复核"] }
+                }
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "required": ["total_targets", "rewritten_count", "kept_count", "scope_respected"],
+          "properties": {
+            "total_targets": { "type": "integer", "minimum": 0 },
+            "rewritten_count": { "type": "integer", "minimum": 0 },
+            "kept_count": { "type": "integer", "minimum": 0 },
+            "scope_respected": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["source_file", "extractor_version", "target_index"],
+      "properties": {
+        "source_file": { "type": "string" },
+        "source_sha256": { "type": "string" },
+        "sha256_matched": { "type": ["boolean", "null"] },
+        "extractor_version": { "type": "string" },
+        "reproducibility": {
+          "type": "object",
+          "properties": {
+            "skill_name": { "type": "string" },
+            "python_version": { "type": "string" },
+            "model": { "type": "string" },
+            "random_setting": { "type": "string" },
+            "synthetic_example": { "type": "boolean" }
+          }
+        },
+        "target_index": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target_id", "location", "action"],
+            "properties": {
+              "target_id": { "type": "string" },
+              "location": { "type": "string" },
+              "action": { "type": "string", "enum": ["保真改写", "原样保留"] }
+            }
+          }
+        }
+      }
+    },
+    "status": { "type": "string", "enum": ["成功", "部分完成", "无法判断", "失败"] },
+    "uncertainties": { "type": "array", "items": { "type": "string" } }
+  }
+}

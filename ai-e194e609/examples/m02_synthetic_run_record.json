@@ -1,0 +1,240 @@
+{
+  "record_type": "M02_reproducibility_record",
+  "synthetic_example": true,
+  "data_note": "通过 playground 拉取的 Wenyon 公开数据包 paper2arm-task-ai-e194e609-34be03f4@1 未附带 P01_公开开发案例.docx 原稿，故本 M02 记录使用合成的教育学期刊稿夹具（P01_synthetic.docx）真实运行提取与保真校验脚本生成，用于验证复现链路。",
+  "input_summary": {
+    "case_id": "P01",
+    "source_filename": "P01_synthetic.docx",
+    "source_sha256": "285ae4789cbc3ad50d737d8532fbc4936b124f6a255a42bbc5a897311ca86bdf",
+    "sha256_matched": true,
+    "targets_count": 9
+  },
+  "config": {
+    "genre": "education_journal_manuscript",
+    "language": "zh",
+    "author_scope": "only_numbered_targets",
+    "locked_ranges": ["未编号只读尾注：本研究方案已通过校级教学伦理备案，编号 EDU-2026-09。"],
+    "context_window": 2,
+    "allow_keep_if_clear": true,
+    "strict_fact_diff": true
+  },
+  "process_log": [
+    {
+      "step": 1,
+      "action": "extract_rewrite_targets.py --input-json P01_synthetic/input.json",
+      "result": "status=成功, targets_count=9, sha256_matched=true"
+    },
+    {
+      "step": 2,
+      "action": "faithful_rewrite_and_checklist",
+      "result": "E01 原样保留(已清晰交代计划与尚待评审状态), E02-E09 完成去AI味保真改写"
+    },
+    {
+      "step": 3,
+      "action": "validate_rewrite_output.py --output result.json --extracted p01_extracted.json --input-json P01_synthetic/input.json",
+      "result": "valid=true, checked_targets=9, errors=[]"
+    }
+  ],
+  "final_output": {
+    "case_id": "P01",
+    "result": {
+      "rewrites": [
+        {
+          "target_id": "E01",
+          "action": "原样保留",
+          "language": "zh",
+          "original_excerpt": "本研究拟在 2 所普通高中共 180 名高一学生中开展同伴互评教学实验，目前教学方案尚待教研组评审后实施。",
+          "replacement_text": "本研究拟在 2 所普通高中共 180 名高一学生中开展同伴互评教学实验，目前教学方案尚待教研组评审后实施。",
+          "issues_addressed": "原句已具体交代学校数（2所）、样本量（180名）及尚待评审实施的未开展状态，无AI套话包装，适合原样保留。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "保留 2 所普通高中、180 名高一学生。",
+            "research_status": "保留拟开展、尚待教研组评审的未实施状态。",
+            "citations_and_attribution": "本段无引文。",
+            "scope_and_negation": "保留普通高中高一年级对象限定。",
+            "claim_strength": "未夸大为已开展或已见成效。",
+            "pending_review_items": [],
+            "check_status": "通过"
+          }
+        },
+        {
+          "target_id": "E02",
+          "action": "保真改写",
+          "language": "zh",
+          "original_excerpt": "值得注意的不仅是学生书面表达的流畅性，更是其合作素养、探究精神、反思意识的系统性跃升。",
+          "replacement_text": "本研究除关注学生书面表达流畅性外，还拟考察其在合作、探究与反思维度上的具体表现。",
+          "issues_addressed": "清理“值得注意的不仅是……更是……”对称骨架及“系统性跃升”无据拔高。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "保留书面表达流畅性与合作、探究、反思三类考察维度。",
+            "research_status": "改写为拟考察目标，避免把预期指标写成已发生的“跃升”。",
+            "citations_and_attribution": "本段无引文。",
+            "scope_and_negation": "保留四项考察维度的并列关系。",
+            "claim_strength": "降格“跃升”为具体考察对象。",
+            "pending_review_items": [],
+            "check_status": "通过"
+          }
+        },
+        {
+          "target_id": "E03",
+          "action": "保真改写",
+          "language": "zh",
+          "original_excerpt": "显而易见，多维性、动态性、协同性地推进课堂评价改革具有深远的时代意义[1]。",
+          "replacement_text": "既有课堂评价改革研究主要围绕多主体协同与过程性反馈展开[1]。",
+          "issues_addressed": "删去“显而易见”假口语标签、“多维性/动态性/协同性”三连副词堆叠及“深远的时代意义”空洞拔高。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "本段无具体数值。",
+            "research_status": "限定为已有研究的关注焦点。",
+            "citations_and_attribution": "保留引文 [1] 及其既有研究归属。",
+            "scope_and_negation": "未超出 [1] 的课堂评价改革范围。",
+            "claim_strength": "去掉“时代意义”式空泛拔高。",
+            "pending_review_items": ["请作者核对 [1] 原文是否确以过程性反馈为核心"],
+            "check_status": "需作者复核"
+          }
+        },
+        {
+          "target_id": "E04",
+          "action": "保真改写",
+          "language": "zh",
+          "original_excerpt": "根据李明等（2023）的观察性调查[2]，同伴互评频率与论证得分呈正相关（r = 0.42），但尚不足以证明因果机制。",
+          "replacement_text": "李明等（2023）的观察性调查显示[2]，同伴互评频率与论证得分呈正相关（r = 0.42），但该结果尚不足以支持因果推断。",
+          "issues_addressed": "精简句首介词短语并保留全部统计与非因果限定。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "保留 2023、r = 0.42。",
+            "research_status": "保留观察性调查性质。",
+            "citations_and_attribution": "保留李明等（2023）与 [2] 原位归属。",
+            "scope_and_negation": "保留正相关方向及尚不足以证明因果的否定边界。",
+            "claim_strength": "严格区隔相关与因果。",
+            "pending_review_items": [],
+            "check_status": "通过"
+          }
+        },
+        {
+          "target_id": "E05",
+          "action": "保真改写",
+          "language": "zh",
+          "original_excerpt": "客观而言，在既有的教学实践脉络下，进一步厘清反馈滞后效应具有不容忽视的参考价值。",
+          "replacement_text": "因此，本方案拟进一步检验同伴反馈滞后效应对学生修改质量的影响。",
+          "issues_addressed": "删去“客观而言”“既有的教学实践脉络下”“不容忽视的参考价值”等空泛过渡套话。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "本段无具体数值。",
+            "research_status": "明确为拟检验设计，不虚构已有效果。",
+            "citations_and_attribution": "本段无引文。",
+            "scope_and_negation": "聚焦反馈滞后效应。",
+            "claim_strength": "由空泛评价落回具体拟检验议题。",
+            "pending_review_items": [],
+            "check_status": "通过"
+          }
+        },
+        {
+          "target_id": "E06",
+          "action": "保真改写",
+          "language": "zh",
+          "original_excerpt": "具体来看，评价表拟设置 3 项一级指标与 12 分量表，相关信度检验拟于第 4 周末完成。",
+          "replacement_text": "该评价表拟设 3 项一级指标和 12 个分量表，信度检验计划于第 4 周末开展。",
+          "issues_addressed": "删去冗余过渡词“具体来看”，恢复主语并保持拟设与计划状态。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "保留 3 项一级指标、12 分量表、第 4 周末。",
+            "research_status": "保留“拟设”“计划于……开展”未完成状态。",
+            "citations_and_attribution": "本段无引文。",
+            "scope_and_negation": "保留评价表结构与时间节点。",
+            "claim_strength": "未写成已完成信度检验。",
+            "pending_review_items": [],
+            "check_status": "通过"
+          }
+        },
+        {
+          "target_id": "E07",
+          "action": "保真改写",
+          "language": "zh",
+          "original_excerpt": "从本质上看，这并非简单的评分工具迭代，而是面向未来教育图景的范式重构。",
+          "replacement_text": "该评价表旨在为课堂同伴互评提供可操作的评分维度框架。",
+          "issues_addressed": "清理“从本质上看”“并非……而是……”“未来教育图景的范式重构”空洞对称拔高。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "本段无具体数值。",
+            "research_status": "限定为评分工具设计目的。",
+            "citations_and_attribution": "本段无引文。",
+            "scope_and_negation": "聚焦同伴互评评分工具本身。",
+            "claim_strength": "彻底去除“范式重构”夸张拔高。",
+            "pending_review_items": [],
+            "check_status": "通过"
+          }
+        },
+        {
+          "target_id": "E08",
+          "action": "保真改写",
+          "language": "zh",
+          "original_excerpt": "需要指出的是，本预研样本仅来自城市重点中学 1 个年级，结论不宜直接外推至农村初中群体[3]。",
+          "replacement_text": "本预研样本仅取自城市重点中学 1 个年级，所得结果不宜直接外推至农村初中群体[3]。",
+          "issues_addressed": "删去“需要指出的是”空洞提示标签，直接陈述样本限制与外推边界。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "保留 1 个年级。",
+            "research_status": "保留预研样本定位。",
+            "citations_and_attribution": "保留引文 [3]。",
+            "scope_and_negation": "完整保留“仅取自城市重点中学”“不宜直接外推至农村初中”否定限定。",
+            "claim_strength": "保持克制外推边界。",
+            "pending_review_items": [],
+            "check_status": "通过"
+          }
+        },
+        {
+          "target_id": "E09",
+          "action": "保真改写",
+          "language": "zh",
+          "original_excerpt": "总而言之，通过上述探索，本项目全面解决了中学写作教学的长期痛点，实现了育人质量的跨越式发展。",
+          "replacement_text": "综上，本项目拟基于前述教学实验进一步检验同伴互评对中学写作教学的实际作用，具体效果尚待实证数据验证。",
+          "issues_addressed": "清理“总而言之”“全面解决了长期痛点”“跨越式发展”等绝对化与完成态虚夸。",
+          "fidelity_checklist": {
+            "facts_and_numbers": "本段无具体数值。",
+            "research_status": "纠正为“拟基于……进一步检验”“尚待实证验证”。",
+            "citations_and_attribution": "本段无引文。",
+            "scope_and_negation": "限定于中学写作教学与本实验范围。",
+            "claim_strength": "防止将未实施计划写成全面解决痛点。",
+            "pending_review_items": [],
+            "check_status": "通过"
+          }
+        }
+      ],
+      "summary": {
+        "total_targets": 9,
+        "rewritten_count": 8,
+        "kept_count": 1,
+        "scope_respected": true
+      }
+    },
+    "evidence": {
+      "source_file": "P01_synthetic.docx",
+      "source_sha256": "285ae4789cbc3ad50d737d8532fbc4936b124f6a255a42bbc5a897311ca86bdf",
+      "sha256_matched": true,
+      "extractor_version": "1.0.0",
+      "reproducibility": {
+        "skill_name": "academic-faithful-rewrite",
+        "python_version": "Python 3 stdlib only",
+        "model": "deterministic_script_plus_skill_v1",
+        "random_setting": "deterministic_extraction_and_validation",
+        "synthetic_example": true
+      },
+      "target_index": [
+        { "target_id": "E01", "location": "P2", "action": "原样保留" },
+        { "target_id": "E02", "location": "P3", "action": "保真改写" },
+        { "target_id": "E03", "location": "P4", "action": "保真改写" },
+        { "target_id": "E04", "location": "P5", "action": "保真改写" },
+        { "target_id": "E05", "location": "P6", "action": "保真改写" },
+        { "target_id": "E06", "location": "P7", "action": "保真改写" },
+        { "target_id": "E07", "location": "P8", "action": "保真改写" },
+        { "target_id": "E08", "location": "P9", "action": "保真改写" },
+        { "target_id": "E09", "location": "P10", "action": "保真改写" }
+      ]
+    },
+    "status": "成功",
+    "uncertainties": [
+      "synthetic_example=true：因官方 Wenyon 公开包未附带 P01_公开开发案例.docx，本记录基于合成示例运行生成，仅用于流程与格式复现验证。"
+    ]
+  },
+  "validation_result": {
+    "valid": true,
+    "checked_targets": 9,
+    "rewritten_count": 8,
+    "kept_count": 1,
+    "errors": [],
+    "warnings": []
+  }
+}

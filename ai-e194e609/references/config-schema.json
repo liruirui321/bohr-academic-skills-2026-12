@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Faithful Rewrite Runtime Configuration",
+  "type": "object",
+  "properties": {
+    "genre": {
+      "type": "string",
+      "enum": [
+        "general_academic",
+        "engineering_feasibility_report",
+        "ecology_paper",
+        "applied_linguistics_paper",
+        "education_journal_manuscript"
+      ],
+      "default": "general_academic"
+    },
+    "language": {
+      "type": "string",
+      "enum": ["auto", "zh", "en", "bilingual"],
+      "default": "auto"
+    },
+    "author_scope": {
+      "type": "string",
+      "default": "only_numbered_targets"
+    },
+    "locked_ranges": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": []
+    },
+    "context_window": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 2
+    },
+    "allow_keep_if_clear": {
+      "type": "boolean",
+      "default": true
+    },
+    "strict_fact_diff": {
+      "type": "boolean",
+      "default": true
+    }
+  }
+}

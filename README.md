@@ -10,3 +10,10 @@ Public repository for reusable academic-efficiency Skills submitted to the **Boh
   - Zero-dependency Python 3 OpenXML extractor & 8-point deterministic validator: [`ai-53cb5f80/scripts/`](ai-53cb5f80/scripts/)
   - Decision framework & schemas: [`ai-53cb5f80/references/`](ai-53cb5f80/references/)
   - Reproducible synthetic M02 run record: [`ai-53cb5f80/examples/`](ai-53cb5f80/examples/)
+
+- **`ai-e194e609/`** — [Academic Faithful Rewrite (`ai-e194e609`)](ai-e194e609/SKILL.md)
+  - Entry point: [`ai-e194e609/SKILL.md`](ai-e194e609/SKILL.md)
+  - Documentation: [`ai-e194e609/README.md`](ai-e194e609/README.md)
+  - Zero-dependency Python 3 OpenXML target/anchor extractor & 8-point fidelity validator: [`ai-e194e609/scripts/`](ai-e194e609/scripts/)
+  - Bilingual (zh/en) faithful rewrite playbook & schemas: [`ai-e194e609/references/`](ai-e194e609/references/)
+  - Reproducible synthetic M02 run record: [`ai-e194e609/examples/`](ai-e194e609/examples/)
