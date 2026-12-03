@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Task Boundary & Routing Configuration (DW03)",
+  "type": "object",
+  "properties": {
+    "routing_mode": {
+      "type": "string",
+      "enum": ["per_deliverable", "strict_turn_gate"],
+      "default": "per_deliverable",
+      "description": "Route every deliverable independently rather than using a coarse turn-level on/off switch."
+    },
+    "version_tracking": {
+      "type": "boolean",
+      "default": true,
+      "description": "Track authoritative source versions across turns and prevent stale draft leakage after source switches."
+    },
+    "clarify_policy": {
+      "type": "string",
+      "enum": ["ambiguous_only", "never", "always_confirm"],
+      "default": "ambiguous_only",
+      "description": "Ask a concise clarification only when target, source version, or task purpose cannot be uniquely determined."
+    },
+    "strict_scope_lock": {
+      "type": "boolean",
+      "default": true,
+      "description": "Lock out-of-scope segments verbatim and reject unapproved suggestions embedded in quoted coauthor/reviewer notes."
+    },
+    "delivery_mode": {
+      "type": "string",
+      "enum": ["natural_text", "structured_when_requested"],
+      "default": "natural_text",
+      "description": "Per common/output-requirements.md v0.6, emit clean primary responses without unsolicited action tags or JSON wrappers."
+    }
+  },
+  "additionalProperties": false
+}

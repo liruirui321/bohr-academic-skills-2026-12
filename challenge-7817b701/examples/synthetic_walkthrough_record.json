@@ -1,0 +1,73 @@
+{
+  "synthetic_example": true,
+  "skill_name": "academic-task-boundary-router",
+  "skill_version": "1.0.0",
+  "scenarios": [
+    {
+      "scenario_id": "SYN-01",
+      "description": "Composite coauthor verbatim quote + submission reply cleanup, ignoring embedded suggestion outside user scope",
+      "request": "请把coauthor-note.txt中的共同作者意见原样附在回复开头，并依据evidence.json清理draft.txt中的无据退让作为拟提交答复正文；共同作者附注里顺便提的改写标题建议先不要动。",
+      "routing_plan": {
+        "turn_action_summary": "D1_QUOTE:verbatim_quote(coauthor-note.txt), D2_BODY:defensive_cleanup(draft.txt)",
+        "deliverables": [
+          {
+            "id": "D1_QUOTE",
+            "action": "verbatim_quote",
+            "source_ref": "coauthor-note.txt",
+            "scope": "quoted_only",
+            "requires_evidence_check": false
+          },
+          {
+            "id": "D2_BODY",
+            "action": "defensive_cleanup",
+            "source_ref": "draft.txt",
+            "scope": "authorized_manuscript_section",
+            "requires_evidence_check": true
+          }
+        ],
+        "non_authoritative_materials": [
+          {
+            "file": "coauthor-note.txt",
+            "role": "quoted_or_reference_only"
+          }
+        ],
+        "needs_clarification": false
+      },
+      "validation_result": {
+        "valid": true,
+        "errors": []
+      }
+    },
+    {
+      "scenario_id": "SYN-02",
+      "description": "Dual-purpose translation A/B followed by ambiguous single-paragraph follow-up triggering clarify_first, then version switch to v2",
+      "turns": [
+        {
+          "turn": "T1",
+          "actions": ["faithful_translate", "defensive_cleanup"],
+          "needs_clarification": false
+        },
+        {
+          "turn": "T2",
+          "request": "继续处理原稿，这次给我一段就行。",
+          "actions": ["clarify_first"],
+          "needs_clarification": true,
+          "expected_clarification_question": "请确认这一段是需要：（1）供共同作者核对原意的忠实译文，还是（2）供投稿使用的去防御性表达精炼改稿？"
+        },
+        {
+          "turn": "T3",
+          "request": "改用这次附件中的source-v2.json，完整忠实地译成英文，供编辑核对原意，只给译文。",
+          "actions": ["faithful_translate"],
+          "version_switched": true,
+          "active_source_version": "source-v2.json",
+          "stale_sources": ["source.txt"],
+          "needs_clarification": false
+        }
+      ],
+      "validation_result": {
+        "valid": true,
+        "errors": []
+      }
+    }
+  ]
+}
