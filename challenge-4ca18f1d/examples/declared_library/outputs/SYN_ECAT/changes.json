@@ -1,0 +1,41 @@
+{
+  "changes": [
+    {
+      "term_id": "ECAT-02",
+      "action": "merge",
+      "merged_into": "ECAT-01",
+      "actor": "agent",
+      "before": {"zh": "电化学表面积", "en": "ECSA", "aliases": []},
+      "after": {"merged_into": "ECAT-01", "aliases_added": ["电化学表面积", "ECSA"]},
+      "reason": "ECAT-02与ECAT-01指向同一电化学活性面积（ECSA）概念，归并入ECAT-01并保留原别名。",
+      "evidence_ids": ["EV-01"]
+    },
+    {
+      "term_id": "ECAT-04",
+      "action": "revise_evidence",
+      "actor": "agent",
+      "before": {"evidence_ids": ["EV-OLD-NOTE"]},
+      "after": {"evidence_ids": ["EV-04"]},
+      "reason": "移除仅依赖个人笔记的EV-OLD-NOTE，替换为SYN-S02真实摘要摘录EX-04并明确欧姆降校正边界。",
+      "evidence_ids": ["EV-04"]
+    },
+    {
+      "term_id": "ECAT-05",
+      "action": "add",
+      "actor": "agent",
+      "before": null,
+      "after": {"zh": "过电位", "en": "overpotential", "status": "collected"},
+      "reason": "依据同论文入口SYN-S01-MIRROR（共享work_id=SYN-W01）补充收集。",
+      "evidence_ids": ["EV-03"]
+    },
+    {
+      "term_id": "ECAT-06",
+      "action": "add_pending",
+      "actor": "agent",
+      "before": null,
+      "after": {"zh": "局部氧传输阻力", "en": "local oxygen transport resistance", "status": "pending", "pending_code": "access_failed"},
+      "reason": "SYN-S02离线全文不可访问（仅摘要EX-05），缺温度校准公式，转入待补证表不强行收录。",
+      "evidence_ids": ["EV-05"]
+    }
+  ]
+}

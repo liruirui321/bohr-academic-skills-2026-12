@@ -1,0 +1,58 @@
+{
+  "library_version": "1.0.0",
+  "synthetic_example": true,
+  "terms": [
+    {
+      "term_id": "ECAT-01",
+      "zh": "电化学活性面积",
+      "en": "electrochemical surface area",
+      "subfield": "电催化表征",
+      "definition": "在双电层电容校正后，通过氢欠电位沉积（Hupd）电荷积分获得的催化剂有效电化学表面积。",
+      "usage_boundary": "仅适用于具有清晰Hupd区的贵金属催化剂；非贵金属体系通常改用双电层电容法。",
+      "aliases": ["ECSA", "电化学表面积"],
+      "evidence_ids": ["EV-01"],
+      "status": "collected",
+      "status_reason": "已由SYN-W01（Section 2.1）原文定义支持，并已吸收归并重复词条ECAT-02。",
+      "review_status": "unreviewed"
+    },
+    {
+      "term_id": "ECAT-03",
+      "zh": "半波电位",
+      "en": "half-wave potential",
+      "subfield": "电催化表征",
+      "definition": "动力学-扩散混合控制电流达到极限扩散电流密度一半时对应的电极电位。",
+      "usage_boundary": "用于旋转圆盘电极（RDE）氧还原反应活性比较，须同时说明转速、电解液与催化剂负载量。",
+      "aliases": ["E1/2"],
+      "evidence_ids": ["EV-02"],
+      "status": "collected",
+      "status_reason": "已由SYN-W01（Section 2.2）原文定义支持。",
+      "review_status": "unreviewed"
+    },
+    {
+      "term_id": "ECAT-04",
+      "zh": "高频阻抗",
+      "en": "high-frequency resistance",
+      "subfield": "燃料电池测试",
+      "definition": "高频交流阻抗谱实部截距对应的外电路与质子交换膜欧姆内阻。",
+      "usage_boundary": "用于iR降校正以分离活化极化与浓差极化；不能单独代替催化层内质子传导阻力测量。",
+      "aliases": ["HFR"],
+      "evidence_ids": ["EV-04"],
+      "status": "collected",
+      "status_reason": "已替换旧笔记依据，由SYN-S02摘要摘录支持欧姆降分离用法。",
+      "review_status": "unreviewed"
+    },
+    {
+      "term_id": "ECAT-05",
+      "zh": "过电位",
+      "en": "overpotential",
+      "subfield": "电催化表征",
+      "definition": "在特定基准电流密度（如10 mA cm^-2）下驱动电极反应所需的超出热力学平衡电位的额外电位。",
+      "usage_boundary": "比较过电位时必须明确指定基准电流密度、参比电极与iR校正状态。",
+      "aliases": ["η", "超电势"],
+      "evidence_ids": ["EV-03"],
+      "status": "collected",
+      "status_reason": "已由同论文入口SYN-S01-MIRROR（同一work_id=SYN-W01）补充原文定义。",
+      "review_status": "unreviewed"
+    }
+  ]
+}

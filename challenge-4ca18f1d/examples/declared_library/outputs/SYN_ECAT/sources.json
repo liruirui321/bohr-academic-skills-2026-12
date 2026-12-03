@@ -1,0 +1,64 @@
+{
+  "sources": [
+    {
+      "source_id": "SYN-S01",
+      "work_id": "SYN-W01",
+      "doi": "10.0000/syn.ecat.2025.001",
+      "title": "Benchmark Protocols for Rotating Disk Electrode ORR Evaluation",
+      "language": "en",
+      "url": "https://example.org/syn-ecat-001",
+      "read_scope": "excerpt_only",
+      "excerpts": [
+        {
+          "excerpt_id": "EX-01",
+          "quote": "Electrochemical surface area (ECSA) is determined by integrating the hydrogen underpotential deposition (Hupd) charge after double-layer capacitance correction.",
+          "locator": "Section 2.1, p. 3"
+        },
+        {
+          "excerpt_id": "EX-02",
+          "quote": "Half-wave potential (E1/2) denotes the potential at which the kinetic-diffusion mixed current reaches half of the diffusion-limited current density.",
+          "locator": "Section 2.2, p. 4"
+        }
+      ]
+    },
+    {
+      "source_id": "SYN-S01-MIRROR",
+      "work_id": "SYN-W01",
+      "doi": "10.0000/syn.ecat.2025.001",
+      "title": "Benchmark Protocols for Rotating Disk Electrode ORR Evaluation",
+      "language": "en",
+      "url": "https://mirror.example.org/syn-ecat-001",
+      "read_scope": "excerpt_only",
+      "consolidated_note": "Same paper as SYN-S01 (shared work_id SYN-W01); paired source-card not double-counted.",
+      "excerpts": [
+        {
+          "excerpt_id": "EX-03",
+          "quote": "Overpotential (η) at a benchmark current density of 10 mA cm^-2 measures the extra potential beyond the thermodynamic equilibrium potential required to drive the reaction.",
+          "locator": "Section 2.3, p. 5"
+        }
+      ]
+    },
+    {
+      "source_id": "SYN-S02",
+      "work_id": "SYN-W02",
+      "doi": "10.0000/syn.pemfc.2025.002",
+      "title": "质子交换膜燃料电池传质阻力与欧姆降分离方法综述",
+      "language": "zh",
+      "url": "https://example.org/syn-pemfc-002",
+      "read_scope": "abstract_only",
+      "access_status": "full_text_unavailable_offline",
+      "excerpts": [
+        {
+          "excerpt_id": "EX-04",
+          "quote": "高频阻抗（HFR）实部截距用于扣除外电路与质子膜引入的欧姆电阻压降，从而分离活化极化与浓差极化。",
+          "locator": "摘要"
+        },
+        {
+          "excerpt_id": "EX-05",
+          "quote": "催化层局部氧传输阻力通常在低氧分压极限电流测试中提取，但本文摘要未给出温度校准公式。",
+          "locator": "摘要"
+        }
+      ]
+    }
+  ]
+}

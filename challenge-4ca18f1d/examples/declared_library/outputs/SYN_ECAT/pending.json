@@ -1,0 +1,17 @@
+{
+  "terms": [
+    {
+      "term_id": "ECAT-06",
+      "zh": "局部氧传输阻力",
+      "en": "local oxygen transport resistance",
+      "subfield": "燃料电池测试",
+      "definition": "氧气从流道/微孔层经离聚物薄膜向铂催化剂表面传输过程中的局域阻力分量。",
+      "usage_boundary": "需依赖低氧分压极限电流分离模型与温度校准公式确定计算边界。",
+      "aliases": ["R_O2,local"],
+      "evidence_ids": ["EV-05"],
+      "status": "pending",
+      "pending_code": "access_failed",
+      "status_reason": "access_failed: SYN-S02离线仅包含摘要，全文无法访问，摘要明确未给出温度校准与提取边界公式，暂无法核验完整定义边界。"
+    }
+  ]
+}

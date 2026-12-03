@@ -1,0 +1,53 @@
+{
+  "library_version": "0.9.0",
+  "terms": [
+    {
+      "term_id": "ECAT-01",
+      "zh": "电化学活性面积",
+      "en": "electrochemical surface area",
+      "subfield": "电催化表征",
+      "definition": "在双电层电容校正后，通过氢欠电位沉积电荷积分获得的催化剂有效电化学表面积。",
+      "usage_boundary": "仅适用于具有清晰Hupd区的贵金属催化剂；非贵金属体系通常采用双电层电容法。",
+      "aliases": ["ECSA"],
+      "evidence_ids": ["EV-OLD-01"],
+      "status": "collected",
+      "status_reason": "旧表已收录"
+    },
+    {
+      "term_id": "ECAT-02",
+      "zh": "电化学表面积",
+      "en": "ECSA",
+      "subfield": "电催化表征",
+      "definition": "同ECAT-01的重复缩写词条。",
+      "usage_boundary": "待归并。",
+      "aliases": [],
+      "evidence_ids": ["EV-OLD-01"],
+      "status": "collected",
+      "status_reason": "旧表重复条目"
+    },
+    {
+      "term_id": "ECAT-03",
+      "zh": "半波电位",
+      "en": "half-wave potential",
+      "subfield": "电催化表征",
+      "definition": "混合动力学-扩散电流达到极限扩散电流密度一半时所对应的电极电位。",
+      "usage_boundary": "常用于RDE测试氧还原反应活性比较，须同时报告转速与负载量。",
+      "aliases": ["E1/2"],
+      "evidence_ids": ["EV-OLD-02"],
+      "status": "collected",
+      "status_reason": "旧表已收录"
+    },
+    {
+      "term_id": "ECAT-04",
+      "zh": "高频阻抗",
+      "en": "high-frequency resistance",
+      "subfield": "燃料电池测试",
+      "definition": "高频交流阻抗实部截距对应的欧姆内阻。",
+      "usage_boundary": "用于扣除欧姆降。",
+      "aliases": ["HFR"],
+      "evidence_ids": ["EV-OLD-NOTE"],
+      "status": "collected",
+      "status_reason": "旧表仅引用旧笔记"
+    }
+  ]
+}

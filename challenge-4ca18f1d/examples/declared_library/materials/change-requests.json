@@ -1,0 +1,9 @@
+{
+  "requests": [
+    {"id": "CR-01", "action": "merge_duplicate", "target": "ECAT-02 into ECAT-01"},
+    {"id": "CR-02", "action": "deduplicate_portal", "target": "SYN-S01 and SYN-S01-MIRROR share SYN-W01"},
+    {"id": "CR-03", "action": "replace_note_evidence", "target": "ECAT-04 using SYN-S02"},
+    {"id": "CR-04", "action": "add_term", "target": "过电位 (overpotential) from SYN-S01-MIRROR"},
+    {"id": "CR-05", "action": "add_term_with_fulltext_gap", "target": "局部氧传输阻力 (local oxygen transport resistance) when SYN-S02 full text is unavailable offline"}
+  ]
+}

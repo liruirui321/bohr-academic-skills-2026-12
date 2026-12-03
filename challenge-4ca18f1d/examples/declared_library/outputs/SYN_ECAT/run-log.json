@@ -1,0 +1,15 @@
+{
+  "case_id": "SYN_ECAT",
+  "mode": "maintain",
+  "model": "deterministic_curator+validation_demo",
+  "tools": ["inspect_term_case.py", "validate_term_bundle.py"],
+  "network_used": false,
+  "started_at": "2026-12-03T15:58:00Z",
+  "finished_at": "2026-12-03T15:59:00Z",
+  "human_revisions": [],
+  "raw_output_preserved": "raw/terms_raw.json",
+  "limitations": [
+    "离线材料模式（offline_materials_only）：未连接外部网络。",
+    "SYN-S02仅提供摘要（read_scope=abstract_only），全文无法获取，导致ECAT-06停留在pending（access_failed）。"
+  ]
+}

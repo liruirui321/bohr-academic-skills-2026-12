@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Bilingual Terminology Curator Configuration (Writing 25)",
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["auto", "audit", "build", "maintain"],
+      "default": "auto",
+      "description": "Execution mode read from input.json: audit (C01), build (C02), or maintain (C03)."
+    },
+    "offline_only": {
+      "type": "boolean",
+      "default": true,
+      "description": "Use only local materials declared relative to input.json when network_policy is offline_materials_only."
+    },
+    "dedup_same_paper": {
+      "type": "boolean",
+      "default": true,
+      "description": "Unify duplicate source-cards and multi-portal entries sharing the same paper (work_id/DOI/title)."
+    },
+    "require_verbatim_quote": {
+      "type": "boolean",
+      "default": true,
+      "description": "Require every evidence quote to match finite excerpts in sources.json/source-cards without paraphrase."
+    },
+    "allow_padding_to_target": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Never fabricate or pad entries to reach target_term_count; route unverified concepts to pending.json."
+    }
+  },
+  "additionalProperties": false
+}

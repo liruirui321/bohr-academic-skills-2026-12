@@ -1,0 +1,30 @@
+{
+  "schema_version": "writing25-input@1.0",
+  "synthetic_example": true,
+  "case_id": "SYN_ECAT",
+  "title": "声明领域演示库｜电催化与燃料电池表征术语库维护与验证",
+  "mode": "maintain",
+  "visibility": "public",
+  "domain": "化学与材料工程",
+  "subfield": "电催化与质子交换膜燃料电池表征",
+  "skill_type": "general_with_declared_demo",
+  "scope": [
+    "电化学活性面积与过电位",
+    "极化曲线与传质极化",
+    "催化剂失活与耐久性表征"
+  ],
+  "target_term_count": 5,
+  "quantity_policy": "目标为范围控制，不得为凑数编造；允许不足并说明原因。",
+  "network_policy": "offline_materials_only",
+  "source_index": "materials/sources.json",
+  "output_directory": "outputs/SYN_ECAT",
+  "existing_library": "materials/existing-library.json",
+  "evidence_file": "materials/existing-evidence.json",
+  "change_requests": "materials/change-requests.json",
+  "run_profile": {
+    "kind": "synthetic_demonstration",
+    "network": false,
+    "max_agent_steps": 40,
+    "max_wall_minutes": 20
+  }
+}

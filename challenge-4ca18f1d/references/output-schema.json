@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Writing 25 Terminology Library 7-File Output Contract",
+  "description": "Aligned verbatim with common/output-requirements.md for terms.json, pending.json, sources.json, evidence.json, changes.json, run-log.json, and summary.md.",
+  "type": "object",
+  "required": ["terms", "pending", "sources", "evidence", "changes", "run_log"],
+  "properties": {
+    "terms": {
+      "type": "object",
+      "required": ["library_version", "terms"],
+      "properties": {
+        "library_version": {"type": "string"},
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "term_id",
+              "zh",
+              "en",
+              "subfield",
+              "definition",
+              "usage_boundary",
+              "aliases",
+              "evidence_ids",
+              "status",
+              "status_reason"
+            ],
+            "properties": {
+              "term_id": {"type": "string"},
+              "zh": {"type": "string"},
+              "en": {"type": "string"},
+              "subfield": {"type": "string"},
+              "definition": {"type": "string"},
+              "usage_boundary": {"type": "string"},
+              "aliases": {"type": "array", "items": {"type": "string"}},
+              "evidence_ids": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+              "status": {"type": "string", "const": "collected"},
+              "status_reason": {"type": "string"},
+              "review_status": {
+                "type": "string",
+                "enum": ["unreviewed", "pending_expert_review", "expert_verified", "disputed"],
+                "default": "unreviewed"
+              }
+            }
+          }
+        }
+      }
+    },
+    "pending": {
+      "type": "object",
+      "required": ["terms"],
+      "properties": {
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "term_id",
+              "zh",
+              "en",
+              "subfield",
+              "definition",
+              "usage_boundary",
+              "aliases",
+              "evidence_ids",
+              "status",
+              "status_reason"
+            ],
+            "properties": {
+              "status": {"type": "string", "const": "pending"},
+              "pending_code": {
+                "type": "string",
+                "enum": ["missing", "unread", "access_failed", "concept_mismatch"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "required": ["sources"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source_id", "work_id", "language", "read_scope", "excerpts"],
+            "properties": {
+              "source_id": {"type": "string"},
+              "work_id": {"type": "string"},
+              "excerpts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["excerpt_id", "quote", "locator"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["evidence"],
+      "properties": {
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "evidence_id",
+              "term_id",
+              "source_id",
+              "excerpt_id",
+              "quote",
+              "locator",
+              "support_type",
+              "concept_note"
+            ],
+            "properties": {
+              "support_type": {
+                "type": "string",
+                "enum": ["term_usage", "definition", "bilingual_mapping"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "changes": {
+      "type": "object",
+      "required": ["changes"],
+      "properties": {
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["term_id", "action", "before", "after", "reason", "evidence_ids"]
+          }
+        }
+      }
+    },
+    "run_log": {
+      "type": "object",
+      "required": ["case_id", "mode", "model", "tools", "network_used", "started_at", "finished_at", "limitations"]
+    }
+  }
+}

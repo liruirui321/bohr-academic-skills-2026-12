@@ -1,0 +1,54 @@
+{
+  "evidence": [
+    {
+      "evidence_id": "EV-01",
+      "term_id": "ECAT-01",
+      "source_id": "SYN-S01",
+      "excerpt_id": "EX-01",
+      "quote": "Electrochemical surface area (ECSA) is determined by integrating the hydrogen underpotential deposition (Hupd) charge after double-layer capacitance correction.",
+      "locator": "Section 2.1, p. 3",
+      "support_type": "definition",
+      "concept_note": "Clarifies Hupd integration with double-layer correction."
+    },
+    {
+      "evidence_id": "EV-02",
+      "term_id": "ECAT-03",
+      "source_id": "SYN-S01",
+      "excerpt_id": "EX-02",
+      "quote": "Half-wave potential (E1/2) denotes the potential at which the kinetic-diffusion mixed current reaches half of the diffusion-limited current density.",
+      "locator": "Section 2.2, p. 4",
+      "support_type": "definition",
+      "concept_note": "Defines E1/2 on RDE curve."
+    },
+    {
+      "evidence_id": "EV-03",
+      "term_id": "ECAT-05",
+      "source_id": "SYN-S01-MIRROR",
+      "excerpt_id": "EX-03",
+      "quote": "Overpotential (η) at a benchmark current density of 10 mA cm^-2 measures the extra potential beyond the thermodynamic equilibrium potential required to drive the reaction.",
+      "locator": "Section 2.3, p. 5",
+      "support_type": "definition",
+      "concept_note": "Defines overpotential anchored at 10 mA cm^-2."
+    },
+    {
+      "evidence_id": "EV-04",
+      "term_id": "ECAT-04",
+      "source_id": "SYN-S02",
+      "excerpt_id": "EX-04",
+      "quote": "高频阻抗（HFR）实部截距用于扣除外电路与质子膜引入的欧姆电阻压降，从而分离活化极化与浓差极化。",
+      "locator": "摘要",
+      "support_type": "term_usage",
+      "concept_note": "Replaces old unverified personal note with abstract excerpt."
+    },
+    {
+      "evidence_id": "EV-05",
+      "term_id": "ECAT-06",
+      "source_id": "SYN-S02",
+      "excerpt_id": "EX-05",
+      "quote": "催化层局部氧传输阻力通常在低氧分压极限电流测试中提取，但本文摘要未给出温度校准公式。",
+      "locator": "摘要",
+      "support_type": "term_usage",
+      "concept_note": "Mentions concept in abstract without full formula; drives pending(access_failed)."
+    }
+  ]
+}
