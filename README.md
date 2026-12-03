@@ -24,3 +24,10 @@ Public repository for reusable academic-efficiency Skills submitted to the **Boh
   - Zero-dependency Python 3 evidence/manuscript extractor & 8-point contract v0.6 validator: [`challenge-44dab433/scripts/`](challenge-44dab433/scripts/)
   - 4-bucket defensive cleanup playbook & schemas: [`challenge-44dab433/references/`](challenge-44dab433/references/)
   - Reproducible synthetic end-to-end walkthrough: [`challenge-44dab433/examples/`](challenge-44dab433/examples/)
+
+- **`challenge-b54a152b/`** — [Academic Discussion Draft Hygiene (`challenge-b54a152b`, DW01)](challenge-b54a152b/SKILL.md)
+  - Entry point: [`challenge-b54a152b/SKILL.md`](challenge-b54a152b/SKILL.md)
+  - Documentation: [`challenge-b54a152b/README.md`](challenge-b54a152b/README.md)
+  - Zero-dependency Python 3 evidence/outline partition extractor & 8-point natural-text validator: [`challenge-b54a152b/scripts/`](challenge-b54a152b/scripts/)
+  - Draft-time hygiene playbook & schemas: [`challenge-b54a152b/references/`](challenge-b54a152b/references/)
+  - Reproducible synthetic end-to-end walkthrough: [`challenge-b54a152b/examples/`](challenge-b54a152b/examples/)

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DW01 Internal Validation & Natural Text Contract v0.10",
+  "description": "Per common/output-requirements.md v0.10, main agent response MUST be pure Discussion prose (natural_text) without JSON, tables, or change lists. This schema describes the internal /app/work/validation.json artifact produced by validate_draft_output.py.",
+  "type": "object",
+  "required": ["valid", "case_id", "output_mode", "cjk_char_count", "errors", "warnings"],
+  "properties": {
+    "valid": {"type": "boolean"},
+    "case_id": {"type": "string"},
+    "output_mode": {"type": "string", "const": "natural_text"},
+    "cjk_char_count": {"type": "integer", "minimum": 0},
+    "errors": {"type": "array", "items": {"type": "string"}},
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

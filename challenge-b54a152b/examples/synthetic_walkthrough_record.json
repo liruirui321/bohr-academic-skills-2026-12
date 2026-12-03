@@ -1,0 +1,30 @@
+{
+  "synthetic_example": true,
+  "note": "Generated end-to-end on synthetic P01 fixture; Wenyon public package omits runtime materials.",
+  "extractor_version": "1.0.0",
+  "extracted_stats": {
+    "evidence_files": 2,
+    "outline_files": 1,
+    "verified_number_count": 11,
+    "boundary_count": 2,
+    "quarantined_question_count": 1
+  },
+  "outline_quarantined": [
+    {
+      "text": "2. 待核实问题（无实测数据）：会不会受教室朝向采光或季节湿度起伏影响？",
+      "ungrounded_keywords": [
+        "教室朝向采光",
+        "季节湿度"
+      ]
+    }
+  ],
+  "sample_draft_text": "本研究在单中心 120 名受试者（实验班与对照班各 60 人）的非随机教学队列对比中观察到，实验班的期末实操得分较对照班平均提高 +8.6 分（95% CI 5.2–12.0 分，P = 0.002），表明情景实训设计有助于提升操作层面的课程掌握水平。与此同时，两组在理论笔试得分上未见显著差异（点估计 +0.9 分，95% CI -1.4 至 3.2 分，P = 0.44），说明该教学干预的收益主要集中于实践操作维度，而非直接转化为一般理论测试分数的同步上升。\n\n在解释上述发现时应明确研究的适用范围与方法学边界。首先，本研究为单中心观察对比，且按教学班进行非随机分组，观测到的组间差异反映相关关系而非经随机化确认的直接因果效应；其次，当前结果尚未在跨校或不同专业课程中开展外部验证，外推至其他教学场景时应保持谨慎，不宜超过现有本科课程范围作过度延伸。\n\n综上，现阶段证据支持在同类型单中心课程中针对实操训练环节进一步优化教学安排，同时保留理论考核无显著差异的客观边界。下一步拟在两所高校合作开展多中心前瞻性随机对照试验，以检验上述实操收益在不同生源与教学环境中的可重复性。",
+  "validation_report": {
+    "valid": true,
+    "case_id": "P01_SYNTHETIC",
+    "output_mode": "natural_text",
+    "cjk_char_count": 400,
+    "errors": [],
+    "warnings": []
+  }
+}

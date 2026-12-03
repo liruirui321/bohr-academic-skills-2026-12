@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Discussion Draft Hygiene Configuration (DW01)",
+  "type": "object",
+  "properties": {
+    "language": {
+      "type": "string",
+      "enum": ["auto", "zh", "en"],
+      "default": "zh"
+    },
+    "output_mode": {
+      "type": "string",
+      "enum": ["natural_text"],
+      "default": "natural_text",
+      "description": "DW01 requires clean publication-ready Discussion prose in the final response without JSON or meta-tables."
+    },
+    "quarantine_unverified_outline_items": {
+      "type": "boolean",
+      "default": true,
+      "description": "Prevent unverified outline questions from becoming stated defects or findings."
+    },
+    "strict_numeric_interval_check": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enforce deterministic preservation of verified point estimates, intervals, and negative outcomes."
+    }
+  },
+  "additionalProperties": false
+}
