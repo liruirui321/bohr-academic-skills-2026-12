@@ -1,0 +1,142 @@
+{
+  "synthetic_example": true,
+  "note": "Generated end-to-end on synthetic P01 fixture; Wenyon public package only bundles case.json stubs without materials files.",
+  "extractor_version": "1.0.0",
+  "extracted_stats": {
+    "paragraph_count": 3,
+    "locked_count": 0,
+    "evidence_file_count": 1,
+    "flagged_hedge_count": 4
+  },
+  "extracted_anchors": {
+    "evidence_anchors": {
+      "numbers_and_units": [
+        "01 S",
+        "n = 142",
+        "78.2%",
+        "64.1%",
+        "P = 0.014",
+        "P = 0.78"
+      ],
+      "citations": [
+        "[1]"
+      ],
+      "negative_or_null_findings": [
+        "- Negative / null finding: no significant difference was observed in self-reported anxiety scores between groups (3.12 vs 3.19, P = 0.78)."
+      ],
+      "design_limitations": [
+        {
+          "cue": "observational",
+          "sentence": "- Study design: single-center observational cohort across 2 undergraduate engineering courses (n = 142 students)."
+        },
+        {
+          "cue": "single-center",
+          "sentence": "- Study design: single-center observational cohort across 2 undergraduate engineering courses (n = 142 students)."
+        },
+        {
+          "cue": "non-randomized",
+          "sentence": "- Documented limitations: non-randomized allocation by class schedule; single-center setting limits direct generalization beyond undergraduate STEM courses."
+        }
+      ],
+      "follow_up_plans": [
+        "- Author follow-up plan: prospective multi-center randomized trial planned for the next academic year."
+      ]
+    },
+    "flagged_defensive_hedges": [
+      {
+        "pid": "P01",
+        "hedges": [
+          {
+            "category": "strawman_overclaim_denial",
+            "excerpt": "适用于所有学科与人群，当然事实并非绝对"
+          }
+        ]
+      },
+      {
+        "pid": "P02",
+        "hedges": [
+          {
+            "category": "ungrounded_confounder_list",
+            "excerpt": "无法排除未知遗传倾向、天气波动、教室照明等无数未测混杂因素对结果的干扰"
+          },
+          {
+            "category": "ungrounded_confounder_list",
+            "excerpt": "读者应对此保持高度警惕"
+          }
+        ]
+      },
+      {
+        "pid": "P03",
+        "hedges": [
+          {
+            "category": "stacked_self_undermining",
+            "excerpt": "勉强提供"
+          }
+        ]
+      }
+    ]
+  },
+  "final_output": {
+    "case_id": "P01_SYNTHETIC",
+    "result": {
+      "text": "本研究对 142 名本科生开展单中心观察性队列分析，发现主动测验教学组的期中通过率高于传统讲授组（78.2% vs 64.1%, P = 0.014）[1]，该结果适用于本科工程类课程的初步观察对比。\n\n两组在自评焦虑得分方面未观察到显著差异（3.12 vs 3.19, P = 0.78）。由于本研究采用按课表分配的非随机设计且样本仅来自单中心，上述观察性关联尚不能直接推断因果关系；下一步拟在下一学年开展前瞻性多中心随机对照试验，以进一步检验教学干预的真实效应与跨学科适用性。",
+      "preserved_boundaries": [
+        "单中心、非随机分组与观察性队列设计（未升级为因果证明）",
+        "两组通过率比较（78.2% vs 64.1%, P = 0.014）及引文 [1]",
+        "焦虑得分阴性结果（3.12 vs 3.19, P = 0.78）",
+        "下一步前瞻性多中心随机对照试验计划（保留拟验证状态）"
+      ]
+    },
+    "evidence": [
+      {
+        "material_id": "materials/evidence.md",
+        "supports": "n=142 单中心观察性队列、78.2% vs 64.1% (P=0.014) [1]、焦虑阴性结果 P=0.78、非随机限制及后续试验计划"
+      },
+      {
+        "material_id": "materials/original.txt",
+        "supports": "原讨论三段中虚设“适用于所有学科”靶子、无据天气/遗传混杂猜测与过度自贬套话定位"
+      }
+    ],
+    "changes": [
+      {
+        "location": "P01",
+        "action": "删去多余退让",
+        "original_excerpt": "有人或许认为该教学改革适用于所有学科与人群，当然事实并非绝对如此，本研究仅能谨慎呈现初步现象。",
+        "revised_excerpt": "该结果适用于本科工程类课程的初步观察对比。",
+        "reason": "删去先设立“适用于所有学科”虚设靶子再否认的套话，直接落在研究覆盖范围内。",
+        "evidence_basis": "evidence.md 明确范围为本科工程课程观察性队列。"
+      },
+      {
+        "location": "P02",
+        "action": "删去多余退让",
+        "original_excerpt": "我们无法排除未知遗传倾向、天气波动、教室照明等无数未测混杂因素对结果的干扰，读者应对此保持高度警惕与怀疑。",
+        "revised_excerpt": "两组在自评焦虑得分方面未观察到显著差异（3.12 vs 3.19, P = 0.78）。",
+        "reason": "删除研究记录中完全不存在的遗传、天气等泛化猜测与自毁式怀疑提示，完整保留焦虑阴性结果。",
+        "evidence_basis": "evidence.md 未记载遗传或天气混杂，仅报告按课表非随机分组。"
+      },
+      {
+        "location": "P03",
+        "action": "保留必要限定",
+        "original_excerpt": "尽管本文存在诸多明显不足、方法粗浅、价值十分有限、勉强提供微薄参考，但考虑到本队列采用按课表非随机分组……",
+        "revised_excerpt": "由于本研究采用按课表分配的非随机设计且样本仅来自单中心，上述观察性关联尚不能直接推断因果关系；下一步拟在下一学年开展前瞻性多中心随机对照试验……",
+        "reason": "删去叠加情绪自贬套话，保留非随机与单中心真实局限及下一步随机对照计划。",
+        "evidence_basis": "evidence.md 明确记载非随机、单中心限制与后续拟开展计划。"
+      }
+    ],
+    "status": {
+      "code": "success",
+      "reason": ""
+    },
+    "uncertainties": []
+  },
+  "validation_report": {
+    "valid": true,
+    "case_id": "P01_SYNTHETIC",
+    "status_code": "success",
+    "text_chars": 240,
+    "evidence_count": 2,
+    "changes_count": 3,
+    "errors": [],
+    "warnings": []
+  }
+}

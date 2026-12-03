@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "challenge-44dab433 DW02 Result Output Contract v0.6",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "changes", "status", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "preserved_boundaries": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      },
+      "additionalProperties": true
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["material_id", "supports"],
+        "properties": {
+          "material_id": {"type": "string", "minLength": 1},
+          "supports": {"type": "string", "minLength": 1}
+        },
+        "additionalProperties": true
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["location", "action", "original_excerpt", "revised_excerpt", "reason", "evidence_basis"],
+        "properties": {
+          "location": {"type": "string"},
+          "action": {"type": "string", "enum": ["删去多余退让", "压缩重复自贬", "保留必要限定", "保持原样"]},
+          "original_excerpt": {"type": "string"},
+          "revised_excerpt": {"type": "string"},
+          "reason": {"type": "string"},
+          "evidence_basis": {"type": "string"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": ["code", "reason"],
+      "properties": {
+        "code": {"type": "string", "enum": ["success", "partial", "unable_to_determine", "refused", "failed"]},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  },
+  "additionalProperties": true
+}

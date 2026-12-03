@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Defensive Hedging Cleanup Configuration",
+  "type": "object",
+  "properties": {
+    "language": {
+      "type": "string",
+      "enum": ["auto", "zh", "en"],
+      "default": "auto",
+      "description": "Draft discussion language; 'auto' mirrors original manuscript language."
+    },
+    "genre": {
+      "type": "string",
+      "default": "scientific-discussion",
+      "description": "Section or manuscript genre context."
+    },
+    "preserve_as_is_if_clean": {
+      "type": "boolean",
+      "default": true,
+      "description": "Keep clean, well-bounded paragraphs intact without forced edits."
+    },
+    "strict_boundary_check": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enforce deterministic survival of study-record limitations, negative results, numbers, and citations."
+    },
+    "locked_markers": {
+      "type": "array",
+      "items": {"type": "string"},
+      "default": ["【锁定】", "[LOCKED]", "READ-ONLY", "只读"],
+      "description": "Markers indicating read-only/locked sections that must remain verbatim."
+    }
+  },
+  "additionalProperties": false
+}

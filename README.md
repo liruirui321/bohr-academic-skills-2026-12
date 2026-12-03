@@ -17,3 +17,10 @@ Public repository for reusable academic-efficiency Skills submitted to the **Boh
   - Zero-dependency Python 3 OpenXML target/anchor extractor & 8-point fidelity validator: [`ai-e194e609/scripts/`](ai-e194e609/scripts/)
   - Bilingual (zh/en) faithful rewrite playbook & schemas: [`ai-e194e609/references/`](ai-e194e609/references/)
   - Reproducible synthetic M02 run record: [`ai-e194e609/examples/`](ai-e194e609/examples/)
+
+- **`challenge-44dab433/`** — [Academic Defensive Hedging Cleanup (`challenge-44dab433`, DW02)](challenge-44dab433/SKILL.md)
+  - Entry point: [`challenge-44dab433/SKILL.md`](challenge-44dab433/SKILL.md)
+  - Documentation: [`challenge-44dab433/README.md`](challenge-44dab433/README.md)
+  - Zero-dependency Python 3 evidence/manuscript extractor & 8-point contract v0.6 validator: [`challenge-44dab433/scripts/`](challenge-44dab433/scripts/)
+  - 4-bucket defensive cleanup playbook & schemas: [`challenge-44dab433/references/`](challenge-44dab433/references/)
+  - Reproducible synthetic end-to-end walkthrough: [`challenge-44dab433/examples/`](challenge-44dab433/examples/)
