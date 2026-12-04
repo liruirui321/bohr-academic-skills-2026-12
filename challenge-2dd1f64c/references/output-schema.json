@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Literature Screening & Ranking Output Contract (challenge-2dd1f64c)",
+  "title": "Literature Screening & Ranking Output Contract (challenge-2dd1f64c v2.0)",
   "type": "object",
   "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
   "properties": {
@@ -22,7 +22,18 @@
           "type": "object",
           "required": ["raw_candidate_count", "unique_paper_count", "duplicate_merged_count", "include_count", "maybe_count", "exclude_count"]
         },
-        "ranked_unique_papers": {"type": "array"},
+        "ranked_unique_papers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "rank", "canonical_key", "title", "study_design", "publication_stage",
+              "title_only_bait_risk", "relevance_tier", "screening_decision", "evidence_role",
+              "composite_score", "matched_criteria", "failed_criteria",
+              "abstract_evidence_quote", "tie_break_key", "rationale", "evidence_excerpt"
+            ]
+          }
+        },
         "duplicate_clusters": {"type": "array"},
         "conflicting_opinions": {"type": "array"},
         "all_record_audit": {"type": "array"},

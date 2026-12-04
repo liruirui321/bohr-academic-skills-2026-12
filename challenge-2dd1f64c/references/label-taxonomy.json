@@ -1,8 +1,11 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "relevance_tiers": ["directly_relevant", "indirectly_relevant", "irrelevant", "uncertain_insufficient_info"],
   "screening_decisions": ["include", "maybe", "exclude"],
   "evidence_roles": ["core_evidence", "method_reference", "background", "out_of_scope"],
+  "study_designs": ["original_empirical", "review_or_meta", "benchmark_or_dataset", "synthetic_fixture"],
+  "publication_stages": ["published_journal", "preprint", "unknown"],
+  "title_only_bait_risks": ["high", "medium", "low", "none"],
   "exclusion_codes": [
     "wrong_study_design",
     "out_of_time_window",

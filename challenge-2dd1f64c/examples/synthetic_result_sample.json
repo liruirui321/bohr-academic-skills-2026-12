@@ -1,7 +1,7 @@
 {
-  "case_id": "SYN-SCR-01",
+  "case_id": "SYN-SCR-V2",
   "status": "partial",
-  "status_reason": "Screened all 4 raw records into 3 unique studies (1 include, 1 maybe escalated on opinion conflict, 1 exclude); finite snapshot only.",
+  "status_reason": "SYNTHETIC EXAMPLE ONLY: Screened all 4 raw records into 3 unique studies (1 include, 1 maybe escalated on opinion conflict, 1 exclude); finite snapshot only.",
   "result": {
     "screening_summary": {
       "raw_candidate_count": 4,
@@ -16,63 +16,91 @@
         "rank": 1,
         "canonical_key": "doi:10.9999/syn.scr.1",
         "title": "Synthetic Electrochemical CO2 Reduction Catalyst",
+        "year": 2023,
+        "publication_stage": "published_journal",
+        "study_design": "original_empirical",
+        "title_only_bait_risk": "low",
         "relevance_tier": "directly_relevant",
         "screening_decision": "include",
         "evidence_role": "core_evidence",
-        "composite_score": 0.92,
+        "composite_score": 1.0,
         "confidence": "high",
         "escalate_human_review": false,
-        "rationale": "Matched electrochemical and faradaic efficiency criteria in abstract; year=2023 passes >=2020.",
-        "evidence_excerpt": "Measured faradaic efficiency of 91% in electrochemical flow cell."
+        "matched_criteria": ["abstract_method:electrochemical", "abstract_method:faradaic efficiency", "title_topic:electrochemical", "year_in_window:2023"],
+        "failed_criteria": [],
+        "abstract_evidence_quote": "Measured faradaic efficiency of 91% in an electrochemical flow cell.",
+        "tie_break_key": "prio=3|comp=1.0000|method=1.0000|year=2023|key=doi:10.9999/syn.scr.1",
+        "rationale": "Included: matched method terms ['electrochemical', 'faradaic efficiency'] in abstract/body and passed constraints (score=1.0).",
+        "evidence_excerpt": "Measured faradaic efficiency of 91% in an electrochemical flow cell."
       },
       {
         "rank": 2,
         "canonical_key": "doi:10.9999/syn.scr.2",
         "title": "Synthetic Copper Tandem Electrode",
+        "year": 2022,
+        "publication_stage": "published_journal",
+        "study_design": "synthetic_fixture",
+        "title_only_bait_risk": "none",
         "relevance_tier": "indirectly_relevant",
         "screening_decision": "maybe",
         "evidence_role": "method_reference",
-        "composite_score": 0.68,
+        "composite_score": 0.75,
         "confidence": "low",
         "escalate_human_review": true,
-        "rationale": "Conflicting fixture opinions (include vs exclude) require human escalation.",
-        "evidence_excerpt": "Synthetic Copper Tandem Electrode"
+        "matched_criteria": ["abstract_method:electrochemical", "abstract_method:faradaic efficiency", "year_in_window:2022"],
+        "failed_criteria": [],
+        "abstract_evidence_quote": "Electrochemical tandem catalyst test with moderate faradaic efficiency.",
+        "tie_break_key": "prio=2|comp=0.7500|method=1.0000|year=2022|key=doi:10.9999/syn.scr.2",
+        "rationale": "Conflicting fixture opinions ['exclude', 'include'] detected; escalated to human review.",
+        "evidence_excerpt": "Electrochemical tandem catalyst test with moderate faradaic efficiency."
       },
       {
         "rank": 3,
         "canonical_key": "doi:10.9999/syn.scr.3",
         "title": "Synthetic Electrochemical Narrative Review",
+        "year": 2023,
+        "publication_stage": "published_journal",
+        "study_design": "review_or_meta",
+        "title_only_bait_risk": "high",
         "relevance_tier": "irrelevant",
         "screening_decision": "exclude",
         "evidence_role": "out_of_scope",
-        "composite_score": 0.25,
+        "composite_score": 0.125,
         "confidence": "high",
         "escalate_human_review": false,
-        "rationale": "Excluded study type 'narrative review' matched despite title keyword.",
+        "matched_criteria": ["title_topic:electrochemical", "year_in_window:2023"],
+        "failed_criteria": ["missing_in_abstract:electrochemical", "missing_in_abstract:faradaic efficiency", "excluded_study_type:narrative review"],
+        "abstract_evidence_quote": "This narrative review summarizes historical trends.",
+        "tie_break_key": "prio=1|comp=0.1250|method=0.0000|year=2023|key=doi:10.9999/syn.scr.3",
+        "rationale": "Excluded: excluded_study_type=['narrative review'] (title_only_bait_risk=high).",
         "evidence_excerpt": "This narrative review summarizes historical trends."
       }
     ],
     "duplicate_clusters": [
       {
         "canonical_key": "doi:10.9999/syn.scr.1",
-        "member_record_ids": ["REC-01", "REC-01-DUP"]
+        "cluster_type": "preprint_published_pair",
+        "primary_record_id": "REC-01",
+        "member_record_ids": ["REC-01-PREPRINT", "REC-01"],
+        "publication_stages": ["preprint", "published_journal"]
       }
     ],
     "conflicting_opinions": [
       {
         "canonical_key": "doi:10.9999/syn.scr.2",
-        "opinions": ["include", "exclude"],
+        "opinions": ["exclude", "include"],
         "resolution": "escalate_human_review"
       }
     ],
     "all_record_audit": [
-      {"record_id": "REC-01", "canonical_key": "doi:10.9999/syn.scr.1", "disposition": "primary_screened"},
-      {"record_id": "REC-01-DUP", "canonical_key": "doi:10.9999/syn.scr.1", "disposition": "duplicate_merged"},
-      {"record_id": "REC-02", "canonical_key": "doi:10.9999/syn.scr.2", "disposition": "primary_screened"},
-      {"record_id": "REC-03", "canonical_key": "doi:10.9999/syn.scr.3", "disposition": "primary_screened"}
+      {"record_id": "REC-01-PREPRINT", "canonical_key": "doi:10.9999/syn.scr.1", "publication_stage": "preprint", "disposition": "duplicate_merged"},
+      {"record_id": "REC-01", "canonical_key": "doi:10.9999/syn.scr.1", "publication_stage": "published_journal", "disposition": "primary_screened"},
+      {"record_id": "REC-02", "canonical_key": "doi:10.9999/syn.scr.2", "publication_stage": "published_journal", "disposition": "primary_screened"},
+      {"record_id": "REC-03", "canonical_key": "doi:10.9999/syn.scr.3", "publication_stage": "published_journal", "disposition": "primary_screened"}
     ],
     "boundary_disclosure": {
       "snapshot_scope": "finite_snapshot_only",
+      "global_recall_claimed": false,
       "human_review_fabricated": false
     }
   },
@@ -80,14 +108,14 @@
     {
       "element_id": "EV-01",
       "source_document_id": "case.json",
-      "locator": "candidates[0]",
-      "verbatim_excerpt": "Measured faradaic efficiency of 91% in electrochemical flow cell."
+      "locator": "case.json:candidates[0]",
+      "verbatim_excerpt": "Measured faradaic efficiency of 91% in an electrochemical flow cell."
     }
   ],
   "uncertainties": [
     {
       "issue_type": "conflicting_opinions",
-      "description": "doi:10.9999/syn.scr.2 has conflicting fixture opinions (include vs exclude).",
+      "description": "doi:10.9999/syn.scr.2 has conflicting fixture opinions ['exclude', 'include'].",
       "manual_review_target": "canonical:doi:10.9999/syn.scr.2"
     }
   ]
