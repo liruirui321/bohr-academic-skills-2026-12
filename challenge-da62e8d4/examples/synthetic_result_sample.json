@@ -1,0 +1,72 @@
+{
+  "case_id": "SYN-REPRO-01",
+  "status": "partial",
+  "status_reason": "Synthetic example: Candidate A within pre-registered tolerance; Candidate B exceeded tolerance due to default regularization fallback; original author repo missing.",
+  "result": {
+    "repro_verdict": "partially_reproducible",
+    "environment_snapshot": {
+      "python_version": "3.11.0",
+      "platform": "Linux-synthetic",
+      "artifact_hashes": {"case.json": "0000aaaa1111bbbb"}
+    },
+    "missing_artifacts": [
+      {"artifact_id": "original_author_repo_v1", "impact": "Only organizer synthetic candidate scripts verified, not original repo."}
+    ],
+    "parameter_table": [
+      {
+        "name": "ridge_lambda",
+        "paper_value": 0.01,
+        "code_value": 0.1,
+        "effective_value": 0.01,
+        "provenance": "explicit_in_paper",
+        "source_locator": "case.json#parameters.ridge_lambda"
+      }
+    ],
+    "execution_records": [
+      {"script": "candidate_a.py", "exit_code": 0, "seed": 42},
+      {"script": "candidate_b.py", "exit_code": 0, "seed": 42}
+    ],
+    "metric_comparisons": [
+      {
+        "metric_name": "rmse",
+        "candidate_id": "candidate_a",
+        "target_value": 0.05,
+        "observed_value": 0.0512,
+        "abs_diff": 0.0012,
+        "abs_tol": 0.005,
+        "within_tolerance": true
+      },
+      {
+        "metric_name": "rmse",
+        "candidate_id": "candidate_b",
+        "target_value": 0.05,
+        "observed_value": 0.089,
+        "abs_diff": 0.039,
+        "abs_tol": 0.005,
+        "within_tolerance": false
+      }
+    ],
+    "discrepancy_attributions": [
+      {
+        "candidate_id": "candidate_b",
+        "discrepancy_code": "hyperparameter_mismatch_or_default",
+        "evidence_detail": "candidate_b.py used default ridge_lambda=0.1 instead of paper value 0.01."
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "element_id": "EV-1",
+      "source_document_id": "case.json",
+      "locator": "target_metrics.rmse",
+      "verbatim_excerpt": "original_author_repo_v1"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "missing_original_artifact",
+      "description": "Original author repository not included; verification covers synthetic candidate methods only.",
+      "manual_review_target": "original_author_repo_v1"
+    }
+  ]
+}

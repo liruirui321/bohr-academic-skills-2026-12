@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Research Frontier & Trend Analyzer Configuration",
+  "type": "object",
+  "properties": {
+    "small_sample_threshold": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 20,
+      "default": 5
+    },
+    "track_date_stage_provenance": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "require_multi_criteria_representatives": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "require_exclusion_evidence_for_gaps": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,33 @@
+{
+  "taxonomy_version": "1.0.0",
+  "annotation_types": [
+    "highlight",
+    "underline",
+    "margin_note",
+    "handwritten_ocr",
+    "web_clip",
+    "inline_comment"
+  ],
+  "note_categories": [
+    "question",
+    "method",
+    "finding",
+    "reusable_takeaway",
+    "open_doubt"
+  ],
+  "link_relations": [
+    "supports",
+    "contradicts",
+    "extends",
+    "uses_method",
+    "same_dataset",
+    "pending_verification"
+  ],
+  "uncertainty_codes": [
+    "low_ocr_confidence",
+    "anchor_drift_risk",
+    "version_split_annotations",
+    "encrypted_or_unreadable_source",
+    "pending_link_verification"
+  ]
+}

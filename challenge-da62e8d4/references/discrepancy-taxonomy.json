@@ -1,0 +1,52 @@
+{
+  "taxonomy_version": "1.0.0",
+  "parameter_provenance": [
+    "explicit_in_paper",
+    "inferred_from_code",
+    "default_fallback",
+    "conflict_unresolved"
+  ],
+  "repro_verdicts": [
+    "reproducible",
+    "partially_reproducible",
+    "not_reproducible",
+    "cannot_determine"
+  ],
+  "discrepancy_codes": [
+    {
+      "code": "hyperparameter_mismatch_or_default",
+      "label_zh": "超参数与论文不一致或代码使用了未声明默认值",
+      "required_evidence": ["parameter_name", "paper_value", "code_value"]
+    },
+    {
+      "code": "environment_or_dependency_drift",
+      "label_zh": "Python/依赖库版本、浮点精度或硬件/驱动差异",
+      "required_evidence": ["environment_field", "expected_vs_actual"]
+    },
+    {
+      "code": "data_split_or_preprocessing_diff",
+      "label_zh": "数据集切分、归一化口径或样本过滤规则差异",
+      "required_evidence": ["data_rule_diff", "affected_sample_or_split"]
+    },
+    {
+      "code": "implementation_bug_or_divergence",
+      "label_zh": "候选实现逻辑错误、公式符号/索引偏差或算法分支不一致",
+      "required_evidence": ["script_path_and_line", "observed_behavior"]
+    },
+    {
+      "code": "paper_underspecification",
+      "label_zh": "论文正文与附录未完整披露关键实现细节或随机种子",
+      "required_evidence": ["missing_detail", "paper_locator"]
+    },
+    {
+      "code": "stochastic_seed_variance",
+      "label_zh": "随机种子或非确定性并行计算导致的数值波动",
+      "required_evidence": ["seeds_tested", "variance_range"]
+    },
+    {
+      "code": "missing_original_artifact",
+      "label_zh": "缺少原作者代码仓库、原始数据或实验设备条件导致无法完整复算",
+      "required_evidence": ["missing_artifact_id", "impact_on_metric"]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reading Annotation Distiller Configuration",
+  "type": "object",
+  "properties": {
+    "min_ocr_confidence": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "default": 0.75
+    },
+    "preserve_color_semantics": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "require_note_backlinks": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "reject_keyword_only_links": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    }
+  },
+  "additionalProperties": false
+}

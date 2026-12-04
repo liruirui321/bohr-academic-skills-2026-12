@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Research Frontier & Trend Output Contract (challenge-073af7d3)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "corpus_summary",
+        "temporal_trends",
+        "topic_evolution",
+        "representative_works",
+        "research_gaps"
+      ],
+      "properties": {
+        "corpus_summary": {"type": "object"},
+        "temporal_trends": {"type": "array"},
+        "topic_evolution": {"type": "array"},
+        "representative_works": {"type": "array"},
+        "research_gaps": {"type": "array"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

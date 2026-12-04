@@ -1,0 +1,38 @@
+{
+  "taxonomy_version": "1.0.0",
+  "novelty_dimensions": [
+    "method_innovation",
+    "data_innovation",
+    "scenario_transfer",
+    "conclusion_revision"
+  ],
+  "novelty_verdicts": [
+    "novel_within_local_corpus",
+    "partially_covered_by_prior",
+    "already_covered_by_prior",
+    "cannot_determine_from_local_corpus"
+  ],
+  "comparability_statuses": [
+    "directly_comparable",
+    "partially_comparable",
+    "incomparable"
+  ],
+  "prerequisite_statuses": [
+    "verified_in_input",
+    "explicit_assumption",
+    "missing_or_blocked"
+  ],
+  "overall_feasibility_levels": [
+    "feasible_conditional",
+    "partially_feasible",
+    "blocked_or_infeasible",
+    "cannot_determine"
+  ],
+  "uncertainty_codes": [
+    "local_corpus_boundary",
+    "conflicting_prior_evidence",
+    "unverified_prerequisite_assumption",
+    "incomparable_baselines",
+    "insufficient_prior_literature"
+  ]
+}

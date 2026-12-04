@@ -1,0 +1,28 @@
+{
+  "taxonomy_version": "1.0.0",
+  "exclusion_reason_codes": [
+    {"code": "E_OUT_OF_POPULATION_OR_DOMAIN", "label_zh": "研究对象或领域不符纳入标准", "stage": "both"},
+    {"code": "E_WRONG_INTERVENTION_OR_METHOD", "label_zh": "干预/方法不属于目标范围", "stage": "both"},
+    {"code": "E_NO_COMPARABLE_OUTCOME_OR_METRIC", "label_zh": "缺少可比较结局指标或定量数据", "stage": "full_text"},
+    {"code": "E_WRONG_STUDY_TYPE", "label_zh": "文献类型不符（如纯综述/社论/会议摘要无数据）", "stage": "both"},
+    {"code": "E_OUTSIDE_TIME_WINDOW", "label_zh": "发表时间超出预设检索时间窗", "stage": "title_abstract"},
+    {"code": "E_LANGUAGE_EXCLUDED", "label_zh": "语种不在预设纳入语言范围内", "stage": "title_abstract"},
+    {"code": "E_UNAVAILABLE_FULLTEXT", "label_zh": "无法获取全文（付费墙/链接失效/仅题录）", "stage": "full_text"},
+    {"code": "E_DUPLICATE_RECORD", "label_zh": "与已纳入记录重复（同 DOI/PMID/题录）", "stage": "title_abstract"}
+  ],
+  "quality_dimensions": [
+    "selection_and_sampling",
+    "measurement_and_protocol_rigor",
+    "confounding_or_baseline_control",
+    "reporting_and_data_completeness"
+  ],
+  "quality_ratings": ["low_risk", "moderate_concern", "high_risk", "unclear"],
+  "uncertainty_codes": [
+    "screening_disagreement",
+    "unavailable_fulltext",
+    "protocol_amendment",
+    "conflicting_evidence_unresolved",
+    "local_corpus_boundary",
+    "missing_metadata"
+  ]
+}

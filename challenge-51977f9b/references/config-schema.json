@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Systematic Literature Review Auditor Configuration",
+  "type": "object",
+  "properties": {
+    "dedup_title_similarity_threshold": {
+      "type": "number",
+      "minimum": 0.6,
+      "maximum": 1.0,
+      "default": 0.88
+    },
+    "enforce_prisma_flow_conservation": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "require_clause_id_on_exclusion": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "require_dimension_level_quality": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "allow_global_completeness_claim_offline": {
+      "type": "boolean",
+      "const": false,
+      "default": false
+    }
+  },
+  "additionalProperties": false
+}

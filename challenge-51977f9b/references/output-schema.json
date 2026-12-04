@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Systematic Literature Review Output Contract (challenge-51977f9b)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "question_decomposition",
+        "search_strategy",
+        "ie_criteria",
+        "screening_flow",
+        "excluded_records",
+        "included_studies",
+        "synthesis_claims",
+        "conflicting_evidence",
+        "research_gaps"
+      ],
+      "properties": {
+        "question_decomposition": {"type": "object"},
+        "search_strategy": {"type": "array"},
+        "ie_criteria": {"type": "object"},
+        "screening_flow": {
+          "type": "object",
+          "required": [
+            "identified_raw",
+            "duplicates_removed",
+            "screened_title_abstract",
+            "excluded_title_abstract",
+            "fulltext_assessed",
+            "excluded_fulltext",
+            "included_count"
+          ]
+        },
+        "excluded_records": {"type": "array"},
+        "included_studies": {"type": "array"},
+        "synthesis_claims": {"type": "array"},
+        "conflicting_evidence": {"type": "array"},
+        "research_gaps": {"type": "array"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

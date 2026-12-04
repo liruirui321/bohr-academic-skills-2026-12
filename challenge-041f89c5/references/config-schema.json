@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Topic Novelty & Feasibility Evaluator Configuration",
+  "type": "object",
+  "properties": {
+    "required_feasibility_dimensions": {
+      "type": "array",
+      "default": ["data", "compute", "experimental_setup", "time_window", "team_capability"]
+    },
+    "allow_global_novelty_claim_from_local_corpus": {
+      "type": "boolean",
+      "const": false,
+      "default": false
+    },
+    "require_falsification_condition": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "require_prerequisite_evidence_tags": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    }
+  },
+  "additionalProperties": false
+}

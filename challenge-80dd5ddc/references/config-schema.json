@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Research KB QA Verifier Configuration",
+  "type": "object",
+  "properties": {
+    "chunk_size_lines": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 200,
+      "default": 25
+    },
+    "top_k_passages_per_question": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "default": 5
+    },
+    "require_sha256_on_inventory": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "enforce_abstention_on_missing_evidence": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "allow_external_zotero_or_web_backfill": {
+      "type": "boolean",
+      "const": false,
+      "default": false
+    }
+  },
+  "additionalProperties": false
+}

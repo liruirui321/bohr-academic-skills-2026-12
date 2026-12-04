@@ -1,0 +1,42 @@
+{
+  "case_id": "SYN-KB-01",
+  "status": "partial",
+  "status_reason": "Synthetic example: Q-001 resolved with version-conflict attribution; Q-002 abstained due to missing evidence in KB.",
+  "result": {
+    "file_inventory": [
+      {"path": "case.json", "file_type": "json", "size_bytes": 400, "sha256_prefix": "aaaa000011112222", "read_status": "readable", "version_tag": "unversioned"},
+      {"path": "notes/protocol_v1.md", "file_type": "md", "size_bytes": 120, "sha256_prefix": "bbbb000011112222", "read_status": "readable", "version_tag": "v1"},
+      {"path": "notes/protocol_v2.md", "file_type": "md", "size_bytes": 130, "sha256_prefix": "cccc000011112222", "read_status": "readable", "version_tag": "v2"}
+    ],
+    "duplicate_groups": [],
+    "version_families": [
+      {"family_key": "protocol", "members": [{"path": "notes/protocol_v1.md", "version_tag": "v1"}, {"path": "notes/protocol_v2.md", "version_tag": "v2"}]}
+    ],
+    "qa_answers": [
+      {
+        "question_id": "Q-001",
+        "answer_status": "conflicting_sources",
+        "answer_text": "protocol_v1 specifies 450 C whereas protocol_v2 revises annealing temperature to 520 C.",
+        "citations": [
+          {"source_file": "notes/protocol_v1.md", "version_tag": "v1", "sha256_prefix": "bbbb000011112222", "locator": "line=1-2", "verbatim_excerpt": "Annealing temperature: 450 C"},
+          {"source_file": "notes/protocol_v2.md", "version_tag": "v2", "sha256_prefix": "cccc000011112222", "locator": "line=1-2", "verbatim_excerpt": "Annealing temperature: 520 C"}
+        ],
+        "missing_evidence_note": "Administrative confirmation needed on whether v2 supersedes v1 for all runs."
+      },
+      {
+        "question_id": "Q-002",
+        "answer_status": "insufficient_evidence_in_kb",
+        "answer_text": "Cannot determine XRD instrument serial number from the local knowledge base.",
+        "citations": [],
+        "missing_evidence_note": "No characterization instrument log or XRD raw metadata file exists in /input."
+      }
+    ]
+  },
+  "evidence": [
+    {"element_id": "Q-001", "source_document_id": "notes/protocol_v2.md", "locator": "line=1-2", "verbatim_excerpt": "Annealing temperature: 520 C"}
+  ],
+  "uncertainties": [
+    {"issue_type": "version_conflict", "description": "protocol_v1 (450 C) conflicts with protocol_v2 (520 C).", "manual_review_target": "notes/protocol_v2.md"},
+    {"issue_type": "insufficient_evidence", "description": "XRD serial number absent from local KB.", "manual_review_target": "Q-002"}
+  ]
+}

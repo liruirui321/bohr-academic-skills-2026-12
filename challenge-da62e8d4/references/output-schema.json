@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Paper Reproduction Output Contract (challenge-da62e8d4)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "repro_verdict",
+        "environment_snapshot",
+        "missing_artifacts",
+        "parameter_table",
+        "execution_records",
+        "metric_comparisons",
+        "discrepancy_attributions"
+      ],
+      "properties": {
+        "repro_verdict": {
+          "type": "string",
+          "enum": ["reproducible", "partially_reproducible", "not_reproducible", "cannot_determine"]
+        },
+        "environment_snapshot": {"type": "object"},
+        "missing_artifacts": {"type": "array"},
+        "parameter_table": {"type": "array"},
+        "execution_records": {"type": "array"},
+        "metric_comparisons": {"type": "array"},
+        "discrepancy_attributions": {"type": "array"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

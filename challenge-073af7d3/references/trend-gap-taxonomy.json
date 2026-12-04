@@ -1,0 +1,42 @@
+{
+  "taxonomy_version": "1.0.0",
+  "date_stages": [
+    "published_print",
+    "online_first",
+    "preprint",
+    "unknown_year"
+  ],
+  "signal_classifications": [
+    "sustained_inflection",
+    "small_sample_fluctuation",
+    "steady_plateau",
+    "insufficient_span"
+  ],
+  "evolution_types": [
+    "emerging",
+    "growing",
+    "merging",
+    "splitting",
+    "declining",
+    "terminology_drift"
+  ],
+  "representative_criteria": [
+    "foundational_method",
+    "high_citation_anchor",
+    "recent_frontier_shift",
+    "contradictory_benchmark",
+    "long_tail_originator"
+  ],
+  "gap_types": [
+    "recurring_unresolved_problem",
+    "method_regime_failure",
+    "unresolved_conflict"
+  ],
+  "uncertainty_codes": [
+    "small_sample_warning",
+    "date_stage_boundary_shift",
+    "unknown_year_records",
+    "terminology_polysemy",
+    "local_corpus_boundary"
+  ]
+}

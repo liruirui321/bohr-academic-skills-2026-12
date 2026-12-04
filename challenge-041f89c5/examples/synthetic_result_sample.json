@@ -1,0 +1,64 @@
+{
+  "case_id": "SYN-TOPIC-01",
+  "status": "partial",
+  "status_reason": "Synthetic example: novelty bounded to local corpus (scenario_transfer); compute prerequisite marked as explicit_assumption.",
+  "result": {
+    "question_formulation": {
+      "target_subject": "Synthetic proton-exchange polymer membranes",
+      "key_variables": "Input: humidity cycle sequence; Output: high-frequency impedance drift; Control: temperature 80 C",
+      "comparison_baseline": "Linear autoregressive baseline (PW-01)",
+      "expected_claim": "Temporal graph model reduces impedance forecast RMSE by >= 10% over PW-01",
+      "falsification_condition": "Observed RMSE reduction < 5% or paired t-test p >= 0.05 on holdout cycle"
+    },
+    "prior_work_matrix": [
+      {
+        "work_id": "PW-01",
+        "task": "Impedance drift forecasting",
+        "method": "Autoregressive linear filter",
+        "dataset": "Membrane-Lab-A",
+        "evaluation_metric": "RMSE",
+        "key_finding": "Linear model degrades after 100 hydration cycles.",
+        "comparability_status": "directly_comparable"
+      },
+      {
+        "work_id": "PW-02",
+        "task": "Battery impedance forecasting",
+        "method": "Temporal GNN",
+        "dataset": "Li-Ion-Pack-B",
+        "evaluation_metric": "MAE",
+        "key_finding": "Temporal GNN reduces MAE on Li-ion cells.",
+        "comparability_status": "partially_comparable",
+        "incomparable_reason": "Different electrochemical system and metric (MAE vs RMSE)."
+      }
+    ],
+    "novelty_assessment": [
+      {
+        "claim_id": "NOV-1",
+        "novelty_dimension": "scenario_transfer",
+        "verdict": "partially_covered_by_prior",
+        "closest_prior_work_ids": ["PW-02"],
+        "boundary_rationale": "Temporal GNN architecture already demonstrated in PW-02; contribution here is domain transfer to polymer membranes."
+      }
+    ],
+    "feasibility_audit": {
+      "overall_feasibility": "feasible_conditional",
+      "prerequisites": {
+        "data": {"status": "verified_in_input", "detail": "Membrane-Lab-A cycle dataset referenced in case.json."},
+        "compute": {"status": "explicit_assumption", "detail": "Assumes 1x 24GB GPU available for training."},
+        "experimental_setup": {"status": "verified_in_input", "detail": "80 C hydration protocol defined."},
+        "time_window": {"status": "explicit_assumption", "detail": "Assumes 8-week validation schedule."},
+        "team_capability": {"status": "explicit_assumption", "detail": "Assumes GNN training familiarity."}
+      },
+      "failure_risks": ["Small sample size may overfit GNN compared to PW-01 linear model."]
+    },
+    "conflicting_evidence": [
+      {"work_id": "PW-01", "conflict_note": "PW-01 notes simple regularized linear models match deep models under low-cycle regimes."}
+    ]
+  },
+  "evidence": [
+    {"element_id": "NOV-1", "source_document_id": "case.json", "locator": "prior_works[1]", "verbatim_excerpt": "Temporal GNN reduces MAE on Li-ion cells"}
+  ],
+  "uncertainties": [
+    {"issue_type": "unverified_prerequisite_assumption", "description": "Compute and schedule prerequisites are explicit assumptions, not verified in input."}
+  ]
+}

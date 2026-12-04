@@ -1,0 +1,74 @@
+{
+  "case_id": "SYN-ANN-01",
+  "status": "partial",
+  "status_reason": "Synthetic example: 2 annotations preserved with page/type/color anchors; ANN-2 flagged for low OCR confidence (0.62).",
+  "result": {
+    "document_inventory": [
+      {"path": "case.json", "file_type": "json", "size_bytes": 512, "sha256_prefix": "1111aaaa2222bbbb", "version_tag": "unversioned", "read_status": "readable"}
+    ],
+    "extracted_annotations": [
+      {
+        "annotation_id": "ANN-1",
+        "source_file": "case.json",
+        "sha256_prefix": "1111aaaa2222bbbb",
+        "version_tag": "v2",
+        "page": 3,
+        "anchor_locator": "page=3;line=14-16",
+        "annotation_type": "highlight",
+        "color_or_tag": "yellow_finding",
+        "annotated_text": "Membrane resistance dropped by 18% after hydration cycle 3.",
+        "user_comment": "Compare with baseline dry test."
+      },
+      {
+        "annotation_id": "ANN-2",
+        "source_file": "case.json",
+        "sha256_prefix": "1111aaaa2222bbbb",
+        "version_tag": "v1",
+        "page": 2,
+        "anchor_locator": "page=2;bbox=40,120,280,155",
+        "annotation_type": "handwritten_ocr",
+        "color_or_tag": "red_doubt",
+        "annotated_text": "Check humidity sensor drift at 60 C.",
+        "user_comment": "OCR margin note",
+        "ocr_confidence": 0.62
+      }
+    ],
+    "structured_notes": [
+      {
+        "note_id": "NOTE-1",
+        "note_category": "finding",
+        "summary": "Hydration cycle 3 reduced membrane resistance by 18%.",
+        "source_annotation_ids": ["ANN-1"],
+        "verbatim_excerpt": "Membrane resistance dropped by 18% after hydration cycle 3."
+      },
+      {
+        "note_id": "NOTE-2",
+        "note_category": "open_doubt",
+        "summary": "Possible humidity sensor drift at 60 C may confound resistance reading.",
+        "source_annotation_ids": ["ANN-2"],
+        "verbatim_excerpt": "Check humidity sensor drift at 60 C."
+      }
+    ],
+    "knowledge_links": [
+      {
+        "link_id": "LNK-1",
+        "source_note_id": "NOTE-2",
+        "target_id": "NOTE-1",
+        "relation": "contradicts",
+        "link_rationale": "Sensor drift at 60 C offers an alternative instrumentation explanation for the 18% drop.",
+        "evidence_span": "Check humidity sensor drift at 60 C."
+      }
+    ],
+    "retrieval_index": {
+      "by_topic": {"membrane_hydration": ["ANN-1", "ANN-2"]},
+      "by_tag": {"yellow_finding": ["ANN-1"], "red_doubt": ["ANN-2"]},
+      "by_source": {"case.json": ["ANN-1", "ANN-2"]}
+    }
+  },
+  "evidence": [
+    {"element_id": "NOTE-1", "source_document_id": "case.json", "locator": "page=3;line=14-16", "verbatim_excerpt": "Membrane resistance dropped by 18% after hydration cycle 3."}
+  ],
+  "uncertainties": [
+    {"issue_type": "low_ocr_confidence", "description": "ANN-2 has ocr_confidence=0.62 (< 0.75).", "manual_review_target": "ANN-2"}
+  ]
+}

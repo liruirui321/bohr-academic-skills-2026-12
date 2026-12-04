@@ -1,0 +1,26 @@
+{
+  "taxonomy_version": "1.0.0",
+  "answer_statuses": [
+    "supported",
+    "partially_supported",
+    "conflicting_sources",
+    "insufficient_evidence_in_kb",
+    "unreadable_or_restricted"
+  ],
+  "read_statuses": [
+    "readable",
+    "unreadable_permission",
+    "encrypted",
+    "needs_ocr",
+    "empty",
+    "parse_error"
+  ],
+  "uncertainty_codes": [
+    "insufficient_evidence",
+    "version_conflict",
+    "conflicting_sources",
+    "unreadable_or_restricted_file",
+    "duplicate_alias_ambiguity",
+    "local_kb_boundary"
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "case_id": "SYN-SR-01",
+  "status": "partial",
+  "status_reason": "Synthetic illustrative example: 2/4 unique records included; 1 record lacked full text (E_UNAVAILABLE_FULLTEXT).",
+  "result": {
+    "question_decomposition": {
+      "population": "Synthetic polymer electrolyte membranes",
+      "intervention": "In-situ impedance monitoring",
+      "comparator": "Ex-situ conductivity baseline",
+      "outcome": "Proton transport stability"
+    },
+    "search_strategy": [
+      {
+        "query_id": "Q1",
+        "databases": ["local_crossref_snapshot"],
+        "search_fields": ["title", "abstract"],
+        "boolean_query": "(\"polymer electrolyte\") AND (\"impedance\" OR \"proton transport\")",
+        "synonyms_and_controlled_terms": ["polymer electrolyte", "ionomer membrane", "EIS"],
+        "time_window": "2020-2025",
+        "language_filter": "English",
+        "clause_intent": "Capture controlled experimental studies within local snapshot"
+      }
+    ],
+    "ie_criteria": {
+      "inclusion": [{"clause_id": "I1", "rule": "Empirical conductivity measurement reported (2020-2025)."}],
+      "exclusion": [
+        {"clause_id": "E_OUTSIDE_TIME_WINDOW", "rule": "Published before 2020."},
+        {"clause_id": "E_UNAVAILABLE_FULLTEXT", "rule": "Full text unavailable in local bundle."}
+      ]
+    },
+    "screening_flow": {
+      "identified_raw": 5,
+      "duplicates_removed": 1,
+      "screened_title_abstract": 4,
+      "excluded_title_abstract": 1,
+      "fulltext_assessed": 3,
+      "excluded_fulltext": 1,
+      "included_count": 2
+    },
+    "excluded_records": [
+      {
+        "record_id": "REC-03",
+        "decision_stage": "title_abstract",
+        "violated_clause_id": "E_OUTSIDE_TIME_WINDOW",
+        "exclusion_reason": "Published in 2017, outside 2020-2025 window.",
+        "screener": "automated_audit_rule"
+      },
+      {
+        "record_id": "REC-04",
+        "decision_stage": "full_text",
+        "violated_clause_id": "E_UNAVAILABLE_FULLTEXT",
+        "exclusion_reason": "No local PDF or full-text payload available.",
+        "screener": "automated_audit_rule"
+      }
+    ],
+    "included_studies": [
+      {
+        "record_id": "REC-01",
+        "title": "Synthetic Membrane Impedance Study A",
+        "quality_appraisal": {
+          "dimensions": [
+            {"dimension": "selection_and_sampling", "rating": "low_risk", "evidence_locator": "case.json#records[0]"},
+            {"dimension": "measurement_and_protocol_rigor", "rating": "moderate_concern", "evidence_locator": "case.json#records[0]"}
+          ],
+          "overall_quality": "moderate",
+          "synthesis_weight_impact": "Included as primary empirical benchmark with temperature-calibration caveat."
+        }
+      },
+      {
+        "record_id": "REC-02",
+        "title": "Synthetic Membrane Impedance Study B",
+        "quality_appraisal": {
+          "dimensions": [
+            {"dimension": "selection_and_sampling", "rating": "low_risk", "evidence_locator": "case.json#records[1]"},
+            {"dimension": "measurement_and_protocol_rigor", "rating": "low_risk", "evidence_locator": "case.json#records[1]"}
+          ],
+          "overall_quality": "high",
+          "synthesis_weight_impact": "Full weight in synthesis."
+        }
+      }
+    ],
+    "synthesis_claims": [
+      {
+        "claim_id": "CLM-1",
+        "claim_type": "direct_source_fact",
+        "statement": "Both included synthetic studies report impedance calibration shifts above 80 C.",
+        "supporting_record_ids": ["REC-01", "REC-02"]
+      }
+    ],
+    "conflicting_evidence": [],
+    "research_gaps": ["REC-04 requires full-text retrieval before final effect-size pooling."]
+  },
+  "evidence": [
+    {
+      "element_id": "CLM-1",
+      "source_document_id": "case.json",
+      "locator": "records[0]",
+      "verbatim_excerpt": "Synthetic Membrane Impedance Study A"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "unavailable_fulltext",
+      "description": "REC-04 excluded at full-text due to missing full-text payload in local corpus.",
+      "manual_review_target": "REC-04"
+    }
+  ]
+}

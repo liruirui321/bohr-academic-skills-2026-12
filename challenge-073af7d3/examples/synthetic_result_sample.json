@@ -1,0 +1,56 @@
+{
+  "case_id": "SYN-TREND-01",
+  "status": "partial",
+  "status_reason": "Synthetic example: 4 deduplicated records analyzed across 2021-2024; small-sample fluctuation flagged.",
+  "result": {
+    "corpus_summary": {
+      "raw_record_count": 5,
+      "duplicates_removed": 1,
+      "deduplicated_record_count": 4,
+      "unknown_year_count": 0,
+      "date_stage_breakdown": {"published_print": 3, "preprint": 1}
+    },
+    "temporal_trends": [
+      {"year": 2021, "record_count": 1, "topic_shares": {"ion_transport": 1.0}, "yoy_growth_rate": null, "signal_classification": "small_sample_fluctuation"},
+      {"year": 2023, "record_count": 2, "topic_shares": {"ion_transport": 0.5, "graph_surrogate": 0.5}, "yoy_growth_rate": 1.0, "signal_classification": "small_sample_fluctuation"},
+      {"year": 2024, "record_count": 1, "topic_shares": {"graph_surrogate": 1.0}, "yoy_growth_rate": -0.5, "signal_classification": "small_sample_fluctuation"}
+    ],
+    "topic_evolution": [
+      {
+        "theme_id": "TH-1",
+        "stage_label": "2023-2024",
+        "evolution_type": "terminology_drift",
+        "evidence_note": "Papers shifted term from 'mesh surrogate' to 'graph surrogate' with identical underlying solver."
+      }
+    ],
+    "representative_works": [
+      {
+        "record_id": "R1",
+        "stage_label": "2021_early",
+        "selection_criterion": "foundational_method",
+        "rationale": "First synthetic impedance surrogate benchmark despite moderate total citations."
+      },
+      {
+        "record_id": "R4",
+        "stage_label": "2024_recent",
+        "selection_criterion": "recent_frontier_shift",
+        "rationale": "Introduces multi-humidity boundary testing in preprint stage."
+      }
+    ],
+    "research_gaps": [
+      {
+        "gap_id": "GAP-1",
+        "gap_type": "method_regime_failure",
+        "search_scope_checked": "Local corpus 2021-2024 (4 deduplicated records)",
+        "exclusion_evidence": "R1 and R3 explicitly document failure above 95% relative humidity; no study resolves sensor condensation.",
+        "supporting_record_ids": ["R1", "R3"]
+      }
+    ]
+  },
+  "evidence": [
+    {"element_id": "GAP-1", "source_document_id": "case.json", "locator": "records[0]", "verbatim_excerpt": "Synthetic Impedance Surrogate Benchmark"}
+  ],
+  "uncertainties": [
+    {"issue_type": "small_sample_warning", "description": "Annual counts (<5) reflect small-N corpus size, not macro publication surges."}
+  ]
+}
