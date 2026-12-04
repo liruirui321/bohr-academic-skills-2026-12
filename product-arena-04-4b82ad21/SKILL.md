@@ -1,68 +1,109 @@
 ---
 name: intro-related-work-writer
-version: 1.0.0
+version: 2.0.0
 description: >-
-  Source-grounded Introduction & Related Work academic writing skill (product-arena-04-4b82ad21,
-  Writing 08). Inventories supplied literature, method notes, and figure/table anchors;
-  eliminates empty cliché openers; groups related works by technical route and comparison
-  dimensions rather than chronological summaries; derives research gaps from cited
-  limitations; binds every contribution 1-to-1 to verified source anchors; and blocks
-  hallucinated citations or unsupported scope claims.
+  Source-grounded Introduction & Related Work writing skill (product-arena-04-4b82ad21,
+  Writing 08). Auto-discovers supplied literature, method notes, and figure/table anchors;
+  builds a 5-dimension Related-Work Comparison Matrix (problem_setting, method_route,
+  dataset, metric, limitation) and Gap-to-Contribution Traceability map; bans empty
+  cliché openers and chronological paper lists; preserves all citations and numbers;
+  and delivers /app/output/result.json honoring live output_contract fields.
 ---
 
-# Introduction & Related Work Writer (`product-arena-04-4b82ad21`)
+# Introduction & Related Work Writer (`product-arena-04-4b82ad21`, V2)
+# 引言与相关工作写作：立得住 · 分得清 · 说得实 · 对得上
 
-Follow this 5-step protocol for every case (`/input/case.json`, `/input/task.md`, supplied literature/BibTeX libraries, method notes, result tables, or existing drafts). Work under `/app/work`, write final deliverables to `/app/output` (including `result.json` with `case_id` and all `output_contract` fields), and never fabricate citations or experimental claims.
+Follow this **4-step protocol** for any Introduction or Related Work drafting/revision task. Scripts auto-discover `/input`, `/app/input`, `./input`, or `.` and default outputs to `/app/output` (or `./output` locally). Never fabricate citations, metrics, or unverified experimental scope.
 
 ---
 
-## Step 1 — Inventory Literature, Anchors & Draft Clichés
+## Step 1 — Audit Materials & Build Comparison Matrix (建立对比矩阵与锚点索引)
 
-Run the zero-dependency auditor first:
+Run the fast (`< 2s`) matrix & traceability builder:
+
 ```bash
-python3 -B /skills/weekly-skill/scripts/audit_intro_materials.py \
-  --input-dir /input \
-  --out /app/work/intro_audit.json
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_intro_materials.py \
+  --out /app/work/intro_audit.json \
+  --emit-result \
+  --out-dir /app/output
 ```
-Confirm from `/app/work/intro_audit.json`:
-- `supplied_references[]` (`supplied_ref_count`, `library_empty`). If the library is empty or missing fulltexts, record honestly in `uncertainties[]`—never invent references from memory.
-- `method_and_result_anchors[]` (actual Sections, Figures, Tables, Equations, and measured results available for contribution alignment).
-- `cliches_detected_in_input_draft[]` and `dangling_keys_in_input_draft[]`.
+*(In a local non-`/app` workspace, use relative paths `skills/weekly-skill/scripts/...`, `--out work/intro_audit.json`, and `--out-dir output`. You can also pass `--skeleton-out /app/work` or `--draft /app/work/intro_draft.json`.)*
+
+Inspect `/app/work/intro_audit.json` for:
+1. **`related_work_comparison_matrix[]`**: every supplied paper extracted across 5 forced dimensions: `problem_setting`, `method_route`, `dataset`, `metric`, and `limitation` (`"not_reported_in_source"` where absent).
+2. **`thematic_route_clusters[]`**: references grouped by technical route rather than publication year.
+3. **`gap_to_contribution_traceability[]`** & **`method_and_result_anchors[]`**: exact `Section X`, `Table Y`, `Fig. Z`, and `corpus_numbers[]` available for contribution binding.
+4. **`cliches_detected_in_input_draft[]`** & **`chronological_listing_risk[]`**: existing filler openers and year-by-year listing patterns to eliminate.
+5. **`library_empty`**: if `true` or full texts are missing, log honestly in `uncertainties[]`—never invent references from memory.
 
 ---
 
-## Step 2 — Ground Background & Group Related Work by Route (立得住 · 分得清)
+## Step 2 — Draft Grounded Background & Thematic Related Work (立得住 · 分得清)
 
-1. **`research_background`**: State the concrete scientific/engineering problem, technical constraints, and why existing capability hits a ceiling now. **Never** open with filler clichés (*"近年来受到广泛关注"*, *"In recent years, ... has attracted widespread attention"*).
-2. **`related_work_groups[]`**: Group literature by `problem_setting`, `method_route`, `data_and_evaluation`, or `compute_or_assumption_tradeoff` (see [cliche-and-structure-rules.json](references/cliche-and-structure-rules.json)). Compare works within each group on assumptions, evaluation protocols, and tradeoffs—never write chronological one-paper-per-sentence summaries.
+Using `intro_audit.json` (and starting from `intro_skeleton.json` if helpful), write substantive, source-bound prose:
 
----
-
-## Step 3 — Derive Evidence-Backed Gaps & Bind Contributions (说得实 · 对得上)
-
-1. **`research_gaps[]`**: Derive each gap directly from `supporting_ref_ids[]` (`shared_limitation`, `uncovered_regime`, `conflicting_findings`) and state `how_this_work_addresses`. If a gap relies on an unverified author hypothesis, mark `basis_type: "author_judgment"` and log it in `uncertainties[]`.
-2. **`contributions[]`**: Compress methods and verified results into concise contribution items, each bound to a real `method_or_result_anchor` (e.g., `Section 3.1`, `Table 2`, `Fig. 3`) with `anchor_verified_in_source: true/false`. Never exaggerate beyond tested datasets or metrics.
-
----
-
-## Step 4 — Draft Editable Manuscript & Assemble `/app/output/result.json`
-
-Write `/app/output/result.json` (plus any editable `.md`/`.tex` file required by `output_contract` or `draft_sections.output_file`) with:
-- `case_id` and all `output_contract` fields.
-- `result`: `draft_sections` (`introduction_text`, `related_work_text`), `research_background`, `related_work_groups`, `research_gaps`, `contributions`, `citation_coverage_audit`.
-- `evidence[]` (verbatim excerpts grounded in `/input`), `status`, `status_reason`, `uncertainties[]`.
+1. **`research_background` (立得住)**:
+   - Open directly with the concrete scientific bottleneck, technical constraints, and why existing capability hits a ceiling now (`problem_statement`, `technical_constraints`, `why_now`).
+   - **Strictly forbidden cliché openers**: *"近年来受到广泛关注"*, *"随着……的快速发展"*, *"In recent years, ... has attracted widespread attention"*, *"With the rapid development of..."*, *"plays an increasingly important role in"*.
+2. **`related_work_groups[]` (分得清)**:
+   - Organize prose and structured groups thematically by `problem_setting`, `method_route`, `dataset`, `metric`, or `limitation`.
+   - Ensure every group reports all 5 matrix dimensions (`problem_setting`, `method_route`, `dataset`, `metric`, `limitation`) plus `tradeoffs_and_limitations`.
+   - **Strictly forbidden chronological lists**: never write one-paper-per-sentence year-ordered summaries (*"In 2019, A... In 2020, B... In 2021, C..."*). Contrast assumptions, datasets, metrics, and tradeoffs within each route.
+   - Example comparison phrasing: *"While lexical matchers (ref_a) achieve fast candidate retrieval on DBP15K, they degrade under alias drift; conversely, homophily GNNs (ref_b) capture structural neighborhoods on DWY100K but assume degree symmetry."*
 
 ---
 
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
+## Step 3 — Trace Gaps to Verified Contributions & Emit `/app/output/result.json` (说得实 · 对得上)
+
+1. **`research_gaps[]` (说得实)**:
+   - Derive every gap from cited `supporting_ref_ids[]` (`shared_limitation`, `uncovered_regime`, or `conflicting_findings`) and state `how_this_work_addresses`.
+   - If a gap is an unverified hypothesis, explicitly set `basis_type: "author_judgment"` and log it in `uncertainties[]`.
+2. **`contributions[]` (对得上)**:
+   - Bind every contribution 1-to-1 to a real `method_or_result_anchor` (`Section 3.1`, `Table 2`, `Fig. 3`) with `anchor_verified_in_source: true/false`.
+   - **Citation & Number Preservation**: preserve exact citation keys from `supplied_references` and exact metrics/units from `corpus_numbers[]`—never exaggerate beyond tested datasets or conditions.
+
+### Mandatory `/app/output/result.json` & Contract Rules
+Emit `/app/output/result.json` and `/app/output/intro_and_related_work.md` directly (pass `--draft /app/work/intro_draft.json` if you authored custom prose):
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_intro_materials.py \
+  --out /app/work/intro_audit.json \
+  --emit-result \
+  --out-dir /app/output
+```
+Verify `/app/output/result.json` contains:
+- Exact **`case_id`** and **every field required by live `case.json["output_contract"]`** (including `deliverable`, `preserved_facts`, `evidence_map`, `change_log` when contracted).
+- `status`, `status_reason`, `result` (`draft_sections`, `research_background`, `related_work_groups`, `related_work_comparison_matrix`, `research_gaps`, `contributions`, `citation_coverage_audit`), `evidence[]` (verbatim excerpts grounded in input), and `uncertainties[]`.
+
+---
+
+## Step 4 — Verify Deliverables Without Deadlocks (复核交付)
+
+Run the zero-deadlock validator:
 
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_intro_output.py \
-  --case-json /input/case.json \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_intro_output.py \
   --audit-json /app/work/intro_audit.json \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (cliché opener detected, ungrouped related work, unsupported gap without `supporting_ref_ids`, hallucinated citation key not in `supplied_references`, ungrounded `verbatim_excerpt`, or placeholder text) until exit code `0`.
 
-For grouping dimensions and gap derivation rules, read [intro-playbook.md](references/intro-playbook.md).
+- **Exit `1` (blocking)**: missing/invalid `result.json`, wrong `case_id`, empty deliverable, missing required `output_contract` file, or placeholder stubs (`TODO`/`TBD`/`FIXME`/`lorem ipsum`). Fix immediately.
+- **Exit `0` with `warnings[]`**: check warnings for residual clichés, chronological year patterns, missing matrix fields, unverified anchors, or numeric/citation drift and refine if within budget.
+
+---
+
+## Reference Map & Anti-Cliché / Fallback Rules
+
+| Failure Mode (常见失分点) | V2 Guardrail (V2 纠偏机制) |
+| --- | --- |
+| Cliché opener ("近年来受到广泛关注") | Replace with concrete bottleneck + failure mode of prior regime |
+| Chronological list ("In 2019... In 2020...") | Group by `method_route` / `problem_setting` and compare all 5 matrix dimensions |
+| Ungrounded novelty claim | Require `supporting_ref_ids[]` for gaps and `method_or_result_anchor` for contributions |
+| Citation or numeric drift | Cross-check every citation key against `supplied_references` and every metric against `corpus_numbers[]` |
+| Empty or abstract-only library | Set `status: "partial"` or `"cannot_determine"`, log exact gap in `uncertainties[]`, never fabricate refs |
+
+- [references/intro-playbook.md](references/intro-playbook.md): 4-pillar writing rubric & gap derivation rules.
+- [references/cliche-and-structure-rules.json](references/cliche-and-structure-rules.json): banned cliché regexes & comparison dimensions.
+- [references/output-schema.json](references/output-schema.json): full `result.json` schema.
+- **Flexible input handling**: if `references` are in `.bib`, `.pdf`, or inline `case.json`, `audit_intro_materials.py` auto-discovers and merges all sources into one unified comparison matrix.
+- **Bilingual alignment**: match the language requested in `task.md` / `case.json` (Simplified Chinese or English), keeping technical terms and proper nouns consistent with the source materials.

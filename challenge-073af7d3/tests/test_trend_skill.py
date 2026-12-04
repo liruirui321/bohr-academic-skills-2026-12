@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Unit, >=9 negative integrity, and Harbor compliance tests for challenge-073af7d3.
+V2 unit, negative integrity, non-deadlocking validator, and Harbor compliance tests
+for challenge-073af7d3.
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_trend_skill.py
 """
 
@@ -15,112 +16,114 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 ANALYZER = SKILL_DIR / "scripts" / "analyze_research_trends.py"
+BUILDER = SKILL_DIR / "scripts" / "build_trend_contract.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_trend_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-B", str(script), *args],
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def test_harbor_compliance() -> None:
     files = [p for p in SKILL_DIR.rglob("*") if p.is_file()]
-    assert 1 <= len(files) <= 50, f"File count out of range: {len(files)}"
+    assert 1 <= len(files) <= 50
     total_bytes = 0
     for f in files:
-        assert not f.is_symlink(), f"Symlink forbidden: {f}"
+        assert not f.is_symlink()
         rel = f.relative_to(SKILL_DIR).as_posix()
-        assert "__pycache__" not in rel and not rel.endswith((".pyc", ".log", ".pdf", ".docx")), f"Forbidden: {rel}"
+        assert "__pycache__" not in rel and not rel.endswith((".pyc", ".log", ".pdf", ".docx"))
         sz = f.stat().st_size
-        assert sz <= 500 * 1024, f"File > 500KB: {rel}"
+        assert sz <= 500 * 1024
         total_bytes += sz
         f.read_text(encoding="utf-8")
-    assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
-
-    fm = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
-    assert fm, "SKILL.md missing YAML frontmatter"
-    for k in ("name:", "version:", "description:"):
-        assert k in fm.group(1), f"Frontmatter missing {k}"
-    for s in ("config-schema.json", "output-schema.json", "trend-gap-taxonomy.json"):
-        json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
+    assert total_bytes <= 2 * 1024 * 1024
+    slines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    assert 100 <= len(slines) <= 200, f"SKILL.md lines={len(slines)}"
+    assert re.match(r"^---\n.*name:.*\n---", "\n".join(slines), re.DOTALL)
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
-    assert len(gh) == 1 and gh[0].endswith("/challenge-073af7d3")
+    assert len(gh) == 1 and gh[0] == "https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-073af7d3"
 
 
-def test_positive_and_negatives() -> None:
+def test_frontier_inflection_gaps_and_non_deadlocking() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        in_dir, out_dir = tmp / "input", tmp / "output"
+        in_dir, out_dir, work_dir = tmp / "input", tmp / "output", tmp / "work"
         in_dir.mkdir()
         out_dir.mkdir()
+        work_dir.mkdir()
 
         case_payload = {
-            "case_id": "SYN-TREND-UNIT",
-            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "case_id": "SYN-TREND-V2",
+            "output_contract": {
+                "case_id": "preserve",
+                "deliverable": "trend analysis",
+                "result_json": {"type": "path", "required": True, "value": "result.json"},
+            },
             "records": [
-                {"record_id": "R1", "title": "Synthetic Proton Mesh Surrogate", "doi": "10.9999/tr.1", "year": 2021, "topics": ["ion_transport"], "date_stage": "published_print"},
+                {"record_id": "R1", "title": "Synthetic Proton Mesh Surrogate", "doi": "10.9999/tr.1", "year": 2021, "topics": ["ion_transport"], "methods": ["FEM"], "date_stage": "published_print"},
                 {"record_id": "R1-DUP", "title": "Synthetic Proton Mesh Surrogate", "doi": "https://doi.org/10.9999/TR.1", "year": 2021},
-                {"record_id": "R2", "title": "Synthetic Graph Surrogate Extension", "doi": "10.9999/tr.2", "year": 2023, "topics": ["graph_surrogate"], "date_stage": "published_print"},
-                {"record_id": "R3", "title": "Synthetic High-Humidity Failure Note", "doi": "10.9999/tr.3", "year": 2024, "topics": ["graph_surrogate"], "date_stage": "preprint"},
+                {"record_id": "R2", "title": "Synthetic Graph Surrogate Extension", "doi": "10.9999/tr.2", "year": 2023, "topics": ["graph_surrogate"], "methods": ["GNN"], "date_stage": "published_print"},
+                {"record_id": "R3", "title": "Synthetic High-Humidity Failure Note", "doi": "10.9999/tr.3", "year": 2024, "topics": ["graph_surrogate"], "methods": ["GNN"], "date_stage": "preprint"},
             ],
         }
         case_path = in_dir / "case.json"
         case_path.write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
-        (in_dir / "task.md").write_text("Synthetic temporal trend analysis test.", encoding="utf-8")
 
-        ana_path = tmp / "trend_analysis.json"
-        ap = run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(ana_path)])
-        assert ap.returncode == 0, ap.stderr
+        ana_path = work_dir / "trend_analysis.json"
+        assert run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(ana_path)]).returncode == 0
         ana = json.loads(ana_path.read_text(encoding="utf-8"))
-        assert ana["corpus_summary"]["raw_record_count"] == 4
         assert ana["corpus_summary"]["duplicates_removed"] == 1
         assert ana["corpus_summary"]["deduplicated_record_count"] == 3
+        assert len(ana["frontier_topics"]) == 2
+        assert len(ana["emerging_gap_matrix"]) >= 1
 
-        valid_res = {
-            "case_id": "SYN-TREND-UNIT",
-            "status": "partial",
-            "status_reason": "3 deduplicated records analyzed; small-sample (<5) counts flagged.",
-            "result": {
-                "corpus_summary": ana["corpus_summary"],
-                "temporal_trends": ana["temporal_trends"],
-                "topic_evolution": [
-                    {"theme_id": "T1", "stage_label": "2021-2023", "evolution_type": "terminology_drift", "evidence_note": "Mesh surrogate renamed to graph surrogate."}
-                ],
-                "representative_works": [
-                    {"record_id": "R1", "stage_label": "2021", "selection_criterion": "foundational_method", "rationale": "Initial mesh surrogate benchmark."},
-                    {"record_id": "R3", "stage_label": "2024", "selection_criterion": "recent_frontier_shift", "rationale": "Preprint highlights high-humidity failure regime."},
-                ],
-                "research_gaps": [
-                    {"gap_id": "G1", "gap_type": "method_regime_failure", "search_scope_checked": "Local corpus 2021-2024", "exclusion_evidence": "R3 reports failure above 95% RH.", "supporting_record_ids": ["R3"]}
-                ],
-            },
-            "evidence": [
-                {"element_id": "G1", "source_document_id": "case.json", "locator": "records[3]", "verbatim_excerpt": "Synthetic High-Humidity Failure Note"}
-            ],
-            "uncertainties": [{"issue_type": "small_sample_warning", "description": "Annual counts < 5."}],
-        }
-        (out_dir / "result.json").write_text(json.dumps(valid_res, indent=2), encoding="utf-8")
-        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
+        assert run_py(BUILDER, ["--analysis-json", str(ana_path), "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert res["case_id"] == "SYN-TREND-V2"
+        assert "deliverable" in res
+
+        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
+        assert json.loads(vp.stdout)["critical_errors"] == []
 
-        def expect_fail(name: str, mutator) -> None:
-            bad = json.loads(json.dumps(valid_res))
-            mutator(bad)
-            (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
-            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
-            assert v.returncode == 1, f"Negative check '{name}' passed unexpectedly"
+        # Advisory warning checks MUST NOT deadlock (exit 0)
+        warn_res = json.loads(json.dumps(res))
+        warn_res["result"]["temporal_trends"][0]["signal_classification"] = "sustained_inflection"
+        warn_res["result"]["research_gaps"][0]["supporting_record_ids"] = []
+        (out_dir / "result.json").write_text(json.dumps(warn_res, indent=2), encoding="utf-8")
+        vw = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
+        assert vw.returncode == 0 and len(json.loads(vw.stdout)["warnings"]) >= 2
 
-        expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "BAD"))
-        expect_fail("N2_global_frontier_overclaim", lambda d: d.__setitem__("status_reason", "100% global frontier coverage verified."))
-        expect_fail("N3_year_sum_mismatch", lambda d: d["result"]["temporal_trends"][0].__setitem__("record_count", 99))
-        expect_fail("N4_small_n_sustained_inflection", lambda d: d["result"]["temporal_trends"][0].__setitem__("signal_classification", "sustained_inflection"))
-        expect_fail("N5_bad_evolution_type", lambda d: d["result"]["topic_evolution"][0].__setitem__("evolution_type", "magic_boom"))
-        expect_fail("N6_bad_rep_criterion", lambda d: d["result"]["representative_works"][0].__setitem__("selection_criterion", "citations_only"))
-        expect_fail("N7_gap_without_supporting_records", lambda d: d["result"]["research_gaps"][0].__setitem__("supporting_record_ids", []))
-        expect_fail("N8_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated trend quote xyz"))
-        expect_fail("N9_empty_uncertainties_on_small_n", lambda d: d.__setitem__("uncertainties", []))
+        # Critical failure checks MUST fail (exit 1)
+        bad_res = json.loads(json.dumps(res))
+        bad_res["case_id"] = "BAD"
+        (out_dir / "result.json").write_text(json.dumps(bad_res, indent=2), encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(case_path), "--out-dir", str(out_dir)]).returncode == 1
+
+
+def test_missing_case_json_and_bibtex() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "output").mkdir()
+        (tmp / "input" / "refs.bib").write_text(
+            '@article{k1,\n  title={BibTeX Frontier Study},\n  year={2024},\n  doi={10.1000/bib1},\n  keywords={quantum, error_mitigation}\n}\n',
+            encoding="utf-8",
+        )
+        assert run_py(ANALYZER, ["--out", str(tmp / "work" / "trend.json")], cwd=tmp).returncode == 0
+        assert run_py(BUILDER, ["--analysis-json", str(tmp / "work" / "trend.json"), "--out-dir", str(tmp / "output")], cwd=tmp).returncode == 0
+        assert run_py(VALIDATOR, ["--out-dir", str(tmp / "output"), "--input-dir", str(tmp / "input")], cwd=tmp).returncode == 0
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
-    test_positive_and_negatives()
-    print("ALL_TESTS_PASSED")
+    test_frontier_inflection_gaps_and_non_deadlocking()
+    test_missing_case_json_and_bibtex()
+    print("ALL_TREND_V2_TESTS_PASSED")

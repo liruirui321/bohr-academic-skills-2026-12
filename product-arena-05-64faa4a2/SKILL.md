@@ -1,77 +1,106 @@
 ---
 name: methods-experiments-writer
-version: 1.0.0
+version: 2.0.0
 description: >-
   Source-grounded Methods & Experiments academic writing skill (product-arena-05-64faa4a2,
-  Writing 09). Extracts parameters, steps, dataset splits, baselines, hardware/software
-  versions, and seeds from configs, code, logs, and notes; detects cross-file value
-  conflicts; drafts editable Markdown/LaTeX Methods & Experiments sections with strict
-  parameter-to-source provenance; and flags missing reproducibility items and concrete
-  failure scenarios without fabricating missing values.
+  Writing 09, V2). Auto-discovers heterogeneous experiment configs/logs/code/drafts, builds a
+  6-element Methods completeness checklist, verifies numeric parameter fidelity against raw
+  sources, flags cross-file conflicts instead of guessing, and packages /app/output/result.json
+  dynamically honoring live output_contract fields with non-deadlocking validation.
 ---
 
-# Methods & Experiments Section Writer (`product-arena-05-64faa4a2`)
+# 方法与实验章节写作 | Methods & Experiments Writer (`product-arena-05-64faa4a2` V2)
 
-Follow this 5-step protocol for every case (`/input/case.json`, `/input/task.md`, and supplied configs, code, experiment logs, data manifests, or partial drafts). Work under `/app/work`, write final deliverables to `/app/output` (including `result.json` with `case_id` and all `output_contract` fields), and never invent missing parameters, seeds, splits, or baseline conditions.
+Follow this **4-step deterministic pipeline** to produce an editable, source-grounded Methods & Experiments deliverable at **`/app/output/result.json`** (plus any requested `.md`/`.tex` artifact) while preserving `case_id` and dynamically honoring all live `output_contract` fields.
+
+> **Core Principles / 核心原则 (写得全 · 做得着 · 不编造)**:
+> 1. **写得全 (6-Element Completeness)**: Cover `method_steps`, `experimental_setup` (separating `train`/`validation`/`test`, hardware, software, seeds), `parameters`, `datasets_and_splits`, `baselines_and_controls`, and concrete `reproducibility_and_limitations`.
+> 2. **做得着 (Exact Provenance & Numeric Fidelity)**: Every hyperparameter, split ratio, seed, hardware spec, and software version must match extracted input sources (`file#locator`).
+> 3. **冲突显式标 (Never Silent-Overwrite Conflicts)**: When config, code defaults, logs, and prose disagree (e.g., `lr=1e-4` vs `5e-5`), preserve both values in `conflicts_and_gaps[]` and `author_confirmation_items[]` rather than guessing one silently.
+> 4. **缺项不补造 (Honest Missing Signals)**: Missing seeds, repeat counts, or hardware specs stay explicitly flagged in `uncertainties[]` and `missing_reproducibility_signals[]`.
 
 ---
 
-## Step 1 — Inventory Input Boundary & Extract Deterministic Experiment Facts
+## Step 1 — Auto-Discover Inputs & Build Completeness Checklist (~1s)
 
-Run the zero-dependency extractor first to inspect `/input`:
+Run the V2 deterministic extractor (auto-discovers `/input`, `/app/input`, `./input`, or `.`; tolerates missing `case.json`):
 ```bash
-python3 -B /skills/weekly-skill/scripts/extract_experiment_facts.py \
-  --input-dir /input \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/extract_experiment_facts.py \
   --out /app/work/extracted_facts.json \
   --md-out /app/work/extracted_facts.md
 ```
-Confirm from `/app/work/extracted_facts.json`:
-- `case_id`, `output_contract`, target venue/language/format constraints in `task.md` and `case.json`.
-- `parameter_candidates[]`, `conflicts[]` (e.g., config vs log vs draft disagreements), `versions_detected[]`, `hardware_detected[]`, `splits_detected[]`, and `missing_reproducibility_signals[]`.
-- Any unreadable or PDF files flagged in `unreadable_files[]`.
+Inspect `/app/work/extracted_facts.json` for:
+- `case_id` & live `output_contract` fields/paths;
+- `completeness_checklist[]`: status (`present`, `partial`, `conflict`, `missing`) across all 6 core Methods elements;
+- `parameter_candidates[]`, `conflicts[]`, `versions_detected[]`, `hardware_detected[]`, `splits_detected[]`, and `missing_reproducibility_signals[]`.
 
 ---
 
-## Step 2 — Structure the Six Core Elements (写得全 · 做得着)
+## Step 2 — Draft Editable Methods & Experiments Section
 
-Build structured records covering all 6 required elements (see [element-taxonomy.json](references/element-taxonomy.json)):
-1. **`method_steps[]`**: Ordered executable sequence (`step_id`, `operation`, `inputs`, `outputs`, `stop_or_decision_condition`, `source_locator`). Never collapse multi-stage operations into a single sentence.
-2. **`experimental_setup`**: Separate `train`, `validation`, and `test` protocols explicitly, plus `environment` (hardware, OS/Python/framework/CUDA versions) and `seeds_and_repeats` (`random_seeds`, `repeat_count`).
-3. **`parameters[]`**: Complete parameter table (`name`, `value`, `unit`, `target_component`, `source_file`, `locator`, `verification_status`). Prose values must match the table identically.
-4. **`datasets_and_splits[]`**: Dataset name, exact version/snapshot, size, preprocessing, split ratios/randomization, and subset roles.
-5. **`baselines_and_controls[]`**: Each baseline's name, implementation/version, `equal_budget_status`, evaluation metrics, and statistical tests.
-6. **`reproducibility_and_limitations`**: Executable reproduction checklist (code version, environment, CLI command, data access) and concrete failure scenarios (`limitations[]`) tied to specific regimes—never generic boilerplate.
+Write a clean, publication-ready Methods & Experiments section (`/app/work/methods_draft.md`, or `.tex` if requested) grounded strictly in `/app/work/extracted_facts.json`:
+1. **Procedural Steps**: State inputs, operations, outputs, and stopping/decision rules in execution order.
+2. **Dataset & Split Hygiene**: Report `train`, `validation`, and `test` partitions explicitly; never collapse val/test or invent missing split counts.
+3. **Hyperparameters & Baselines**: Anchor every number/unit/seed to its `source_file#locator`; disclose any cross-file conflict transparently for author confirmation.
+4. **Concrete Limitations**: Replace boilerplate ("more work is needed") with concrete failure modes tied to missing parameters/hardware/splits or dataset constraints.
 
 ---
 
-## Step 3 — Resolve or Surface Cross-Source Conflicts & Gaps (写得准 · 说得住)
+## Step 3 — Verify Numeric Fidelity & Package Live Output Contract (<1s)
 
-1. **Zero fabrication**: Never insert "typical" values (e.g., `seed=42`, `lr=1e-4`, `AdamW`) unless directly observed in `/input`.
-2. **Conflict handling**: Whenever `config` vs `code` vs `log` vs `draft` disagree, preserve both values in `conflicts_and_gaps[]`, mark the parameter `verification_status: "conflict_detected"`, and add an actionable prompt in `author_confirmation_items[]`.
-3. **Missing reproducibility**: Record missing seeds, repeat counts, dataset versions, hardware specs, or baseline budgets in both `conflicts_and_gaps[]` and `uncertainties[]` with `manual_review_target`.
-
----
-
-## Step 4 — Draft Editable Manuscript Section & Assemble `/app/output/result.json`
-
-Write `/app/output/result.json` (plus any editable `.md` / `.tex` files required by `output_contract` or `draft_section.output_file`) containing:
-- `case_id` and all `output_contract` fields.
-- `result`: `draft_section`, `method_steps`, `experimental_setup`, `parameters`, `datasets_and_splits`, `baselines_and_controls`, `reproducibility_and_limitations`, `conflicts_and_gaps`, `author_confirmation_items`.
-- `evidence[]`: Verbatim provenance excerpts grounded in `/input` files (`element_id`, `source_document_id`, `locator`, `verbatim_excerpt`).
-- `status`: `"success"`, `"partial"`, `"cannot_determine"`, or `"failed"` with honest `status_reason` (`"partial"` whenever conflicts or missing reproducibility items remain for author confirmation).
-- `uncertainties[]`: Explicit gaps, conflicts, and `manual_review_target`.
-
----
-
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
-
+Run the `<1s` numeric fidelity checker and dynamic contract packager:
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_methods_output.py \
-  --case-json /input/case.json \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/check_methods_fidelity.py \
+  --extracted-json /app/work/extracted_facts.json \
+  --draft /app/work/methods_draft.md \
+  --out /app/work/fidelity_report.json \
+  --build-result \
+  --out-dir /app/output
+```
+This deterministic step:
+- Checks drafted parameter values against `extracted_facts.json` (`param_value_drifts`, `ungrounded_param_values`, `undisclosed_conflicts`).
+- Writes `/app/output/methods_section.md` and `/app/output/result.json` with `case_id` and every field/file requested by the live `output_contract`.
+- Refine `/app/output/result.json` if custom prose/tables from your draft should be mirrored into `result` or `deliverable`.
+
+---
+
+## Step 4 — Non-Deadlocking Validation & Clean Termination
+
+Run the V2 validator once after finalizing `/app/output/result.json`:
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_methods_output.py \
   --extracted-json /app/work/extracted_facts.json \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (missing `case_id`/`output_contract` file, unseparated train/val/test, dropped cross-source conflict, generic boilerplate limitation, ungrounded `verbatim_excerpt`, false `"success"` status when conflicts exist, or placeholder text) until exit code `0`.
+- **Exit 0 (`valid: true`)**: Zero `critical_errors`. Review `warnings[]`—fix any genuine numeric drift or missing conflict note in **at most one quick edit**, then terminate cleanly. Never loop on cosmetic warnings.
+- **Exit 1 (`critical_errors` non-empty)**: Only fires for missing/invalid `result.json`, empty deliverable, `case_id` mismatch (when present), missing `output_contract` field/file, or unreplaced placeholder (`TODO`/`TBD`/`FIXME`). Fix and re-run once.
 
-For detailed guidelines and edge-case rules, read [methods-playbook.md](references/methods-playbook.md).
+---
+
+## Reference Schemas, 6-Element Checklist & Status Rules
+
+| Element (`completeness_checklist`) | Required Grounded Details | Failure Mode Guarded |
+| --- | --- | --- |
+| `method_steps` | Ordered operations, inputs, outputs, stop/decision conditions | Skipping preprocessing or control logic |
+| `experimental_setup` | Explicit `train`/`validation`/`test` splits, hardware, software versions | Collapsing val/test or unverified GPU/CUDA |
+| `parameters` | Name, value, unit, component, `source_file#locator`, `verification_status` | Silent fallback or unflagged cross-file drift |
+| `datasets_and_splits` | Sample counts, split ratios, inclusion/exclusion rules | Data leakage or fabricated split counts |
+| `baselines_and_controls` | Baseline conditions, metrics, statistical criteria | Unfair comparison or cherry-picked baseline |
+| `reproducibility_and_limitations` | Random seeds, repeat counts, concrete failure scenarios | Boilerplate limitations or fabricated seeds |
+
+| Condition | Recommended `status` | Required Disclosure |
+| --- | --- | --- |
+| All 6 elements grounded, zero conflicts or missing signals | `success` | Full parameter provenance + `evidence[]` |
+| Draft complete but cross-file conflicts or missing seeds/hardware exist | `partial` | Populate `conflicts_and_gaps[]`, `author_confirmation_items[]`, `uncertainties[]` |
+| Core inputs unreadable or empty | `cannot_determine` / `failed` | Exact unreadable file path in `status_reason` |
+
+- Dynamic `output_contract` rule: Always populate `/app/output/result.json` and mirror every key requested in `case.json["output_contract"]` (`deliverable`, `result`, `evidence`, `status`, `uncertainties`, or file paths like `methods_section.md`).
+- Failure-mode handling: Never collapse `train/val/test` into a single number; never invent missing `random_seed` or hardware specs; explicitly preserve conflicting values across config/code/logs as `conflict_detected`.
+- Details: [references/element-taxonomy.json](references/element-taxonomy.json), [references/methods-playbook.md](references/methods-playbook.md), [references/output-schema.json](references/output-schema.json), and [references/config-schema.json](references/config-schema.json).
+
+---
+
+## Fast Execution Guardrails / 高效执行约束
+- Run `extract_experiment_facts.py` once, write `/app/work/methods_draft.md`, run `check_methods_fidelity.py --build-result`, and run `validate_methods_output.py` once.
+- Do not spend extra turns polishing cosmetic warnings when `valid` is already `true` and all `output_contract` keys are satisfied.

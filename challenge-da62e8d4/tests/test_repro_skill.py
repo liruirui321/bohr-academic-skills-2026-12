@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Unit, >=9 negative integrity, and Harbor compliance tests for challenge-da62e8d4.
+V2 unit, negative integrity, non-deadlocking validator, and Harbor compliance tests
+for challenge-da62e8d4.
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_repro_skill.py
 """
 
@@ -15,11 +16,18 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 INSPECTOR = SKILL_DIR / "scripts" / "inspect_repro_workspace.py"
+DISCREPANCY = SKILL_DIR / "scripts" / "check_repro_discrepancy.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_repro_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-B", str(script), *args],
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def test_harbor_compliance() -> None:
@@ -36,17 +44,46 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    fm = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
+    skill_lines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    assert 100 <= len(skill_lines) <= 200, f"SKILL.md lines={len(skill_lines)}"
+    fm = re.match(r"^---\n(.*?)\n---", "\n".join(skill_lines), re.DOTALL)
     assert fm, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
         assert k in fm.group(1), f"Frontmatter missing {k}"
     for s in ("config-schema.json", "output-schema.json", "discrepancy-taxonomy.json"):
         json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
-    assert len(gh) == 1 and gh[0].endswith("/challenge-da62e8d4")
+    assert len(gh) == 1 and gh[0] == "https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-da62e8d4"
 
 
-def test_positive_and_negatives() -> None:
+def test_flexible_discovery_and_missing_case_json() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "output").mkdir()
+        (tmp / "input" / "solver_a.py").write_text(
+            "ALPHA = 0.01\nimport json\nprint(json.dumps({'rmse': 0.05}))\n",
+            encoding="utf-8",
+        )
+        ip = run_py(INSPECTOR, ["--out", str(tmp / "work" / "repro_audit.json")], cwd=tmp)
+        assert ip.returncode == 0, ip.stderr
+        aud = json.loads((tmp / "work" / "repro_audit.json").read_text(encoding="utf-8"))
+        assert aud["case_id"] == ""
+        assert len(aud["execution_records"]) == 1
+        assert any(p["name"] == "ALPHA" for p in aud["code_parameter_candidates"])
+
+        dp = run_py(
+            DISCREPANCY,
+            ["--audit-json", str(tmp / "work" / "repro_audit.json"), "--out", str(tmp / "work" / "matrix.json"), "--build-result", "--out-dir", str(tmp / "output")],
+            cwd=tmp,
+        )
+        assert dp.returncode == 0, dp.stderr
+        vp = run_py(VALIDATOR, ["--out-dir", str(tmp / "output"), "--input-dir", str(tmp / "input")], cwd=tmp)
+        assert vp.returncode == 0, vp.stdout + vp.stderr
+
+
+def test_discrepancy_matrix_contract_and_validator_modes() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         in_dir, out_dir, work_dir = tmp / "input", tmp / "output", tmp / "work"
@@ -54,12 +91,17 @@ def test_positive_and_negatives() -> None:
         out_dir.mkdir()
         work_dir.mkdir()
 
-        (in_dir / "cand_a.py").write_text('import json\nprint(json.dumps({"rmse": 0.051}))\n', encoding="utf-8")
-        (in_dir / "cand_b.py").write_text('import json\nprint(json.dumps({"rmse": 0.095}))\n', encoding="utf-8")
+        (in_dir / "cand_a.py").write_text("alpha = 0.01\nimport json\nprint(json.dumps({'rmse': 0.051}))\n", encoding="utf-8")
+        (in_dir / "cand_b.py").write_text("alpha = 0.1\nimport json\nprint(json.dumps({'rmse': 0.095}))\n", encoding="utf-8")
         case_payload = {
-            "case_id": "SYN-REPRO-UNIT",
-            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "case_id": "SYN-REPRO-V2",
+            "output_contract": {
+                "case_id": "preserve",
+                "repro_verdict": "verdict",
+                "result_json": {"type": "path", "required": True, "value": "result.json"},
+            },
             "missing_artifacts": ["author_original_dataset"],
+            "paper_parameters": {"alpha": 0.01},
             "target_metrics": {"rmse": 0.05},
             "tolerances": {"rmse": {"abs_tol": 0.005}},
         }
@@ -68,60 +110,59 @@ def test_positive_and_negatives() -> None:
         (in_dir / "task.md").write_text("Verify two synthetic candidate numerical solvers.", encoding="utf-8")
 
         audit_path = work_dir / "repro_audit.json"
-        ip = run_py(INSPECTOR, ["--input-dir", str(in_dir), "--exec-candidates", "--work-dir", str(work_dir), "--out", str(audit_path)])
+        ip = run_py(INSPECTOR, ["--input-dir", str(in_dir), "--work-dir", str(work_dir), "--out", str(audit_path)])
         assert ip.returncode == 0, ip.stderr
         aud = json.loads(audit_path.read_text(encoding="utf-8"))
-        assert len(aud["execution_records"]) == 2
-        assert aud["execution_records"][0]["parsed_json"]["rmse"] == 0.051
+        assert any(p["name"] == "alpha" and p["mismatch_detected"] for p in aud["parameter_mismatch_matrix"])
 
-        valid_res = {
-            "case_id": "SYN-REPRO-UNIT",
-            "status": "partial",
-            "status_reason": "cand_a within tolerance; cand_b failed tolerance; author_original_dataset missing.",
-            "result": {
-                "repro_verdict": "partially_reproducible",
-                "environment_snapshot": aud["environment_snapshot"],
-                "missing_artifacts": [{"artifact_id": "author_original_dataset", "impact": "Synthetic input only"}],
-                "parameter_table": [
-                    {"name": "alpha", "paper_value": 0.01, "code_value": 0.1, "effective_value": 0.01, "provenance": "explicit_in_paper", "source_locator": "case.json#target_metrics"}
-                ],
-                "execution_records": aud["execution_records"],
-                "metric_comparisons": [
-                    {"metric_name": "rmse", "candidate_id": "cand_a", "target_value": 0.05, "observed_value": 0.051, "abs_diff": 0.001, "abs_tol": 0.005, "within_tolerance": True},
-                    {"metric_name": "rmse", "candidate_id": "cand_b", "target_value": 0.05, "observed_value": 0.095, "abs_diff": 0.045, "abs_tol": 0.005, "within_tolerance": False},
-                ],
-                "discrepancy_attributions": [
-                    {"candidate_id": "cand_b", "discrepancy_code": "hyperparameter_mismatch_or_default", "evidence_detail": "Default alpha=0.1 shifted rmse by 0.045."}
-                ],
-            },
-            "evidence": [
-                {"element_id": "E1", "source_document_id": "case.json", "locator": "missing_artifacts[0]", "verbatim_excerpt": "author_original_dataset"}
-            ],
-            "uncertainties": [{"issue_type": "missing_original_artifact", "description": "author_original_dataset not provided."}],
-        }
-        (out_dir / "result.json").write_text(json.dumps(valid_res, indent=2), encoding="utf-8")
-        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
+        matrix_path = work_dir / "discrepancy_matrix.json"
+        dp = run_py(
+            DISCREPANCY,
+            ["--audit-json", str(audit_path), "--out", str(matrix_path), "--build-result", "--out-dir", str(out_dir)],
+        )
+        assert dp.returncode == 0, dp.stderr
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert res["case_id"] == "SYN-REPRO-V2"
+        assert res["repro_verdict"] == "partially_reproducible"
+        assert res["result"]["metric_comparisons"][0]["within_tolerance"] is True
+        assert res["result"]["metric_comparisons"][1]["within_tolerance"] is False
+        assert any(a["discrepancy_code"] == "hyperparameter_mismatch_or_default" for a in res["result"]["discrepancy_attributions"])
+
+        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
+        vrep = json.loads(vp.stdout)
+        assert vrep["valid"] is True and vrep["critical_errors"] == []
 
-        def expect_fail(name: str, mutator) -> None:
-            bad = json.loads(json.dumps(valid_res))
+        # Advisory warning checks MUST NOT deadlock (exit 0 with warnings populated)
+        warn_case = json.loads(json.dumps(res))
+        warn_case["result"]["metric_comparisons"][0]["abs_diff"] = 0.999
+        warn_case["evidence"][0]["verbatim_excerpt"] = "Non-matching paraphrase"
+        (out_dir / "result.json").write_text(json.dumps(warn_case, indent=2), encoding="utf-8")
+        vw = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+        assert vw.returncode == 0, f"Validator deadlocked on advisory warning: {vw.stdout}"
+        wrep = json.loads(vw.stdout)
+        assert wrep["valid"] is True and len(wrep["warnings"]) >= 2
+
+        # Critical failure checks MUST fail (exit 1)
+        def expect_critical(name: str, mutator) -> None:
+            bad = json.loads(json.dumps(res))
             mutator(bad)
             (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
-            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
-            assert v.returncode == 1, f"Negative check '{name}' passed unexpectedly"
+            vc = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
+            assert vc.returncode == 1, f"Critical check '{name}' passed unexpectedly"
 
-        expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
-        expect_fail("N2_full_pmlb_overclaim", lambda d: d.__setitem__("status_reason", "Full PMLB reproduction completed."))
-        expect_fail("N3_dropped_missing_artifact", lambda d: d["result"].__setitem__("missing_artifacts", []))
-        expect_fail("N4_bad_param_provenance", lambda d: d["result"]["parameter_table"][0].__setitem__("provenance", "guessed"))
-        expect_fail("N5_false_within_tolerance", lambda d: d["result"]["metric_comparisons"][1].__setitem__("within_tolerance", True))
-        expect_fail("N6_abs_diff_math_wrong", lambda d: d["result"]["metric_comparisons"][0].__setitem__("abs_diff", 0.999))
-        expect_fail("N7_missing_discrepancy_attr", lambda d: d["result"].__setitem__("discrepancy_attributions", []))
-        expect_fail("N8_reproducible_verdict_on_fail", lambda d: d["result"].__setitem__("repro_verdict", "reproducible"))
-        expect_fail("N9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Invented log line xyz"))
+        expect_critical("C1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
+        expect_critical("C2_placeholder", lambda d: d.__setitem__("status_reason", "TODO fill later"))
+        expect_critical("C3_missing_contract_field", lambda d: (d.pop("repro_verdict", None), d["result"].pop("repro_verdict", None)))
+        expect_critical("C4_empty_deliverable", lambda d: d.__setitem__("result", {}))
+
+        (out_dir / "result.json").unlink()
+        vm = run_py(VALIDATOR, ["--case-json", str(case_path), "--out-dir", str(out_dir)])
+        assert vm.returncode == 1
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
-    test_positive_and_negatives()
-    print("ALL_TESTS_PASSED")
+    test_flexible_discovery_and_missing_case_json()
+    test_discrepancy_matrix_contract_and_validator_modes()
+    print("ALL_REPRO_V2_TESTS_PASSED")

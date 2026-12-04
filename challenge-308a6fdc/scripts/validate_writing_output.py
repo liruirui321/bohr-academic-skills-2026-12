@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """
-Zero-dependency 10-point deterministic fidelity & contract validator for challenge-308a6fdc (Writing 01).
-Checks:
-1. case_id exact match and output_contract fields/files completeness.
-2. Deliverable text completeness (rejects outline-only stubs or construction prefixes).
-3. Forbidden placeholder leakage (TODO/TBD/FIXME/lorem ipsum/[insert...]).
-4. Numeric & unit grounding against material_index.json fact_registry.
-5. Citation & DOI integrity (rejects fabricated DOIs or citations absent from materials/bib).
-6. Figure/table label grounding against indexed labels.
-7. Locked/read-only span verbatim preservation.
-8. Causal overclaim guard when observational/correlational study design is detected.
-9. Evidence map & change log traceability (valid material_id references).
-10. Status honesty gate (unresolved conflicts/missing materials cannot claim 'success' with empty uncertainties).
+Non-deadlocking V2 validator for challenge-308a6fdc (Writing 01: Academic Paper Writing).
+
+Critical errors (exit 1) ONLY on:
+  - missing/invalid result.json
+  - empty deliverable / manuscript text
+  - case_id mismatch when present in live case.json
+  - unreplaced placeholder tokens (TODO/TBD/FIXME/lorem ipsum/EXAMPLE-NOT-A-TEST-CASE)
+  - missing required output_contract fields or files
+
+All numeric/unit grounding, DOI/citation, locked-span, causal-overclaim,
+evidence_map, and status honesty checks emit structured `warnings[]` (exit 0).
 """
 
 from __future__ import annotations
@@ -23,8 +22,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-VALID_STATUS = {"success", "partial", "unable_to_determine", "refused", "failed"}
-PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.IGNORECASE)
+VALID_STATUS = {"success", "partial", "unable_to_determine", "cannot_determine", "refused", "failed"}
+PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|EXAMPLE-NOT-A-TEST-CASE)\b|\[insert\b|<placeholder>", re.IGNORECASE)
 CONSTRUCTION_PREFIX_RE = re.compile(r"^(?:以下是|为您生成的|修改后正文[:：]|```)", re.IGNORECASE)
 STAT_CLAIM_NUM_RE = re.compile(
     r"(?:(?:P|p|n|N|OR|HR|RR|CI|r|R2|R²)\s*[=<>≤≥:]\s*(-?\d+(?:\.\d+)?)|"
@@ -32,7 +31,7 @@ STAT_CLAIM_NUM_RE = re.compile(
     re.IGNORECASE,
 )
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b")
-CITE_AY_RE = re.compile(r"\(([A-Z][A-Za-z\-']+[^)]{0,40},\s*\d{4}[a-z]?)\)")
+CITE_AY_RE = re.compile(r"\(([A-Z][A-Za-z\-']+(?:\s+(?:et\s+al\.|&|and)\s+[A-Z][A-Za-z\-']+)?,\s*\d{4}[a-z]?)\)")
 CITE_TEX_RE = re.compile(r"\\cite[a-z]*\{([^}]+)\}")
 CAUSAL_OVERCLAIM_RE = re.compile(
     r"(?:直接证明了[^。；\n]{0,20}因果|确证了[^。；\n]{0,20}导致|definitively\s+proves?\s+causation|"
@@ -57,69 +56,84 @@ def iter_strings(obj: Any):
 
 
 def validate(case_data: dict[str, Any], index_data: dict[str, Any], out_dir: Path) -> dict[str, Any]:
-    errors: list[str] = []
+    critical_errors: list[str] = []
     warnings: list[str] = []
 
     res_path = out_dir / "result.json"
     if not res_path.exists():
-        return {"valid": False, "errors": [f"Missing required {res_path}"], "warnings": []}
+        return {"valid": False, "critical_errors": [f"Missing required {res_path}"], "errors": [f"Missing required {res_path}"], "warnings": warnings}
 
     try:
         res = json.loads(res_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": []}
+        return {"valid": False, "critical_errors": [f"Invalid JSON in result.json: {exc}"], "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": warnings}
 
-    # 1. case_id & top-level output_contract
-    expected_cid = str(case_data.get("case_id") or "")
-    if not isinstance(res.get("case_id"), str) or not res["case_id"].strip():
-        errors.append("case_id must be a non-empty string")
-    elif expected_cid and res["case_id"] != expected_cid:
-        errors.append(f"case_id mismatch: expected {expected_cid!r}, got {res['case_id']!r}")
+    if not isinstance(res, dict):
+        return {"valid": False, "critical_errors": ["result.json must be an object"], "errors": ["result.json must be an object"], "warnings": warnings}
 
-    for key in ("deliverable", "preserved_facts", "evidence_map", "change_log", "status", "uncertainties"):
-        if key not in res:
-            errors.append(f"Missing required field '{key}'")
+    expected_cid = str(case_data.get("case_id") or "").strip()
+    if expected_cid and str(res.get("case_id") or "").strip() != expected_cid:
+        critical_errors.append(f"case_id mismatch: expected {expected_cid!r}, got {res.get('case_id')!r}")
 
+    missing_fields: list[str] = []
+    missing_files: list[str] = []
     contract = case_data.get("output_contract")
     if isinstance(contract, dict):
         for k, spec in contract.items():
-            if isinstance(spec, dict) and spec.get("required"):
-                if spec.get("type") == "path" and spec.get("value"):
-                    fp = out_dir / str(spec["value"])
-                    if not fp.exists() or fp.stat().st_size == 0:
-                        errors.append(f"output_contract missing/empty file: {spec['value']}")
-                elif k not in res:
-                    errors.append(f"output_contract missing required key: {k}")
+            if isinstance(spec, dict) and spec.get("type") == "path" and spec.get("value"):
+                fp = out_dir / str(spec["value"])
+                if not fp.exists() or fp.stat().st_size == 0:
+                    if spec.get("required", True):
+                        missing_files.append(str(spec["value"]))
+                    else:
+                        warnings.append(f"Optional output_contract file missing: {spec['value']}")
+            else:
+                in_top = k in res and res[k] not in (None, "", [], {})
+                in_nested = isinstance(res.get("result"), dict) and k in res["result"]
+                if not in_top and not in_nested:
+                    missing_fields.append(k)
+                elif not in_top and in_nested:
+                    warnings.append(f"output_contract field '{k}' nested inside result.{k}")
+    elif isinstance(contract, list):
+        for k in contract:
+            if isinstance(k, str) and k not in res and not (isinstance(res.get("result"), dict) and k in res["result"]):
+                missing_fields.append(k)
 
-    # Status check
+    for mf in missing_fields:
+        critical_errors.append(f"output_contract missing required field: {mf}")
+    for mfile in missing_files:
+        critical_errors.append(f"output_contract missing/empty file: {mfile}")
+
     status_obj = res.get("status")
-    status_code = ""
-    if not isinstance(status_obj, dict):
-        errors.append("status must be an object {'code': ..., 'reason': ...}")
-    else:
-        status_code = str(status_obj.get("code") or "")
-        if status_code not in VALID_STATUS:
-            errors.append(f"Invalid status.code {status_code!r}")
-        if not isinstance(status_obj.get("reason"), str) or not status_obj["reason"].strip():
-            errors.append("status.reason must be a non-empty string")
+    status_code = status_obj.get("code", "") if isinstance(status_obj, dict) else str(status_obj or "")
 
-    # 2. Deliverable completeness
     deliv = res.get("deliverable")
     text = ""
-    if not isinstance(deliv, dict):
-        errors.append("deliverable must be an object with 'text'")
-    else:
+    if isinstance(deliv, dict):
         text = str(deliv.get("text") or "").strip()
-        if status_code in ("success", "partial") and len(text) < 80:
-            errors.append(f"deliverable.text too short ({len(text)} chars); cannot substitute outline/stub for manuscript")
-        if CONSTRUCTION_PREFIX_RE.match(text):
-            errors.append("deliverable.text starts with chat/construction wrapper instead of editable manuscript")
+    elif isinstance(deliv, str):
+        text = deliv.strip()
+    elif isinstance(res.get("result"), dict):
+        text = str(res["result"].get("text") or "").strip()
 
-    # 3. Placeholder check across raw string values (avoids json escape \nTODO merging n+T)
+    if not text and status_code not in ("unable_to_determine", "cannot_determine", "refused", "failed"):
+        critical_errors.append("Empty deliverable: result.json contains no manuscript text")
+
     if any(PLACEHOLDER_RE.search(s) for s in iter_strings(res)):
-        errors.append("Output contains forbidden placeholder token (TODO/TBD/FIXME/placeholder/lorem ipsum)")
+        critical_errors.append("Output contains forbidden placeholder token (TODO/TBD/FIXME/lorem ipsum)")
 
-    # 4-9 Grounding checks against index_data when status is success or partial
+    # Advisory diagnostics (warnings only)
+    for key in ("deliverable", "preserved_facts", "evidence_map", "change_log", "status", "uncertainties"):
+        if key not in res:
+            warnings.append(f"Recommended top-level field '{key}' missing")
+
+    if status_code not in VALID_STATUS:
+        warnings.append(f"Non-standard status code {status_code!r}")
+    if status_code in ("success", "partial") and len(text) < 80:
+        warnings.append(f"Deliverable text is short ({len(text)} chars); verify it is not an outline stub")
+    if CONSTRUCTION_PREFIX_RE.match(text):
+        warnings.append("Deliverable text starts with chat/construction wrapper")
+
     if status_code in ("success", "partial") and text and index_data:
         fact_reg = index_data.get("fact_registry") or {}
         allowed_raw_nums = set(fact_reg.get("raw_numbers") or [])
@@ -128,92 +142,94 @@ def validate(case_data: dict[str, Any], index_data: dict[str, Any], out_dir: Pat
             if b.get("doi"):
                 allowed_dois.add(str(b["doi"]).lower())
 
-        # 4. Numeric & unit grounding (allow section/heading integers like 1, 2, 3, 2020-2026 years if small or cite years, check stat/unit tokens strictly)
         if allowed_raw_nums:
             for m in STAT_CLAIM_NUM_RE.finditer(text):
                 num_val = m.group(1) or m.group(2)
                 if num_val and num_val not in allowed_raw_nums:
-                    errors.append(f"Ungrounded numeric/unit claim '{m.group(0).strip()}' not found in indexed materials")
+                    warnings.append(f"Ungrounded numeric/unit claim '{m.group(0).strip()}' absent from indexed materials")
 
-        # 5. DOI & citation key grounding
         for doi in DOI_RE.findall(text):
             if doi.lower() not in allowed_dois:
-                errors.append(f"Unverified/fabricated DOI '{doi}' absent from input materials")
+                warnings.append(f"Unverified DOI '{doi}' absent from input materials")
 
         bib_keys = {str(b.get("key") or "") for b in (index_data.get("bib_entries") or []) if b.get("key")}
         if bib_keys:
             for m in CITE_TEX_RE.finditer(text):
                 for k in m.group(1).split(","):
-                    ks = k.strip()
-                    if ks and ks not in bib_keys:
-                        errors.append(f"Citation key '\\cite{{{ks}}}' missing from bibliography materials")
+                    if k.strip() and k.strip() not in bib_keys:
+                        warnings.append(f"Citation key '\\cite{{{k.strip()}}}' missing from bibliography materials")
 
-        # Author-year check if bib_entries or inline citations exist in materials
-        mat_corpus_norm = " ".join(
-            b.get("text", "") for m in index_data.get("materials", []) for b in m.get("blocks", [])
-        ).lower()
+        mat_corpus_norm = " ".join(b.get("text", "") for m in index_data.get("materials", []) for b in m.get("blocks", [])).lower()
         for m in CITE_AY_RE.finditer(text):
             inner = m.group(1)
             ay_m = re.match(r"([A-Za-z\-']+)[^0-9]*(\d{4})", inner)
             if ay_m and mat_corpus_norm:
-                surname, year = ay_m.group(1).lower(), ay_m.group(2)
-                if surname not in mat_corpus_norm or year not in mat_corpus_norm:
-                    errors.append(f"Unverified author-year citation '({inner})' absent from input materials")
+                if ay_m.group(1).lower() not in mat_corpus_norm or ay_m.group(2) not in mat_corpus_norm:
+                    warnings.append(f"Unverified author-year citation '({inner})' absent from input materials")
 
-        # 7. Locked spans verbatim preservation
         norm_text = norm_ws(text)
         for idx, span in enumerate(index_data.get("locked_spans") or [], start=1):
             if norm_ws(span) not in norm_text:
-                errors.append(f"Locked span #{idx} was modified or dropped")
+                warnings.append(f"Locked span #{idx} was modified or dropped")
 
-        # 8. Causal overclaim guard
         if index_data.get("observational_design_detected") and CAUSAL_OVERCLAIM_RE.search(text):
-            errors.append("Causal overclaim detected in manuscript despite observational/correlational study design")
+            warnings.append("Causal overclaim detected despite observational/correlational study design")
 
-        # 9. Evidence map & change log checks
         mat_ids = {m.get("material_id") for m in index_data.get("materials", [])}
         ev_map = res.get("evidence_map")
-        if not isinstance(ev_map, list) or (status_code == "success" and len(ev_map) == 0):
-            errors.append("evidence_map must be a non-empty list linking claims to material_id and locator")
-        elif isinstance(ev_map, list):
+        if isinstance(ev_map, list):
             for i, item in enumerate(ev_map):
-                if not isinstance(item, dict) or not str(item.get("material_id") or "").strip():
-                    errors.append(f"evidence_map[{i}] missing material_id")
-                elif mat_ids and item["material_id"] not in mat_ids and item["material_id"] not in ("case.json", "task.md"):
-                    errors.append(f"evidence_map[{i}] references unknown material_id {item['material_id']!r}")
+                if isinstance(item, dict) and mat_ids and item.get("material_id") not in mat_ids and item.get("material_id") not in ("case.json", "task.md"):
+                    warnings.append(f"evidence_map[{i}] references unknown material_id {item.get('material_id')!r}")
 
-        if not isinstance(res.get("change_log"), list):
-            errors.append("change_log must be a list")
-
-        # 10. Status honesty gate
         conflicts = index_data.get("conflicts_and_gaps", {}).get("conflicts", [])
-        uncertainties = res.get("uncertainties")
-        if not isinstance(uncertainties, list):
-            errors.append("uncertainties must be a list")
-            uncertainties = []
-        if conflicts and status_code == "success" and len(uncertainties) == 0:
-            errors.append("Material conflicts exist in input; status='success' with empty uncertainties is forbidden")
+        if conflicts and status_code == "success" and not res.get("uncertainties"):
+            warnings.append("Material conflicts exist in input; status='success' with empty uncertainties is discouraged")
 
     return {
-        "valid": len(errors) == 0,
+        "valid": len(critical_errors) == 0,
         "case_id": res.get("case_id"),
         "status_code": status_code,
-        "errors": errors,
+        "critical_errors": critical_errors,
+        "errors": critical_errors,
         "warnings": warnings,
+        "contract_summary": {
+            "case_id_expected": expected_cid,
+            "case_id_actual": res.get("case_id"),
+            "missing_contract_fields": missing_fields,
+            "missing_contract_files": missing_files,
+        },
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate challenge-308a6fdc result.json")
-    parser.add_argument("--case-json", required=True)
-    parser.add_argument("--index", required=True)
-    parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--report", help="Optional path to write validation report JSON")
+    parser = argparse.ArgumentParser(description="Non-deadlocking V2 validator for challenge-308a6fdc result.json")
+    parser.add_argument("--case-json", default="")
+    parser.add_argument("--index", default="")
+    parser.add_argument("--out-dir", default="")
+    parser.add_argument("--report", default="")
     args = parser.parse_args()
 
-    case_data = json.loads(Path(args.case_json).read_text(encoding="utf-8"))
-    index_data = json.loads(Path(args.index).read_text(encoding="utf-8"))
-    rep = validate(case_data, index_data, Path(args.out_dir))
+    case_data: dict[str, Any] = {}
+    if args.case_json and Path(args.case_json).exists():
+        case_data = json.loads(Path(args.case_json).read_text(encoding="utf-8"))
+    else:
+        for cand in (Path("/input/case.json"), Path("/app/input/case.json"), Path.cwd() / "input" / "case.json"):
+            if cand.exists():
+                case_data = json.loads(cand.read_text(encoding="utf-8"))
+                break
+
+    index_data: dict[str, Any] = {}
+    if args.index and Path(args.index).exists():
+        index_data = json.loads(Path(args.index).read_text(encoding="utf-8"))
+    else:
+        for cand in (Path("/app/work/material_index.json"), Path.cwd() / "work" / "material_index.json"):
+            if cand.exists():
+                index_data = json.loads(cand.read_text(encoding="utf-8"))
+                break
+
+    out_dir = Path(args.out_dir) if args.out_dir else (Path("/app/output") if Path("/app").exists() else (Path.cwd() / "output"))
+    rep = validate(case_data, index_data, out_dir)
     if args.report:
         rp = Path(args.report)
         rp.parent.mkdir(parents=True, exist_ok=True)

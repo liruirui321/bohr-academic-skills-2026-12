@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Deterministic Nanopublication decomposer, atomicity linter, provenance binder,
-and JSON-LD exporter for product-arena-09-0e8befd4 (Reading 14).
+Deterministic Nanopublication decomposer, verb-pivot SPO extractor, atomicity linter,
+provenance binder, and JSON-LD exporter for product-arena-09-0e8befd4 (V2).
 """
 
 from __future__ import annotations
@@ -13,11 +13,18 @@ import re
 from pathlib import Path
 from typing import Any
 
-CLAUSE_SPLIT_RE = re.compile(r"\s*(?:;|,\s*(?:whereas|while|however)\b|\band\s+(?=[A-Z0-9]))\s*", re.I)
+CLAUSE_SPLIT_RE = re.compile(r"\s*(?:;|,\s*(?:whereas|while|however|although)\b|\band\s+(?=[A-Z0-9]))\s*", re.I)
 CITED_RE = re.compile(r"(?:\[\d+(?:[-,]\d+)*\]|et al\.|previous studies|prior work)", re.I)
 HEDGED_RE = re.compile(r"\b(?:may|might|could|suggests?|possibly)\b", re.I)
 FIG_ONLY_RE = re.compile(r"\b(?:as shown in Fig(?:ure)?\.?\s*\d+|see Fig(?:ure)?\.?\s*\d+)\b", re.I)
 NUM_METRIC_RE = re.compile(r"\b(\d+(?:\.\d+)?\s*(?:%|mg/g|W/cm2|°C|K|MPa|ms|s|nm|μm|AUC|F1)?)\b")
+
+VERB_PIVOT_RE = re.compile(
+    r"\b(outperformed|exceeded|surpassed|inhibited|reduced|suppressed|decreased|caused|induced|resulted in|led to|"
+    r"achieved|yielded|demonstrated|exhibited|showed|increased|improved|used|utilized|applied|employed|"
+    r"contradicted|measured|correlated with|associated with|was|were|is|are)\b",
+    re.I,
+)
 
 
 def norm_ws(text: str) -> str:
@@ -42,10 +49,18 @@ def infer_predicate(clause: str) -> dict[str, str]:
 
 
 def decompose_clause_to_spo(clause: str) -> tuple[str, str]:
+    """Extract semantic subject & object by splitting around the main scientific relation verb."""
+    m = VERB_PIVOT_RE.search(clause)
+    if m:
+        left = norm_ws(clause[: m.start()].strip(" ,;:-"))
+        right = norm_ws(clause[m.start() :].strip(" ,;:-"))
+        if left and right:
+            return left[:120], right[:180]
     tokens = clause.split()
-    subj = " ".join(tokens[: min(4, len(tokens))]) if tokens else "Unidentified subject"
-    obj = " ".join(tokens[max(1, len(tokens) - 5) :]) if len(tokens) > 2 else clause
-    return subj, obj
+    mid = max(1, min(len(tokens) - 1, len(tokens) // 2))
+    subj = " ".join(tokens[:mid]) if tokens else "Unidentified subject"
+    obj = " ".join(tokens[mid:]) if len(tokens) > 1 else clause
+    return subj[:120], obj[:180]
 
 
 def build_baseline_nanopubs(src_index: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -77,9 +92,9 @@ def build_baseline_nanopubs(src_index: dict[str, Any]) -> tuple[list[dict[str, A
 
         for sent in src.get("sentences", []):
             st = sent["text"]
-            if len(st) < 20:
+            if len(st) < 15:
                 continue
-            clauses = [norm_ws(c) for c in CLAUSE_SPLIT_RE.split(st) if len(norm_ws(c)) >= 15]
+            clauses = [norm_ws(c) for c in CLAUSE_SPLIT_RE.split(st) if len(norm_ws(c)) >= 12]
             if len(clauses) > 1:
                 flagged_splits.append(
                     {
@@ -162,6 +177,10 @@ def export_jsonld(nanopubs: list[dict[str, Any]]) -> dict[str, Any]:
             "dcterms": "http://purl.org/dc/terms/",
             "ro": "http://purl.obolibrary.org/obo/RO_",
             "sio": "http://semanticscience.org/resource/SIO_",
+            "stato": "http://purl.obolibrary.org/obo/STATO_",
+            "iao": "http://purl.obolibrary.org/obo/IAO_",
+            "obi": "http://purl.obolibrary.org/obo/OBI_",
+            "ncit": "http://purl.obolibrary.org/obo/NCIT_",
         },
         "@graph": [
             {
@@ -176,8 +195,41 @@ def export_jsonld(nanopubs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def build_result(case_json_path: Path, source_json_path: Path, draft_path: Path | None, out_dir: Path) -> dict[str, Any]:
-    case_data = json.loads(case_json_path.read_text(encoding="utf-8")) if case_json_path.exists() else {}
+def apply_output_contract(payload: dict[str, Any], contract: Any, out_dir: Path) -> dict[str, Any]:
+    if isinstance(contract, dict):
+        for fname, spec in contract.items():
+            if fname == "case_id":
+                continue
+            if isinstance(spec, dict) and spec.get("type") == "path" and spec.get("value"):
+                rel = str(spec["value"])
+                if rel != "result.json":
+                    tf = out_dir / rel
+                    tf.parent.mkdir(parents=True, exist_ok=True)
+                    if rel.endswith(".jsonld"):
+                        tf.write_text(json.dumps(export_jsonld(payload["result"]["nanopublications"]), ensure_ascii=False, indent=2), encoding="utf-8")
+                    else:
+                        tf.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            elif fname not in payload:
+                if fname == "deliverable":
+                    payload[fname] = payload["result"]
+                elif fname in payload.get("result", {}):
+                    payload[fname] = payload["result"][fname]
+                else:
+                    payload[fname] = payload.get("result", {}).get(fname, payload.get("status_reason", ""))
+    elif isinstance(contract, list):
+        for fname in contract:
+            if isinstance(fname, str) and fname not in payload:
+                payload[fname] = payload.get("result", {}).get(fname, payload.get("result"))
+    return payload
+
+
+def build_result(case_json_path: Path | None, source_json_path: Path, draft_path: Path | None, out_dir: Path) -> dict[str, Any]:
+    case_data: dict[str, Any] = {}
+    if case_json_path and case_json_path.exists():
+        try:
+            case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            case_data = {}
     src_index = json.loads(source_json_path.read_text(encoding="utf-8"))
 
     if draft_path and draft_path.exists():
@@ -233,7 +285,8 @@ def build_result(case_json_path: Path, source_json_path: Path, draft_path: Path 
     jsonld_rel = "nanopubs.jsonld"
     (out_dir / jsonld_rel).write_text(json.dumps(export_jsonld(nanopubs), ensure_ascii=False, indent=2), encoding="utf-8")
 
-    res = {
+    contract = case_data.get("output_contract") or src_index.get("output_contract", {})
+    res: dict[str, Any] = {
         "case_id": case_data.get("case_id", src_index.get("case_id", "")),
         "status": status,
         "status_reason": status_reason,
@@ -245,19 +298,40 @@ def build_result(case_json_path: Path, source_json_path: Path, draft_path: Path 
         "evidence": evidence,
         "uncertainties": uncertainties,
     }
+    res = apply_output_contract(res, contract, out_dir)
     (out_dir / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
     return res
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build and lint atomic Nanopublications.")
-    parser.add_argument("--case-json", type=Path, required=True)
-    parser.add_argument("--source-json", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Build and lint atomic Nanopublications (V2).")
+    parser.add_argument("--case-json", type=Path, default=None)
+    parser.add_argument("--source-json", type=Path, default=None)
     parser.add_argument("--draft", type=Path, default=None)
-    parser.add_argument("--out-dir", type=Path, default=Path("/app/output"))
+    parser.add_argument("--out-dir", type=Path, default=None)
     args = parser.parse_args()
 
-    res = build_result(args.case_json, args.source_json, args.draft, args.out_dir)
+    case_path = args.case_json
+    if case_path is None:
+        for cand in (Path("/input/case.json"), Path("/app/input/case.json"), Path.cwd() / "input" / "case.json"):
+            if cand.exists():
+                case_path = cand
+                break
+
+    src_path = args.source_json
+    if src_path is None:
+        for cand in (Path("/app/work/source_index.json"), Path.cwd() / "work" / "source_index.json"):
+            if cand.exists():
+                src_path = cand
+                break
+        if src_path is None:
+            src_path = Path("/app/work/source_index.json")
+
+    out_dir = args.out_dir
+    if out_dir is None:
+        out_dir = Path("/app/output") if Path("/app").exists() else (Path.cwd() / "output")
+
+    res = build_result(case_path, src_path, args.draft, out_dir)
     print(json.dumps({"case_id": res["case_id"], "count": len(res["result"]["nanopublications"]), "status": res["status"]}, ensure_ascii=False))
     return 0
 

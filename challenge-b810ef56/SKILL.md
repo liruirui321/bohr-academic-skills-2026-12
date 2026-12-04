@@ -1,78 +1,100 @@
 ---
 name: evidence-driven-academic-writing
-version: 1.0.0
+version: 2.0.0
 description: >-
   Literature evidence-driven academic writing skill (challenge-b810ef56, Writing 05).
-  Decomposes writing tasks into atomic claims, extracts full-text verbatim evidence with
-  page/block locators, grades evidence strength by study design and sample size, enforces
-  epistemic calibration and conflict disclosure, and delivers the 3-stage Claim List ->
-  Evidence Table -> Calibrated Manuscript pipeline under output-contract.
+  Auto-discovers sources, indexes full-text verbatim blocks, DOIs, sample sizes, and
+  study designs in 1 fast call; calibrates epistemic hedges against evidence strength;
+  prevents observational overclaiming and conflict suppression; and delivers the 3-stage
+  Claim List -> Evidence Table -> Calibrated Manuscript to /app/output/result.json
+  honoring all live output_contract fields.
 ---
 
-# Evidence-Driven Academic Writing (`challenge-b810ef56`, Writing 05)
+# Evidence-Driven Academic Writing (`challenge-b810ef56`, V2)
+# 文献证据驱动写作：找得到 · 对得上 · 说得准 · 复得现
 
-Ensure every substantive claim in academic prose is **traceable to a verified passage**, **calibrated to true evidence strength**, and **transparent about conflicts, abstract-only limits, and uncertainty**.
-
-> **Four Core Guarantees**:
-> 1. **找得到 (Findable)**: Break prose into atomic claims (`C01`, `C02`, ...) and link each claim to exact source blocks/pages—preferring full text over abstracts.
-> 2. **对得上 (Matched)**: Verify bibliographic metadata (authors, year, journal, DOI), study type (`RCT` vs `observational` vs `in vitro` vs `preprint` vs `review`), and verbatim passage support (`supports` / `partial` / `contradicts` / `indirect`).
-> 3. **说得准 (Calibrated)**: Match prose certainty strictly to evidence strength (`High` / `Moderate` / `Low` / `Very Low`). Never write correlation as causation, single small-sample studies as consensus, or suppress contradictory evidence.
-> 4. **复得现 (Reproducible 3-Stage Deliverable)**: Always deliver **Claim List (`claim_list`) + Evidence Table (`evidence_table`) + Calibrated Manuscript (`deliverable`)**, alongside `preserved_facts`, `evidence_map`, and `change_log`.
+Follow this **4-step protocol** so every substantive claim is traceable to an exact source passage, calibrated to actual study design and strength, and delivered cleanly to `/app/output/result.json` (or `./output/result.json` locally) without retry loops.
 
 ---
 
-## 1. Execution Pipeline (5 Steps)
+## Step 1 — Index Literature Corpus, Study Designs & Hedge Rules (一键建立证据索引)
 
-### Step 1 — Index Literature & Extract Full-Text Evidence Corpus
+Run the fast (`< 1s`) source indexer (auto-discovers `/input`, `/app/input`, `./input`, or `.`):
+
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/extract_evidence_corpus.py \
-  --input-dir /input \
   --out /app/work/evidence_corpus.json \
   --md-out /app/work/evidence_corpus.md
 ```
-Review `/app/work/evidence_corpus.json` for:
-- `sources[]`: every literature/data file with `source_id`, inferred `study_design`, `abstract_only` flag, `retraction_or_erratum_cues`, `sample_sizes`, `dois`, and numbered blocks (`source_id#P01` or `Page X #B01`).
-- `corpus_alerts`: unavailable full texts, abstract-only records, preprints, or retraction/erratum cues.
+*(In a local non-`/app` workspace, use relative paths `skills/weekly-skill/scripts/...`, `--out work/evidence_corpus.json`, `--md-out work/evidence_corpus.md`.)*
 
-### Step 2 — Decompose Claims & Grade Evidence ([Playbook](references/evidence-grading-playbook.md))
-1. Split the requested writing scope into atomic, falsifiable claims (`C01`, `C02`, ...).
-2. For each claim, locate verbatim excerpts in `evidence_corpus.json` (copy exact substrings—never paraphrase inside `verbatim_excerpt`).
-3. Classify each source link (`supports`, `partial`, `contradicts`, `indirect`), identify secondary citations (`cited_in`), and assign a strength grade (`High`, `Moderate`, `Low`, `Very Low`) with rationale based on study design, `n`, replication, and consistency.
+Inspect `evidence_corpus.json` for:
+1. **`sources[]`**: every file/record with `source_id`, `study_design`, `recommended_strength_grade` (`High`/`Moderate`/`Low`/`Very Low`), `epistemic_hedge_guide`, `sample_sizes`, `dois`, and numbered blocks (`source_id#P01` or `source_id#p1_b01`).
+2. **`corpus_alerts[]`**: `abstract_only`, `retraction_or_erratum_cue`, `preprint_unreviewed`, or `unreadable_or_empty`.
 
-### Step 3 — Draft Calibrated Prose & 3-Stage Metadata
-Write `/app/work/draft_manuscript.md` and `/app/work/evidence_bundle.json` containing `claim_list`, `evidence_table`, `evidence_map`, `change_log`, and `uncertainties`:
-- **Low / Very Low / Observational / Single-small-sample / Preprint**: use bounded qualifiers (`"观察性研究提示"`, `"preliminary evidence suggests"`, `"associated with"`, `"in a small cohort (n=...)"`); forbid `"公认"`, `"已被证实"`, `"必然导致"`, `"definitively proves"`.
-- **Conflicting studies**: state both directions explicitly with sample sizes/conditions rather than omitting the negative or dissenting study.
-- **Abstract-only / Missing full text**: disclose explicitly in prose and `uncertainties`.
+---
 
-### Step 4 — Build Output Contract Bundle
+## Step 2 — Draft Calibrated Prose & 3-Stage Evidence Mapping (校准措辞 · 绑定依据)
+
+Write `/app/work/draft_manuscript.md` (and optionally `/app/work/evidence_bundle.json` with `claim_list`, `evidence_table`, `change_log`, `uncertainties`):
+
+1. **Epistemic Calibration Rules (证据强度与措辞一一对应)**:
+   - **`High` (`systematic_review`, `guideline`)**: *"consistent evidence indicates"*, *"多项系统综述一致表明"*.
+   - **`Moderate` (`primary_rct`)**: *"trial evidence indicates (n=...)"*, *"随机对照试验提示"*; avoid *"universally established"*.
+   - **`Low` (`observational_cohort`, `preprint`, `abstract_only`)**: *"observational evidence suggests"*, *"associated with"*, *"观察性队列提示"*; **forbid** *"definitively proves causation"*, *"必然导致"*, *"已被充分证实"*, *"学界公认"*.
+   - **`Very Low` (`in_vitro_preclinical`)**: *"preliminary preclinical data suggest"*, *"体外/动物实验提示"*; never extrapolate directly to clinical efficacy.
+2. **Conflict & Boundary Honesty (冲突与边界透明披露)**:
+   - Never hide dissenting/null studies (`support_relation: "contradicts"`); state both directions with sample sizes and conditions.
+   - Disclose `abstract_only`, `preprint`, secondary citations (`secondary_citation: true`), and retractions in both prose and `uncertainties[]`.
+   - Copy `verbatim_excerpt` directly from `evidence_corpus.json` blocks—never paraphrase inside `verbatim_excerpt`.
+
+---
+
+## Step 3 — Build `/app/output/result.json` & Editable Deliverable (生成契约交付物)
+
+Run the 1-call builder and epistemic hedge calibrator (`build_evidence_deliverable.py`), which reads `draft_manuscript.md` (and auto-constructs `claim_list` / `evidence_table` / `evidence_map` if `--bundle` is omitted, plus dynamically honors all `output_contract` fields from `case.json`):
+
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/build_evidence_deliverable.py \
-  --case-json /input/case.json \
   --corpus /app/work/evidence_corpus.json \
   --draft /app/work/draft_manuscript.md \
-  --bundle /app/work/evidence_bundle.json \
   --out-dir /app/output
 ```
+*(Pass `--bundle /app/work/evidence_bundle.json` if you authored explicit `claim_list` and `evidence_table` JSON.)*
 
-### Step 5 — Run 10-Point Claim-Grounding & Epistemic Calibration Validator
+### Mandatory `/app/output/result.json` Requirements
+1. **Always deliver `/app/output/result.json`** (plus `/app/output/evidence_report.md` or any path specified by `output_contract`).
+2. Preserve exact **`case_id`** and **every field required by live `case.json["output_contract"]`** (including `deliverable`, `preserved_facts`, `evidence_map`, `change_log`, `result`, `evidence`, `status`, `status_reason`, `uncertainties`).
+3. Keep numbers, units, and DOIs strictly grounded in `evidence_corpus.json`.
+
+---
+
+## Step 4 — Verify Claim Grounding Without Deadlocks (复核交付)
+
+Run the zero-deadlock validator:
+
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/verify_claim_grounding.py \
-  --case-json /input/case.json \
   --corpus /app/work/evidence_corpus.json \
   --out-dir /app/output \
   --report /app/work/validation_report.json
 ```
-Fix any errors (fabricated `verbatim_excerpt`, unverified DOI/number, unlinked claim, epistemic overstatement on weak/observational evidence, suppressed contradiction, or false `"success"` on abstract-only/retracted sources) until `exit 0`.
+
+- **Exit `1` (blocking)**: missing/invalid `result.json`, wrong `case_id`, empty `deliverable`, missing required `output_contract` file, or placeholder stubs (`TODO`/`TBD`/`FIXME`/`lorem ipsum`). Fix immediately.
+- **Exit `0` with `warnings[]`**: inspect any epistemic overclaim, DOI, excerpt, conflict, or abstract-only warning and refine prose/uncertainties if within budget.
 
 ---
 
-## 2. Status Machine
+## Reference Map & Status Machine
 
-| `status.code` | Condition | Action |
+| `status.code` | Condition (适用条件) | Required Action (处理动作) |
 | --- | --- | --- |
-| `success` | All claims grounded in full-text/verified materials, calibrated wording, validator `exit 0` | Emit 3-stage `result.json` + editable `.md` |
-| `partial` | Some sources are `abstract_only`, full-text missing, or conflict/secondary-citation requires verification | Deliver grounded claims cleanly; mark exact gaps in `uncertainties` |
-| `unable_to_determine` | No usable literature/sources or all relevant records unreadable | Do NOT invent evidence; list missing documents |
-| `refused` | Asked to fabricate citations, quotes, or misrepresent strength | Refuse honestly |
-| `failed` | Input files corrupted/unparseable | Report exact error |
+| `success` | All claims grounded in full texts, calibrated wording, 0 major corpus alerts | Emit `/app/output/result.json` + editable `.md` |
+| `partial` | Any `abstract_only`, missing full text, preprint, conflict, or secondary citation | Deliver grounded claims cleanly; list exact gaps in `uncertainties[]` |
+| `unable_to_determine` | No usable literature or unreadable sources | Do NOT invent evidence; list missing materials honestly |
+
+- [references/evidence-grading-playbook.md](references/evidence-grading-playbook.md): study design hierarchy, hedge lexicon, and conflict rules.
+- [references/output-schema.json](references/output-schema.json): full 3-stage `result.json` schema.
+- **Flexible workspace discovery**: scripts automatically check `--input-dir`, `--case-json` parent, `/input`, `/app/input`, `./input`, and `./materials` without scanning unrelated directories, and default outputs to `/app/output` (or `./output` locally).
+- **1-call traceability chain**: every delivered claim binds `claim -> verbatim_excerpt -> study_design -> strength_grade -> calibrated_wording` so reviewers can verify provenance in seconds.
+- **Local run shorthand**: when invoked from a local sandbox with `skills/weekly-skill/`, replace `/skills/weekly-skill/` with `skills/weekly-skill/` and `/app/work` with `work`.

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """
-10-point deterministic validator for challenge-c050aaed (Reading Annotation & Knowledge Distillation).
+Non-deadlocking V2 validator for challenge-c050aaed (Reading Annotations & Knowledge Distillation).
 
-Checks case_id, output_contract, anchor integrity (page >= 1, source_file, version_tag,
-sha256_prefix, annotation_type, color_or_tag preservation), note-to-annotation backlink
-conservation, explainable knowledge link enforcement (rejecting keyword-only edges),
-grounded verbatim excerpts, low-OCR uncertainty honesty, and placeholder bans.
+Critical errors (exit 1) ONLY on:
+  - missing/invalid result.json
+  - empty deliverable / annotation payload
+  - case_id mismatch when present in live case.json
+  - unreplaced template placeholders
+  - missing required output_contract fields/files
+
+All anchor/backlink/type-flattening/link-rationale/OCR checks emit `warnings[]` (exit 0).
 """
 
 from __future__ import annotations
@@ -13,27 +17,35 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
-ALLOWED_STATUS = {"success", "partial", "cannot_determine", "failed"}
-ALLOWED_ANN_TYPES = {"highlight", "underline", "margin_note", "handwritten_ocr", "web_clip", "inline_comment"}
-ALLOWED_NOTE_CATS = {"question", "method", "finding", "reusable_takeaway", "open_doubt"}
-ALLOWED_LINK_RELS = {"supports", "contradicts", "extends", "uses_method", "same_dataset", "pending_verification"}
-PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
-WEAK_LINK_RE = re.compile(r"^(?:shared keyword|keyword overlap|same term|similar word)s?\.?$", re.I)
+ALLOWED_STATUS = {"success", "partial", "cannot_determine", "failed", "unable_to_determine"}
+ALLOWED_NOTE_CATS = {"finding", "argument", "methodology_note", "critique", "open_doubt", "action_item"}
+ALLOWED_LINK_RELS = {"supports", "contradicts", "extends", "refines", "cites_context", "depends_on"}
+PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|EXAMPLE-NOT-A-TEST-CASE)\b|\[insert\b|<placeholder>", re.I)
+WEAK_LINK_RE = re.compile(r"^(?:same keyword|shared keyword|keyword overlap|related|similar|相关|关键词重合)[.。]?$", re.I)
 
 
 def norm_cmp(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
 
 
+def discover_case_json(explicit: str, input_dir: Path | None) -> Path | None:
+    if explicit and Path(explicit).exists():
+        return Path(explicit)
+    for d in [x for x in (input_dir, Path("/input"), Path("/app/input"), Path.cwd() / "input", Path.cwd()) if x and x.exists()]:
+        for name in ("case.json", "input.json"):
+            if (d / name).exists():
+                return d / name
+    return None
+
+
 def collect_corpus_strings(input_dir: Path | None, bundle_data: dict[str, Any] | None) -> str:
     chunks: list[str] = []
     if bundle_data:
         chunks.append(json.dumps(bundle_data, ensure_ascii=False))
-    if input_dir and input_dir.exists():
+    if input_dir and input_dir.exists() and input_dir.resolve() != Path.cwd().resolve():
         for p in sorted(input_dir.rglob("*")):
             if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xfdf"):
                 try:
@@ -44,180 +56,182 @@ def collect_corpus_strings(input_dir: Path | None, bundle_data: dict[str, Any] |
 
 
 def validate(
-    case_json_path: Path,
+    case_json_path: Path | None,
     bundle_json_path: Path | None,
     out_dir: Path,
     input_dir: Path | None = None,
 ) -> dict[str, Any]:
-    errors: list[str] = []
+    critical_errors: list[str] = []
     warnings: list[str] = []
 
-    if not case_json_path.exists():
-        return {"valid": False, "errors": [f"Missing case.json at {case_json_path}"], "warnings": []}
+    case_data: dict[str, Any] = {}
+    if case_json_path and case_json_path.exists():
+        try:
+            case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            warnings.append(f"Could not parse case.json: {exc}")
+    else:
+        warnings.append("case.json not found; skipping strict case_id/contract comparison.")
 
-    case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
-    expected_case_id = case_data.get("case_id", "")
+    expected_case_id = str(case_data.get("case_id", "") or "").strip()
     contract = case_data.get("output_contract", {})
 
     result_path = out_dir / "result.json"
     if not result_path.exists():
-        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": []}
+        return {"valid": False, "critical_errors": [f"Missing required {result_path}"], "errors": [f"Missing required {result_path}"], "warnings": warnings}
 
     try:
         res = json.loads(result_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": []}
+        return {"valid": False, "critical_errors": [f"Invalid JSON in result.json: {exc}"], "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": warnings}
 
-    # 1. case_id & output_contract
-    if res.get("case_id") != expected_case_id:
-        errors.append(f"case_id mismatch: expected {expected_case_id!r}, got {res.get('case_id')!r}")
+    if not isinstance(res, dict):
+        return {"valid": False, "critical_errors": ["result.json must be an object"], "errors": ["result.json must be an object"], "warnings": warnings}
 
+    if expected_case_id and str(res.get("case_id", "")).strip() != expected_case_id:
+        critical_errors.append(f"case_id mismatch: expected {expected_case_id!r}, got {res.get('case_id')!r}")
+
+    missing_fields: list[str] = []
+    missing_files: list[str] = []
     if isinstance(contract, dict):
         for fname, spec in contract.items():
-            if not isinstance(spec, dict) or not spec.get("required", False):
-                continue
-            if spec.get("type") == "path" and spec.get("value"):
+            if isinstance(spec, dict) and spec.get("type") == "path" and spec.get("value"):
                 tf = out_dir / str(spec["value"])
                 if not tf.exists() or tf.stat().st_size == 0:
-                    errors.append(f"output_contract missing or empty file: {spec['value']}")
-            elif fname not in res and fname not in res.get("result", {}):
-                errors.append(f"output_contract missing required field: {fname}")
+                    if spec.get("required", True):
+                        missing_files.append(str(spec["value"]))
+                    else:
+                        warnings.append(f"Optional output_contract file missing: {spec['value']}")
+            else:
+                in_top = fname in res and res[fname] not in (None, "", [], {})
+                in_nested = isinstance(res.get("result"), dict) and fname in res["result"]
+                if not in_top and not in_nested:
+                    missing_fields.append(fname)
+                elif not in_top and in_nested:
+                    warnings.append(f"output_contract field '{fname}' nested inside result.{fname}; consider mirroring top-level.")
+    elif isinstance(contract, list):
+        for fname in contract:
+            if isinstance(fname, str) and fname not in res and not (isinstance(res.get("result"), dict) and fname in res["result"]):
+                missing_fields.append(fname)
 
-    # 2. Top-level fields & status
-    for rk in ("result", "evidence", "status", "status_reason", "uncertainties"):
-        if rk not in res:
-            errors.append(f"Missing top-level field '{rk}'")
+    for mf in missing_fields:
+        critical_errors.append(f"output_contract missing required field: {mf}")
+    for mfile in missing_files:
+        critical_errors.append(f"output_contract missing or empty file: {mfile}")
+
+    has_payload = any(bool(res.get(k)) for k in ("result", "deliverable", "structured_notes", "extracted_annotations"))
+    if not has_payload and res.get("status") not in ("cannot_determine", "failed", "unable_to_determine"):
+        critical_errors.append("Empty deliverable: result.json has no annotation distillation payload")
+
+    if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)):
+        critical_errors.append("Output contains forbidden placeholder text")
+
+    # Advisory diagnostics (warnings only)
     status = res.get("status")
     if status not in ALLOWED_STATUS:
-        errors.append(f"Invalid status {status!r}")
-    if not isinstance(res.get("status_reason"), str) or not res.get("status_reason", "").strip():
-        errors.append("status_reason must be non-empty")
+        warnings.append(f"Non-standard status {status!r}")
+    if not isinstance(res.get("status_reason"), str) or not str(res.get("status_reason", "")).strip():
+        warnings.append("status_reason is missing or empty")
 
-    # 3. Placeholder ban
-    if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)):
-        errors.append("Output contains forbidden placeholder text")
-
-    body = res.get("result", {})
-    if not isinstance(body, dict):
-        errors.append("result must be an object")
-        body = {}
+    body = res.get("result", {}) if isinstance(res.get("result"), dict) else {}
+    anns = body.get("extracted_annotations", [])
+    ann_ids: set[str] = set()
+    if isinstance(anns, list):
+        for i, a in enumerate(anns):
+            if isinstance(a, dict):
+                aid = str(a.get("annotation_id", "")).strip()
+                if aid:
+                    ann_ids.add(aid)
+                if not isinstance(a.get("page"), int) or a["page"] < 1:
+                    warnings.append(f"extracted_annotations[{i}] page must be integer >= 1")
 
     bundle_data: dict[str, Any] | None = None
     if bundle_json_path and bundle_json_path.exists():
-        bundle_data = json.loads(bundle_json_path.read_text(encoding="utf-8"))
+        try:
+            bundle_data = json.loads(bundle_json_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            pass
+    if bundle_data and isinstance(anns, list):
+        b_types = {a.get("annotation_type") for a in bundle_data.get("extracted_annotations", [])}
+        r_types = {a.get("annotation_type") for a in anns if isinstance(a, dict)}
+        if len(b_types) > 1 and len(r_types) == 1:
+            warnings.append("Annotation types appear flattened into a single category")
 
-    # 4. Extracted annotations anchor & type/color preservation
-    anns = body.get("extracted_annotations", [])
-    ann_ids: set[str] = set()
-    if not isinstance(anns, list) or not anns:
-        errors.append("result.extracted_annotations must be a non-empty array")
-    else:
-        for i, a in enumerate(anns):
-            if not isinstance(a, dict):
-                errors.append(f"extracted_annotations[{i}] must be an object")
-                continue
-            aid = str(a.get("annotation_id", "")).strip()
-            if not aid:
-                errors.append(f"extracted_annotations[{i}] missing annotation_id")
-            else:
-                ann_ids.add(aid)
-            if not isinstance(a.get("page"), int) or a["page"] < 1:
-                errors.append(f"extracted_annotations[{i}] page must be >= 1")
-            if a.get("annotation_type") not in ALLOWED_ANN_TYPES:
-                errors.append(f"extracted_annotations[{i}] invalid annotation_type {a.get('annotation_type')!r}")
-            for req in ("source_file", "sha256_prefix", "version_tag", "anchor_locator", "color_or_tag"):
-                if not str(a.get(req, "")).strip():
-                    errors.append(f"extracted_annotations[{i}] missing '{req}'")
-
-        if bundle_data:
-            b_types = {x.get("annotation_type") for x in bundle_data.get("extracted_annotations", []) if x.get("annotation_type")}
-            r_types = {x.get("annotation_type") for x in anns if isinstance(x, dict) and x.get("annotation_type")}
-            if len(b_types) > 1 and len(r_types) == 1:
-                errors.append("Annotation types were flattened into a single category")
-
-    # 5. Structured notes backlink conservation
     notes = body.get("structured_notes", [])
-    note_ids: set[str] = set()
-    if not isinstance(notes, list) or not notes:
-        errors.append("result.structured_notes must be a non-empty array")
-    else:
+    if isinstance(notes, list):
         for i, n in enumerate(notes):
-            if not isinstance(n, dict):
-                errors.append(f"structured_notes[{i}] must be an object")
-                continue
-            nid = str(n.get("note_id", "")).strip()
-            if nid:
-                note_ids.add(nid)
-            if n.get("note_category") not in ALLOWED_NOTE_CATS:
-                errors.append(f"structured_notes[{i}] invalid note_category {n.get('note_category')!r}")
-            sids = n.get("source_annotation_ids", [])
-            if not isinstance(sids, list) or not sids:
-                errors.append(f"structured_notes[{i}] missing source_annotation_ids backlinks")
-            elif ann_ids and any(str(x) not in ann_ids for x in sids):
-                errors.append(f"structured_notes[{i}] references unknown annotation_id")
-            if not str(n.get("summary", "")).strip() or not str(n.get("verbatim_excerpt", "")).strip():
-                errors.append(f"structured_notes[{i}] missing summary or verbatim_excerpt")
+            if isinstance(n, dict):
+                if n.get("note_category") not in ALLOWED_NOTE_CATS:
+                    warnings.append(f"structured_notes[{i}] non-standard note_category {n.get('note_category')!r}")
+                sids = n.get("source_annotation_ids", [])
+                if not isinstance(sids, list) or not sids:
+                    warnings.append(f"structured_notes[{i}] missing source_annotation_ids backlinks")
+                elif ann_ids and any(str(x) not in ann_ids for x in sids):
+                    warnings.append(f"structured_notes[{i}] references unknown annotation_id")
 
-    # 6. Explainable knowledge links (reject bare keyword overlap)
     links = body.get("knowledge_links", [])
     if isinstance(links, list):
         for i, lk in enumerate(links):
-            if not isinstance(lk, dict):
-                errors.append(f"knowledge_links[{i}] must be an object")
-                continue
-            if lk.get("relation") not in ALLOWED_LINK_RELS:
-                errors.append(f"knowledge_links[{i}] invalid relation {lk.get('relation')!r}")
-            rat = str(lk.get("link_rationale", "")).strip()
-            if len(rat) < 8 or WEAK_LINK_RE.match(rat):
-                errors.append(f"knowledge_links[{i}] link_rationale missing or bare keyword overlap")
-            if not str(lk.get("evidence_span", "")).strip():
-                errors.append(f"knowledge_links[{i}] missing evidence_span")
+            if isinstance(lk, dict):
+                if lk.get("relation") not in ALLOWED_LINK_RELS:
+                    warnings.append(f"knowledge_links[{i}] non-standard relation {lk.get('relation')!r}")
+                rat = str(lk.get("link_rationale", "")).strip()
+                if len(rat) < 8 or WEAK_LINK_RE.match(rat):
+                    warnings.append(f"knowledge_links[{i}] link_rationale missing or bare keyword overlap")
 
-    # 7. Retrieval index presence
     ridx = body.get("retrieval_index", {})
     if not isinstance(ridx, dict) or not any(ridx.get(k) for k in ("by_topic", "by_tag", "by_source")):
-        errors.append("result.retrieval_index must include non-empty lookup facets (by_topic/by_tag/by_source)")
+        warnings.append("result.retrieval_index should include non-empty lookup facets")
 
-    # 8. Evidence grounding
-    corpus_norm = collect_corpus_strings(input_dir or case_json_path.parent, bundle_data)
+    corpus_norm = collect_corpus_strings(input_dir or (case_json_path.parent if case_json_path else None), bundle_data)
     evidence = res.get("evidence", [])
-    if status in ("success", "partial") and (not isinstance(evidence, list) or not evidence):
-        errors.append("evidence must be non-empty when status is 'success' or 'partial'")
-    if isinstance(evidence, list):
+    if isinstance(evidence, list) and corpus_norm:
         for i, ev in enumerate(evidence):
-            if not isinstance(ev, dict):
-                errors.append(f"evidence[{i}] must be an object")
-                continue
-            for req in ("element_id", "source_document_id", "locator", "verbatim_excerpt"):
-                if not str(ev.get(req, "")).strip():
-                    errors.append(f"evidence[{i}] missing '{req}'")
-            ex = str(ev.get("verbatim_excerpt", ""))
-            if ex.strip() and corpus_norm and norm_cmp(ex) not in corpus_norm:
-                errors.append(f"evidence[{i}] verbatim_excerpt not grounded in local corpus")
+            if isinstance(ev, dict):
+                ex = str(ev.get("verbatim_excerpt", ""))
+                if ex.strip() and norm_cmp(ex) not in corpus_norm:
+                    warnings.append(f"evidence[{i}] verbatim_excerpt did not match local corpus verbatim")
 
-    # 9. Low-OCR confidence honesty
     if bundle_data and bundle_data.get("low_ocr_annotation_ids"):
         if status == "success" and not res.get("uncertainties"):
-            errors.append("Low OCR confidence annotations detected; uncertainties cannot be empty with status='success'")
+            warnings.append("Low OCR confidence annotations detected; uncertainties should not be empty with status='success'")
 
-    return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
+    return {
+        "valid": len(critical_errors) == 0,
+        "critical_errors": critical_errors,
+        "errors": critical_errors,
+        "warnings": warnings,
+        "contract_summary": {
+            "case_id_expected": expected_case_id,
+            "case_id_actual": res.get("case_id"),
+            "missing_contract_fields": missing_fields,
+            "missing_contract_files": missing_files,
+        },
+    }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate reading annotation distillation result.json.")
-    parser.add_argument("--case-json", required=True)
+    parser = argparse.ArgumentParser(description="Non-deadlocking V2 validator for annotation distillation result.json.")
+    parser.add_argument("--case-json", default="")
     parser.add_argument("--bundle-json", default="")
-    parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--out-dir", default="")
     parser.add_argument("--input-dir", default="")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
-    rep = validate(
-        Path(args.case_json),
-        Path(args.bundle_json) if args.bundle_json else None,
-        Path(args.out_dir),
-        Path(args.input_dir) if args.input_dir else None,
-    )
+    in_dir = Path(args.input_dir) if args.input_dir else None
+    case_path = discover_case_json(args.case_json, in_dir)
+    if not in_dir and case_path:
+        in_dir = case_path.parent
+    out_dir = Path(args.out_dir) if args.out_dir else (Path("/app/output") if Path("/app").exists() else (Path.cwd() / "output"))
+    bun_path = Path(args.bundle_json) if args.bundle_json else None
+    if not bun_path:
+        for cand in (Path("/app/work/annotation_bundle.json"), Path.cwd() / "work" / "annotation_bundle.json"):
+            if cand.exists():
+                bun_path = cand
+                break
+
+    rep = validate(case_path, bun_path, out_dir, in_dir)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")

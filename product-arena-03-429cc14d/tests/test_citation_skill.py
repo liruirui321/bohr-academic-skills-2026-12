@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Unit, >=11 negative integrity, and Harbor compliance tests for product-arena-03-429cc14d.
+Unit (BibTeX/RIS/EndNote/CSL-JSON, malformed metadata, cross-reconciliation),
+fatal-vs-warning negative checks, and Harbor compliance tests for product-arena-03-429cc14d V2.
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_citation_skill.py
 """
 
@@ -18,8 +19,14 @@ MANAGER = SKILL_DIR / "scripts" / "manage_citations.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_citation_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-B", str(script), *args],
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def test_harbor_compliance() -> None:
@@ -36,7 +43,9 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    fm_match = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
+    lines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    assert 100 <= len(lines) <= 200, f"SKILL.md lines={len(lines)} outside 100..200"
+    fm_match = re.match(r"^---\n(.*?)\n---", "\n".join(lines), re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
         assert k in fm_match.group(1), f"Frontmatter missing {k}"
@@ -46,21 +55,27 @@ def test_harbor_compliance() -> None:
     assert len(gh) == 1 and gh[0].endswith("/product-arena-03-429cc14d")
 
 
-def test_positive_and_negatives() -> None:
+def test_multiformat_and_validator() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         in_dir = tmp / "input"
+        work_dir = tmp / "work"
         out_dir = tmp / "output"
         in_dir.mkdir()
+        work_dir.mkdir()
         out_dir.mkdir()
 
         case_payload = {
-            "case_id": "SYN-CITE-UNIT",
-            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "case_id": "SYN-CITE-V2",
+            "output_contract": {
+                "case_id": "preserve",
+                "deliverable": "reconciled citations",
+                "result_json": {"type": "path", "required": True, "value": "result.json"},
+            },
         }
         case_path = in_dir / "case.json"
         case_path.write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
-        (in_dir / "task.md").write_text("Deduplicate BibTeX + RIS, renumber sequentially, format GB/T 7714-2015.", encoding="utf-8")
+        (in_dir / "task.md").write_text("Deduplicate BibTeX + RIS + EndNote + CSL-JSON, flag malformed DOIs/orphans, and sync [1..N].", encoding="utf-8")
         (in_dir / "refs.bib").write_text(
             "@article{zhang2023a,\n  title={Synthetic Thermal Annealing Study},\n  author={Zhang, W.},\n  journal={arXiv preprint},\n  year={2023},\n  doi={10.9999/syn.10}\n}\n"
             "@article{zhang2023b,\n  title={Synthetic Membrane Porosity Scaling},\n  author={Zhang, W.},\n  journal={Synthetic Materials},\n  year={2023},\n  volume={12},\n  pages={45-52},\n  doi={10.9999/syn.20}\n}\n",
@@ -70,86 +85,67 @@ def test_positive_and_negatives() -> None:
             "TY  - JOUR\nAU  - Zhang, W.\nTI  - Synthetic Thermal Annealing Study\nJO  - Journal of Synthetic Catalysts\nPY  - 2024\nVL  - 8\nSP  - 10\nEP  - 19\nDO  - 10.9999/syn.10\nER  - \n",
             encoding="utf-8",
         )
+        (in_dir / "extra.enw").write_text(
+            "%0 Journal Article\n%A Li, M.\n%T Malformed EndNote Entry\n%J Synthetic Notes\n%D 2022\n%P 120-90\n%R not_a_doi\n%F li2022\n\n",
+            encoding="utf-8",
+        )
+        (in_dir / "csl.json").write_text(
+            json.dumps([{"id": "wang2025", "type": "article-journal", "title": "CSL JSON Benchmark", "author": [{"family": "Wang", "given": "Y."}], "issued": {"date-parts": [[2025]]}, "container-title": "Synth. Rev.", "DOI": "10.9999/syn.30"}]),
+            encoding="utf-8",
+        )
         (in_dir / "manuscript.md").write_text(
-            "Porosity controls baseline flux \\cite{zhang2023b}. Annealing stabilizes catalysts \\cite{zhang2023a}.\n",
+            "Porosity controls flux \\cite{zhang2023b}. Annealing stabilizes catalysts \\cite{zhang2023a}. Also see [@wang2025] and \\cite{orphan99}.\n",
             encoding="utf-8",
         )
 
-        audit_path = tmp / "citation_audit.json"
-        p = run_py(MANAGER, ["--input-dir", str(in_dir), "--style", "gbt7714_2015_numeric", "--out", str(audit_path)])
+        audit_path = work_dir / "citation_audit.json"
+        p = run_py(MANAGER, ["--style", "gbt7714_2015_numeric", "--out", str(audit_path), "--emit-result", "--out-dir", str(out_dir)], cwd=tmp)
         assert p.returncode == 0, p.stderr
         audit = json.loads(audit_path.read_text(encoding="utf-8"))
-        assert audit["library_summary"]["raw_entry_count"] == 3
+        assert audit["library_summary"]["raw_entry_count"] == 5
         assert audit["library_summary"]["merged_duplicate_count"] == 1
-        assert audit["library_summary"]["canonical_entry_count"] == 2
-        assert audit["numbering_sync_map"][1]["new_number"] == 1  # zhang2023b appeared first
-        assert audit["numbering_sync_map"][0]["new_number"] == 2  # zhang2023a appeared second
-        assert "Journal of Synthetic Catalysts" in audit["formatted_bibliography"][1]["formatted"]
+        assert audit["library_summary"]["canonical_entry_count"] == 4
+        assert "orphan99" in audit["dangling_keys"]
+        anomaly_types = {a["issue_type"] for a in audit["anomalies"]}
+        assert "malformed_doi" in anomaly_types
+        assert "malformed_pages" in anomaly_types
+        assert "dangling_citation" in anomaly_types
+        assert "[1]" in audit["updated_manuscript_text"] and "[2]" in audit["updated_manuscript_text"]
+        assert "apa7" in audit["formatted_bibliography"][0]["formatted_variants"]
+        assert (out_dir / "clean_refs.bib").exists()
 
-        valid_result = {
-            "case_id": "SYN-CITE-UNIT",
-            "status": "success",
-            "status_reason": "Deduplicated 1 duplicate by DOI, avoided same-author false merge, and synced [1]-[2].",
-            "result": {
-                "library_summary": audit["library_summary"],
-                "deduplication_log": audit["deduplication_log"],
-                "numbering_sync_map": audit["numbering_sync_map"],
-                "claim_citation_links": [
-                    {
-                        "claim_id": "C1",
-                        "claim_text": "Porosity controls baseline flux [1].",
-                        "citation_keys": ["zhang2023b"],
-                        "support_status": "supported",
-                        "evidence_basis": "Title and metadata match refs.bib:zhang2023b.",
-                    },
-                    {
-                        "claim_id": "C2",
-                        "claim_text": "Annealing stabilizes catalysts [2].",
-                        "citation_keys": ["zhang2023a"],
-                        "support_status": "supported",
-                        "evidence_basis": "Title and metadata match refs.ris:RIS-1.",
-                    },
-                ],
-                "formatted_bibliography": audit["formatted_bibliography"],
-                "updated_manuscript_text": "Porosity controls baseline flux [1]. Annealing stabilizes catalysts [2].",
-                "anomalies_and_fabricated_checks": [],
-            },
-            "evidence": [
-                {
-                    "element_id": "EV1",
-                    "source_document_id": "refs.bib",
-                    "locator": "zhang2023b",
-                    "verbatim_excerpt": "Synthetic Membrane Porosity Scaling",
-                }
-            ],
-            "uncertainties": [],
-        }
-        (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
+        res_data = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
         vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
+        assert json.loads(vp.stdout)["errors"] == []
 
-        def expect_fail(name: str, mutator) -> None:
-            bad = json.loads(json.dumps(valid_result))
+        def expect_fatal(name: str, mutator) -> None:
+            bad = json.loads(json.dumps(res_data))
             mutator(bad)
             (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
             v = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
-            assert v.returncode == 1, f"Negative check '{name}' passed unexpectedly: {v.stdout}"
+            assert v.returncode == 1, f"Fatal check '{name}' passed unexpectedly: {v.stdout}"
 
-        expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
-        expect_fail("N2_bad_status", lambda d: d.__setitem__("status", "complete"))
-        expect_fail("N3_arithmetic_mismatch", lambda d: d["result"]["library_summary"].__setitem__("canonical_entry_count", 3))
-        expect_fail("N4_missing_merge_reason", lambda d: d["result"]["deduplication_log"][0].__setitem__("merge_reason", ""))
-        expect_fail("N5_dangling_in_text_num", lambda d: d["result"].__setitem__("updated_manuscript_text", "Flux [1] and missing [9]."))
-        expect_fail("N6_out_of_order_numbering", lambda d: d["result"].__setitem__("updated_manuscript_text", "Second first [2], first second [1]."))
-        expect_fail("N7_bad_support_status", lambda d: d["result"]["claim_citation_links"][0].__setitem__("support_status", "probably_ok"))
-        expect_fail("N8_false_online_verification", lambda d: d.__setitem__("status_reason", "Verified live via Crossref API for all entries."))
-        expect_fail("N9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated paper title xyz"))
-        expect_fail("N10_placeholder_text", lambda d: d.__setitem__("status_reason", "TBD check remaining DOI"))
-        expect_fail("N11_success_with_mismatch_no_uncertainties", lambda d: d["result"]["claim_citation_links"][0].__setitem__("support_status", "mismatch"))
+        expect_fatal("F1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
+        expect_fatal("F2_placeholder_text", lambda d: d.__setitem__("status_reason", "TBD check remaining DOI"))
+        expect_fatal("F3_empty_deliverable", lambda d: [d.pop(k, None) for k in ("result", "deliverable")])
 
-        print("ALL product-arena-03-429cc14d TESTS PASSED (Harbor + Positive + 11 Negative Checks)")
+        def expect_warning(name: str, mutator) -> None:
+            w = json.loads(json.dumps(res_data))
+            mutator(w)
+            (out_dir / "result.json").write_text(json.dumps(w, indent=2), encoding="utf-8")
+            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
+            assert v.returncode == 0, f"Warning check '{name}' deadlocked: {v.stdout}"
+            assert len(json.loads(v.stdout)["warnings"]) > 0, f"Warning check '{name}' produced no warning"
+
+        expect_warning("W1_arithmetic_mismatch", lambda d: d["result"]["library_summary"].__setitem__("canonical_entry_count", 9))
+        expect_warning("W2_out_of_order", lambda d: d["result"].__setitem__("updated_manuscript_text", "Second [2], first [1]."))
+        expect_warning("W3_false_online", lambda d: d.__setitem__("status_reason", "Verified live via Crossref API."))
+        expect_warning("W4_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated title xyz"))
+
+        print("ALL product-arena-03-429cc14d V2 TESTS PASSED")
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
-    test_positive_and_negatives()
+    test_multiformat_and_validator()

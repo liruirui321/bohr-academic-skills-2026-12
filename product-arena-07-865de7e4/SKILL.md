@@ -1,79 +1,109 @@
 ---
 name: latex-writing-compiler
-version: 1.0.0
+version: 2.0.0
 description: >-
   Source-grounded LaTeX Writing & Compilation skill (product-arena-07-865de7e4,
-  Writing 13). Audits multi-file .tex/.bib/.cls/.sty projects and .log/.blg outputs,
-  pinpoints all compile errors by file/line/root-cause without stopping at the first
-  cascade error, enforces package load ordering (hyperref/cleveref), math/table/cross-ref
-  hygiene, runs multi-pass compilation when TeX tools are available, delivers clean
-  editable .tex files with reproducible build recipes, and never fakes compile success.
+  Writing 13). Auto-discovers .tex/.bib/.cls/.sty/.log/.blg projects, pinpoints all
+  syntax, math, package-order, table, graphic-path, and cross-ref root causes in one
+  pass, runs a clean multi-pass pdflatex/xelatex/bibtex/biber compile loop with honest
+  fallback diagnostics, and delivers editable .tex + /app/output/result.json honoring
+  all live output_contract fields.
 ---
 
-# LaTeX Writing & Compilation (`product-arena-07-865de7e4`)
+# LaTeX Writing & Compilation (`product-arena-07-865de7e4`, V2)
+# LaTeX 写作与编译：编译得通 · 改得对 · 交得可用 · 复现得了
 
-Follow this 5-step protocol for every case (`/input/case.json`, `/input/task.md`, `.tex`, `.bib`, `.cls`/`.sty`, figures, and `.log`/`.blg` build logs). Work under `/app/work`, write final deliverables to `/app/output` (including `result.json` and editable `.tex`/`.bib` source files), and never fabricate compile success or missing software state.
+Follow this **4-step protocol** for any LaTeX writing, fixing, template-adaptation, or compilation task. Scripts auto-discover `/input`, `/app/input`, `./input`, or `.` when `--input-dir` is omitted, and default outputs to `/app/output` (or `./output` locally). Never fabricate `compile_passed: true` or invent missing references.
 
 ---
 
-## Step 1 — Inventory Project Structure, Tooling & Root-Cause Logs
+## Step 1 — Audit Project Structure, Logs & Tooling (全量定位根因)
 
-Run the zero-dependency LaTeX auditor first:
+Run the fast (`< 2s`) deterministic auditor to inventory `.tex`/`.bib`/`.cls`/`.sty`/figures and parse **all** `.log`/`.blg` errors without stopping at the first cascade error:
+
 ```bash
-python3 -B /skills/weekly-skill/scripts/audit_and_compile_latex.py \
-  --input-dir /input \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_and_compile_latex.py \
   --out /app/work/latex_audit.json
 ```
-Confirm from `/app/work/latex_audit.json`:
-- `project_inventory`: `main_tex`, `tex_files`, `bib_files`, `cls_sty_files`, `document_classes`, `packages_order`.
-- `tools_available`: whether `pdflatex`, `xelatex`, `lualatex`, `latexmk`, `bibtex`, `biber`, `pdftoppm` exist in PATH.
-- `compile_diagnostics[]`: **all** static syntax issues, package-order hazards (`cleveref` before `hyperref`, `fontspec`/`xeCJK`/`ctex` engine mismatch), undefined `\ref`/`\cite`, and `.log` errors.
+*(In a local non-`/app` workspace, use relative paths `skills/weekly-skill/scripts/...` and `--work-dir work --out work/latex_audit.json`.)*
+
+Inspect `latex_audit.json` for:
+1. **`project_inventory`**: `main_tex`, `\input`/`\include` subfiles, `.bib`, `.cls`/`.sty`, `asset_files`, `document_classes`, and `packages_order`.
+2. **`tools_available`**: availability of `pdflatex`, `xelatex`, `lualatex`, `latexmk`, `bibtex`, `biber`, `pdftoppm`.
+3. **`compile_diagnostics[]`**:
+   - Unbalanced `{}` braces, unclosed `\begin{...}...\end{...}`, unclosed `\[...\]` / `\(...\)`, odd `$`, deprecated `$$...$$`.
+   - Package load-order conflicts (`cleveref` before `hyperref`; `amsmath`/`geometry`/`natbib`/`booktabs`/`algorithm` after `hyperref`; `natbib` + `biblatex`; `subfigure` + `subcaption`).
+   - Engine mismatch (`fontspec` / `xeCJK` / `ctex` requiring `xelatex` or `lualatex`).
+   - Missing `\input` subfiles, missing `\includegraphics` figure files, `\resizebox` distortion on tables.
+   - All `.log` `! ` / `-file-line-error` errors + `.blg` BibTeX/Biber errors/warnings + `Overfull \hbox`.
+4. **`cross_ref_and_bib_audit`**: exact `undefined_refs`, `undefined_cites`, and `uncited_bib_keys`.
 
 ---
 
-## Step 2 — Fix Root Causes Across Structure, Math, Tables & References (改得对)
+## Step 2 — Fix Source Root Causes in Clean Working Copy (改得对 · 保留事实)
 
-Apply targeted edits to a clean working copy under `/app/work/fixed_src`:
-1. **Package order**: Load `amsmath`, `geometry`, `natbib`, `booktabs`, `algorithm` before `hyperref`, and load `cleveref` **after** `hyperref`.
-2. **Engine alignment**: Use `xelatex`/`lualatex` when `fontspec`, `xeCJK`, or system-font `ctex` is used; use `pdflatex` otherwise.
-3. **Math & Tables**: Replace deprecated `$$...$$` with `\[...\]` or `align`; ensure `\label`/`\eqref` pairs exist; use `booktabs` (`\toprule`/`\midrule`/`\bottomrule`) and proper column widths (`tabularx` / `p{...}`) instead of shrinking illegible tables with `\resizebox`.
-4. **Cross-refs & `.bib`**: Resolve every undefined `\ref` and `\cite` against existing `\label` and `.bib` entries, or flag missing keys in `uncertainties[]` without inventing references.
+Copy the source project to `/app/work/fixed_src` (or `work/fixed_src`) and apply targeted, verifiable edits:
+
+1. **Preamble & Package Order (导言区与宏包顺序)**:
+   - Load layout/math/table/bib/algo packages **before** `hyperref`: `amsmath`, `amssymb`, `geometry`, `graphicx`, `booktabs`, `tabularx`, `natbib`, `algorithm`.
+   - Load `hyperref` near the end of the preamble, and load `cleveref` **strictly after** `hyperref`.
+   - Use `xelatex` when `fontspec`, `xeCJK`, or system-font `ctex` is present; use `pdflatex` for standard Latin templates unless the template specifies `lualatex`/`xelatex`.
+2. **Math & Symbols (数学公式与符号)**:
+   - Replace `$$...$$` with `\[...\]` or `align` / `equation` environments; match every `\eqref`/`\ref` to an existing `\label`.
+   - Preserve exact mathematical symbols, subscripts, units (upright `\mathrm{...}` or `siunitx`), and numerical values from the source draft.
+3. **Tables & Floats (表格与浮动体)**:
+   - Use `booktabs` (`\toprule`, `\midrule`, `\bottomrule`) and `tabularx` / `p{...}` width-controlled columns instead of `\resizebox{\textwidth}{!}{...}` shrinking text below readability.
+   - Verify `&` column separators match the tabular column spec and avoid `Overfull \hbox`.
+4. **Cross-References, Figures & Citations (交叉引用与文献)**:
+   - Fix typos in `\ref`/`\cite` keys against existing `\label` and `.bib` entries.
+   - If a cited key or figure file is genuinely absent from `/input`, **do not invent it**—log it explicitly in `uncertainties[]` and `change_log[]`.
 
 ---
 
-## Step 3 — Compile Multi-Pass & Render Inspection Previews (编译得通)
+## Step 3 — Multi-Pass Compile & Emit `/app/output/result.json` (编译得通 · 交得可用)
 
-If a TeX compiler is available, run multi-pass compilation (`--compile --work-dir /app/work`) on `/app/work/fixed_src`:
+Run the live multi-pass compile loop (`engine -> bibtex/biber -> engine -> engine`) and emit `/app/output/result.json` + editable `.tex`/`.bib` (plus `.pdf` and PNG page previews when compiled):
+
 ```bash
-python3 -B /skills/weekly-skill/scripts/audit_and_compile_latex.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_and_compile_latex.py \
   --input-dir /app/work/fixed_src \
+  --case-json /input/case.json \
   --compile \
   --work-dir /app/work \
-  --out /app/work/latex_compile_audit.json
+  --out /app/work/latex_compile_audit.json \
+  --emit-result \
+  --out-dir /app/output
 ```
-- When TeX compiles cleanly, inspect rendered PDF/PNG pages (`pdftoppm -png`) for overflow or clipping.
-- When TeX is missing (`compiler_unavailable`) or fails due to missing `.cls`/fonts, report `compiler_status` honestly—**never set `compile_passed: true` without a verified exit-0 compiler run**.
+
+### Mandatory Output Rules (`/app/output/result.json` & Deliverables)
+1. **Always write `/app/output/result.json`** (or `<out-dir>/result.json`) preserving exact `case_id` and **every field in live `case.json["output_contract"]`** (such as `deliverable`, `preserved_facts`, `evidence_map`, `change_log`, or any custom path/fields).
+2. **Deliver editable sources**: copy all fixed `.tex` and `.bib` files into `/app/output/` (never deliver only a PDF or pasted snippet).
+3. **Enrich `change_log[]` and `evidence[]`**: record every root-cause fix (`file`, `line`, `before`, `after`, `reason`) and verbatim excerpts from input `.tex`/`.log` in `evidence[]`.
+4. **Honest compiler reporting (禁止伪造编译成功)**:
+   - Only set `compile_passed: true` and `status: "success"` when the live multi-pass compiler exited `0`, produced a non-empty `.pdf`, and left `0` errors in the fresh `.log`.
+   - If TeX binaries are absent (`compiler_unavailable`) or a third-party `.cls`/system font is missing, set `status: "partial"`, record the exact missing dependency in `uncertainties[]`, and still deliver balanced, audited `.tex` + `reproducible_build_recipe`.
 
 ---
 
-## Step 4 — Deliver Editable `.tex` Sources, Build Recipe & `/app/output/result.json` (交得可用 · 复现得了)
+## Step 4 — Verify Deliverables Without Deadlocks (复核交付)
 
-Copy clean, editable `.tex` (and `.bib` / compiled `.pdf` preview if produced) into `/app/output/` and write `/app/output/result.json` containing:
-- `case_id` and all `output_contract` fields.
-- `result`: `project_inventory`, `compile_status`, `compile_diagnostics`, `cross_ref_and_bib_audit`, `editable_tex_files`, `reproducible_build_recipe` (`engine`, `passes`, `commands`, `required_packages`), and `change_log`.
-- `evidence[]` (verbatim excerpts from `/input` `.tex`/`.log`), `status`, `status_reason`, `uncertainties[]`.
-
----
-
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
+Run the zero-deadlock validator:
 
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_latex_output.py \
-  --case-json /input/case.json \
-  --audit-json /app/work/latex_audit.json \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_latex_output.py \
+  --audit-json /app/work/latex_compile_audit.json \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (fake `compile_passed`, unbalanced `.tex` braces/environments, missing editable `.tex`, incomplete build recipe, ungrounded `verbatim_excerpt`, or placeholder text) until exit code `0`.
 
-For package conflict matrices and table/math rules, read [latex-playbook.md](references/latex-playbook.md).
+- **Exit `1` (blocking)**: missing/invalid `result.json`, wrong `case_id`, empty deliverable, missing required `output_contract` file, or placeholder text (`TODO`/`TBD`/`FIXME`/`lorem ipsum`). Fix immediately.
+- **Exit `0` with `warnings[]`**: inspect any reported `.tex` brace/env warning, missing recipe field, or excerpt note and polish if within budget.
+
+---
+
+## Reference Map & Fallback Rules
+
+- [references/latex-playbook.md](references/latex-playbook.md): package-order matrix, `booktabs`/`tabularx` patterns, math/CJK engine rules.
+- [references/error-taxonomy.json](references/error-taxonomy.json): diagnostic categories & remediation rules.
+- [references/output-schema.json](references/output-schema.json): full `result.json` schema.
+- **If input layout varies** (e.g., nested `src/` or inline TeX inside `case.json`): `audit_and_compile_latex.py` auto-discovers nested `.tex` files and materializes inline `latex_source`/`tex_content`.

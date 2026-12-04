@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-Zero-dependency material indexer and fact/citation extractor for challenge-308a6fdc (Writing 01).
-Indexes case.json, task.md, and all supplied research materials (.txt, .md, .json, .csv, .tsv,
-.bib, .tex, .docx, .pdf) into block-level provenance, numeric/unit anchors, bibliographic records,
-figure/table captions, locked spans, and cross-material conflicts/gaps.
+Zero-dependency material indexer, fact/citation extractor, & IMRaD section scaffold
+generator for challenge-308a6fdc (Writing 01, V2).
+
+Auto-discovers /input, /app/input, ./input (never runs rglob('*') over Path.cwd()),
+tolerates missing case.json cleanly, indexes .txt/.md/.json/.csv/.tsv/.bib/.tex/.docx/.pdf,
+and maps material blocks into an IMRaD section scaffold.
 """
 
 from __future__ import annotations
@@ -23,7 +25,8 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-INDEXER_VERSION = "1.0.0"
+INDEXER_VERSION = "2.0.0"
+SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules"}
 
 NUM_UNIT_RE = re.compile(
     r"(?:(?:HR|OR|RR|SD|SEM|IQR|CI|n|N|r|R2|R²|P|p|t|F|U)\s*[=<>≤≥:]\s*-?\d+(?:\.\d+)?(?:\s*[-–~]\s*\d+(?:\.\d+)?)?|"
@@ -42,14 +45,39 @@ LOCKED_CUE_RE = re.compile(r"(?:【\s*锁定\s*】|\[LOCKED\]|\[READ-ONLY\]|只�
 
 SECTION_KEYWORDS = {
     "abstract": ("abstract", "摘要"),
-    "introduction": ("introduction", "引言", "背景"),
-    "methods": ("methods", "materials and methods", "methodology", "实验方法", "方法", "材料与方法"),
-    "results": ("results", "结果"),
-    "discussion": ("discussion", "讨论"),
+    "introduction": ("introduction", "background", "引言", "背景"),
+    "methods": ("methods", "materials and methods", "methodology", "cohort", "实验方法", "方法", "材料与方法"),
+    "results": ("results", "finding", "rate", "结果"),
+    "discussion": ("discussion", "limitation", "讨论", "局限"),
     "conclusion": ("conclusion", "conclusions", "结论"),
     "references": ("references", "bibliography", "参考文献"),
     "declarations": ("data availability", "ethics", "competing interests", "funding", "数据可得性", "伦理", "利益冲突", "基金"),
 }
+
+
+def discover_input_dir(explicit: str = "", case_json: str = "") -> tuple[Path, bool]:
+    """Return (input_dir, allow_recursive). Never rglob('*') over Path.cwd()."""
+    if explicit and Path(explicit).exists() and Path(explicit).is_dir():
+        return Path(explicit), True
+    if case_json and Path(case_json).exists():
+        return Path(case_json).resolve().parent, True
+    for c in (Path("/input"), Path("/app/input"), Path.cwd() / "input"):
+        if c.exists() and c.is_dir():
+            return c, True
+    return Path.cwd(), False
+
+
+def load_case_data(input_dir: Path) -> tuple[dict[str, Any], str]:
+    for name in ("case.json", "input.json"):
+        p = input_dir / name
+        if p.exists() and p.is_file():
+            try:
+                d = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(d, dict):
+                    return d, p.relative_to(input_dir).as_posix()
+            except json.JSONDecodeError:
+                pass
+    return {}, ""
 
 
 def sha256_file(path: Path) -> str:
@@ -85,28 +113,27 @@ def read_pdf_text(path: Path) -> tuple[str, list[str]]:
     notes: list[str] = []
     pdftotext = shutil.which("pdftotext")
     if pdftotext:
-        proc = subprocess.run([pdftotext, "-layout", str(path), "-"], capture_output=True, text=True, check=False)
+        proc = subprocess.run([pdftotext, "-layout", str(path), "-"], capture_output=True, text=True, timeout=15, check=False)
         if proc.returncode == 0 and proc.stdout.strip():
             return proc.stdout, notes
         notes.append(f"pdftotext failed or empty for {path.name}")
 
-    # Pure-stdlib fallback for uncompressed or FlateDecode text streams
     raw = path.read_bytes()
     chunks: list[str] = []
     for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw, re.DOTALL):
         stream_data = m.group(1)
-        for data in (stream_data,):
-            try:
-                data = zlib.decompress(stream_data)
-            except zlib.error:
-                pass
-            text_hits = re.findall(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj", data)
-            if text_hits:
-                decoded = " ".join(
-                    h.decode("latin-1", errors="replace").replace(r"\(", "(").replace(r"\)", ")")
-                    for h in text_hits
-                )
-                chunks.append(decoded)
+        data = stream_data
+        try:
+            data = zlib.decompress(stream_data)
+        except zlib.error:
+            pass
+        text_hits = re.findall(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj", data)
+        if text_hits:
+            decoded = " ".join(
+                h.decode("latin-1", errors="replace").replace(r"\(", "(").replace(r"\)", ")")
+                for h in text_hits
+            )
+            chunks.append(decoded)
     if not chunks:
         notes.append(f"PDF {path.name} yielded no extractable text (may require OCR)")
     return "\n".join(chunks), notes
@@ -157,14 +184,16 @@ def read_material_file(path: Path) -> tuple[str, list[str]]:
     return raw, []
 
 
-def discover_input_files(input_dir: Path, case_data: dict[str, Any]) -> list[Path]:
+def discover_input_files(input_dir: Path, case_data: dict[str, Any], case_file: str, allow_recursive: bool) -> list[Path]:
     seen: set[Path] = set()
     files: list[Path] = []
 
     def add_path(p: Path) -> None:
         rp = p.resolve()
         if rp.exists() and rp.is_file() and rp not in seen:
-            if rp.name in ("case.json", "task.md"):
+            if rp.name in (case_file, "case.json", "input.json", "task.md"):
+                return
+            if any(part in SKIP_DIRS for part in rp.parts):
                 return
             seen.add(rp)
             files.append(rp)
@@ -180,9 +209,11 @@ def discover_input_files(input_dir: Path, case_data: dict[str, Any]) -> list[Pat
                         if isinstance(item.get(pk), str):
                             add_path(input_dir / item[pk])
 
-    for p in sorted(input_dir.rglob("*")):
-        if p.is_file() and p.name not in ("case.json", "task.md"):
-            add_path(p)
+    if input_dir.exists():
+        it = sorted(input_dir.rglob("*")) if allow_recursive else sorted(input_dir.iterdir())
+        for p in it:
+            if p.is_file() and p.name not in (case_file, "case.json", "input.json", "task.md"):
+                add_path(p)
     return files
 
 
@@ -226,19 +257,40 @@ def extract_facts_from_text(text: str) -> dict[str, Any]:
     }
 
 
-def index_case(input_dir: Path) -> dict[str, Any]:
-    case_json_path = input_dir / "case.json"
+def build_imrad_scaffold(materials: list[dict[str, Any]], bib_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    scaffold: list[dict[str, Any]] = []
+    for sec, kws in SECTION_KEYWORDS.items():
+        matched_blocks: list[str] = []
+        for m in materials:
+            for b in m.get("blocks", []):
+                low = b["text"].lower()
+                if any(kw in low for kw in kws):
+                    matched_blocks.append(b["block_id"])
+        if sec == "references" and bib_entries:
+            status = "grounded_ready"
+            note = f"{len(bib_entries)} bibliography entries available."
+        elif matched_blocks:
+            status = "grounded_ready"
+            note = f"Mapped {len(matched_blocks)} material block(s)."
+        else:
+            status = "missing_input"
+            note = "No explicit material blocks mapped; mark gap or omit without fabricating."
+        scaffold.append(
+            {
+                "section": sec,
+                "status": status,
+                "mapped_blocks": matched_blocks[:10],
+                "guidance": note,
+            }
+        )
+    return scaffold
+
+
+def index_case(input_dir: Path, allow_recursive: bool = True) -> dict[str, Any]:
+    case_data, case_file = load_case_data(input_dir)
     task_md_path = input_dir / "task.md"
-    if not case_json_path.exists():
-        return {"status": "failed", "error": f"Missing case.json in {input_dir}"}
-
-    try:
-        case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return {"status": "failed", "error": f"Invalid case.json: {exc}"}
-
     task_md = task_md_path.read_text(encoding="utf-8", errors="replace") if task_md_path.exists() else ""
-    files = discover_input_files(input_dir, case_data)
+    files = discover_input_files(input_dir, case_data, case_file, allow_recursive)
 
     materials: list[dict[str, Any]] = []
     all_bib_entries: list[dict[str, Any]] = []
@@ -247,7 +299,6 @@ def index_case(input_dir: Path) -> dict[str, Any]:
     locked_spans: list[str] = []
     sample_sizes_by_file: dict[str, set[str]] = {}
 
-    # Also capture embedded text fields inside case.json (e.g. source, draft, materials_text)
     case_embedded_parts: list[str] = []
     for k in ("task_instruction", "task", "draft", "manuscript", "prompt", "context"):
         v = case_data.get(k)
@@ -285,7 +336,6 @@ def index_case(input_dir: Path) -> dict[str, Any]:
         if file_facts["sample_sizes"]:
             sample_sizes_by_file[rel] = set(file_facts["sample_sizes"])
 
-        # Extract JSON bibliography list if present
         if p.suffix.lower() == ".json":
             try:
                 jobj = json.loads(p.read_text(encoding="utf-8", errors="replace"))
@@ -318,12 +368,10 @@ def index_case(input_dir: Path) -> dict[str, Any]:
     corpus_text = "\n\n".join(all_text_chunks + [task_md])
     global_facts = extract_facts_from_text(corpus_text)
 
-    # Detect cross-material sample-size conflicts
     conflicts: list[dict[str, Any]] = []
     if len(sample_sizes_by_file) >= 2:
         union_sizes = set().union(*sample_sizes_by_file.values())
         if len(union_sizes) > 1:
-            # Check if distinct files assert conflicting single sample sizes
             single_size_files = {f: next(iter(s)) for f, s in sample_sizes_by_file.items() if len(s) == 1}
             if len(set(single_size_files.values())) > 1:
                 conflicts.append(
@@ -339,14 +387,14 @@ def index_case(input_dir: Path) -> dict[str, Any]:
         kw in corpus_lower
         for kw in ("observational", "cross-sectional", "retrospective", "cohort", "correlation", "观察性", "横断面", "回顾性", "队列", "相关性")
     )
-
-    present_sections = [
-        sec for sec, kws in SECTION_KEYWORDS.items() if any(kw in corpus_lower for kw in kws)
-    ]
+    present_sections = [sec for sec, kws in SECTION_KEYWORDS.items() if any(kw in corpus_lower for kw in kws)]
+    imrad_scaffold = build_imrad_scaffold(materials, all_bib_entries)
 
     return {
         "indexer_version": INDEXER_VERSION,
-        "case_id": case_data.get("case_id", ""),
+        "input_dir": str(input_dir),
+        "case_file": case_file or None,
+        "case_id": str(case_data.get("case_id", "")),
         "task_instruction": case_data.get("task_instruction") or case_data.get("task") or task_md[:500],
         "output_contract": case_data.get("output_contract", {}),
         "status": "success" if not parse_warnings else "partial",
@@ -356,6 +404,7 @@ def index_case(input_dir: Path) -> dict[str, Any]:
         "fact_registry": global_facts,
         "locked_spans": locked_spans,
         "sections_signaled_in_materials": present_sections,
+        "imrad_scaffold": imrad_scaffold,
         "conflicts_and_gaps": {
             "conflicts": conflicts,
             "parse_warnings": parse_warnings,
@@ -372,41 +421,31 @@ def index_case(input_dir: Path) -> dict[str, Any]:
 
 def to_markdown(idx: dict[str, Any]) -> str:
     lines = [
-        f"# Material Index (`{idx.get('case_id')}`)",
+        f"# Material Index & IMRaD Scaffold (`{idx.get('case_id') or 'NO_CASE_ID'}`)",
         "",
-        f"- Materials indexed: {idx.get('stats', {}).get('material_count', 0)}",
-        f"- Bib entries: {idx.get('stats', {}).get('bib_entry_count', 0)}",
-        f"- Number/unit anchors: {idx.get('stats', {}).get('number_anchor_count', 0)}",
-        f"- Observational design detected: {idx.get('observational_design_detected')}",
+        f"- Materials indexed: {idx.get('stats', {}).get('material_count', 0)} | Bib entries: {idx.get('stats', {}).get('bib_entry_count', 0)}",
+        f"- Number/unit anchors: {idx.get('stats', {}).get('number_anchor_count', 0)} | Observational design: {idx.get('observational_design_detected')}",
         "",
-        "## Conflicts & Warnings",
+        "## IMRaD Scaffold",
     ]
-    conflicts = idx.get("conflicts_and_gaps", {}).get("conflicts", [])
-    warnings = idx.get("conflicts_and_gaps", {}).get("parse_warnings", [])
-    if not conflicts and not warnings:
-        lines.append("- None detected.")
-    for c in conflicts:
-        lines.append(f"- **CONFLICT** ({c['type']}): {json.dumps(c['details'], ensure_ascii=False)}")
-    for w in warnings:
-        lines.append(f"- **WARNING**: {w}")
-    lines.append("")
-    lines.append("## Materials")
-    for m in idx.get("materials", []):
-        lines.append(f"### `{m['material_id']}` ({m['block_count']} blocks)")
-        for b in m["blocks"][:10]:
-            lines.append(f"- `{b['block_id']}`: {b['text'][:180]}")
+    for s in idx.get("imrad_scaffold", []):
+        lines.append(f"- `{s['section']}`: **{s['status']}** — {s['guidance']}")
     return "\n".join(lines) + "\n"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Audit and index research materials for challenge-308a6fdc")
-    parser.add_argument("--input-dir", required=True, help="Input directory containing case.json and materials")
-    parser.add_argument("--out", required=True, help="Output JSON index path")
-    parser.add_argument("--md-out", help="Optional Markdown summary output path")
+    parser = argparse.ArgumentParser(description="Audit and index research materials + IMRaD scaffold (V2)")
+    parser.add_argument("--input-dir", default="", help="Auto-discovers /input, /app/input, ./input if omitted.")
+    parser.add_argument("--case-json", default="")
+    parser.add_argument("--out", default="/app/work/material_index.json")
+    parser.add_argument("--md-out", default="")
     args = parser.parse_args()
 
-    res = index_case(Path(args.input_dir))
+    in_dir, allow_rec = discover_input_dir(args.input_dir, args.case_json)
+    res = index_case(in_dir, allow_recursive=allow_rec)
     out_p = Path(args.out)
+    if args.out == "/app/work/material_index.json" and not Path("/app").exists():
+        out_p = Path.cwd() / "work" / "material_index.json"
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -415,8 +454,8 @@ def main() -> int:
         md_p.parent.mkdir(parents=True, exist_ok=True)
         md_p.write_text(to_markdown(res), encoding="utf-8")
 
-    print(f"[OK] Indexed {res.get('stats', {})} -> {out_p}")
-    return 0 if res.get("status") != "failed" else 1
+    print(json.dumps({"case_id": res["case_id"], **res.get("stats", {})}, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":
