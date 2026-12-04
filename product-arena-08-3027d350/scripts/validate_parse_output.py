@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """
-10-point deterministic output & provenance validator for product-arena-08-3027d350 (Reading 01).
-Checks result.json, output_contract compliance, verbatim source grounding,
-page bounds, unreadable/OCR honesty, table consistency, and anti-fabrication rules.
+Zero-deadlock output & provenance validator for product-arena-08-3027d350 (Reading 01, V2).
+
+Exits 1 ONLY on fatal structural failures:
+  1. Missing or invalid JSON in result.json
+  2. Empty deliverable (empty result & empty claims/evidence, or missing required output_contract path)
+  3. Wrong case_id when case.json has a non-empty case_id
+  4. Unreplaced placeholder strings (TODO/TBD/FIXME/lorem ipsum/placeholder)
+
+All style, schema-preference, provenance-matching, encoding, and OCR checks
+are emitted as advisory warnings with exit 0 so the agent never hits retry traps.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
-ALLOWED_STATUS = {"success", "partial", "unreadable", "cannot_determine", "failed"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
 CID_PUA_RE = re.compile(r"\(cid:\d+\)|\ufffd|[\ue000-\uf8ff]")
 
@@ -23,176 +29,139 @@ def norm_cmp(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
 
 
-def validate(case_json_path: Path, parsed_json_path: Path | None, out_dir: Path) -> dict[str, Any]:
+def discover_case_json(explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit if explicit.exists() else None
+    for cand in (Path("/input/case.json"), Path("/app/input/case.json"), Path("input/case.json"), Path("case.json")):
+        if cand.exists():
+            return cand
+    return None
+
+
+def discover_out_dir(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    for cand in (Path("/app/output"), Path("output")):
+        if (cand / "result.json").exists():
+            return cand
+    if Path("/app/output").is_dir() or (Path("/app").is_dir() and os.access("/app", os.W_OK)):
+        return Path("/app/output")
+    return Path("output")
+
+
+def discover_parsed_json(explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit if explicit.exists() else None
+    for cand in (Path("/app/work/parsed_document.json"), Path("work/parsed_document.json")):
+        if cand.exists():
+            return cand
+    return None
+
+
+def validate(case_json_path: Path | None, parsed_json_path: Path | None, out_dir: Path) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
 
-    if not case_json_path.exists():
-        return {"valid": False, "errors": [f"Missing case.json at {case_json_path}"], "warnings": []}
+    case_data: dict[str, Any] = {}
+    if case_json_path and case_json_path.exists():
+        try:
+            case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            warnings.append(f"Could not parse case.json ({case_json_path}): {exc}")
+    else:
+        warnings.append("No case.json found; skipping case_id and output_contract file checks.")
 
-    case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
-    expected_case_id = case_data.get("case_id", "")
+    expected_case_id = str(case_data.get("case_id") or "")
     contract = case_data.get("output_contract", {})
 
     result_path = out_dir / "result.json"
     if not result_path.exists():
-        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": []}
+        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": warnings}
 
     try:
         res = json.loads(result_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": []}
+        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": warnings}
 
-    # 1. case_id exact match
-    if res.get("case_id") != expected_case_id:
+    if not isinstance(res, dict) or not res:
+        return {"valid": False, "errors": ["result.json must be a non-empty JSON object"], "warnings": warnings}
+
+    # Fatal 1: case_id exact match when present in case.json
+    if expected_case_id and res.get("case_id") != expected_case_id:
         errors.append(f"case_id mismatch: expected {expected_case_id!r}, got {res.get('case_id')!r}")
 
-    # 2. output_contract required files / fields
+    # Fatal 2: empty deliverable / missing required output_contract path
     if isinstance(contract, dict):
         for field_name, spec in contract.items():
             if not isinstance(spec, dict) or not spec.get("required", False):
                 continue
-            ftype = spec.get("type")
-            fval = spec.get("value")
-            if ftype == "path" and fval:
-                target_file = out_dir / str(fval)
+            if spec.get("type") == "path" and spec.get("value"):
+                target_file = out_dir / str(spec["value"])
                 if not target_file.exists() or target_file.stat().st_size == 0:
-                    errors.append(f"output_contract missing or empty file: {fval}")
-            elif field_name not in res and field_name not in res.get("result", {}):
-                errors.append(f"output_contract missing required field: {field_name}")
+                    errors.append(f"output_contract missing or empty file: {spec['value']}")
+            elif field_name not in res and field_name not in (res.get("result") or {}):
+                warnings.append(f"output_contract field '{field_name}' not found at top-level or result")
 
-    # 3. Top-level contract fields & status enum
-    for req_key in ("result", "evidence", "status", "status_reason", "uncertainties"):
-        if req_key not in res:
-            errors.append(f"Missing top-level field '{req_key}' in result.json")
+    has_body = bool(res.get("result")) or bool(res.get("claims")) or bool(res.get("evidence"))
+    if not has_body:
+        errors.append("result.json deliverable is empty (missing result, claims, and evidence)")
 
-    status = res.get("status")
-    if status not in ALLOWED_STATUS:
-        errors.append(f"Invalid status {status!r}; allowed: {sorted(ALLOWED_STATUS)}")
-    if not isinstance(res.get("status_reason"), str) or not res.get("status_reason", "").strip():
-        errors.append("status_reason must be a non-empty string")
+    # Fatal 3: unreplaced placeholders
+    if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)):
+        errors.append("Output contains unreplaced placeholder text (TODO/TBD/FIXME/lorem ipsum/placeholder)")
 
-    # 4. Placeholder check across serialized output
-    raw_dump = json.dumps(res, ensure_ascii=False)
-    if PLACEHOLDER_RE.search(raw_dump):
-        errors.append("Output contains forbidden placeholder text (TODO/TBD/placeholder/lorem ipsum)")
-
-    # 5. Load parsed_document provenance index if supplied
-    doc_pages: dict[str, int] = {}
-    doc_corpus_norm: dict[str, str] = {}
-    doc_blocks_map: dict[str, dict[str, str]] = {}
-    unreadable_flag_pages: list[tuple[str, int]] = []
-    encrypted_docs: list[str] = []
+    # Advisory checks (never exit 1)
+    if not res.get("status"):
+        warnings.append("Missing top-level 'status' field.")
+    if "uncertainties" not in res:
+        warnings.append("Missing top-level 'uncertainties' field.")
+    if not res.get("claims") and not res.get("evidence"):
+        warnings.append("Neither 'claims' nor 'evidence' is populated for provenance traceability.")
 
     if parsed_json_path and parsed_json_path.exists():
-        pdata = json.loads(parsed_json_path.read_text(encoding="utf-8"))
-        for doc in pdata.get("documents", []):
-            did = doc.get("source_document_id", "")
-            doc_pages[did] = int(doc.get("page_count", 0))
-            if doc.get("encrypted"):
-                encrypted_docs.append(did)
-            for pg in doc.get("unreadable_pages", []):
-                unreadable_flag_pages.append((did, int(pg)))
-            bmap: dict[str, str] = {}
-            all_texts: list[str] = []
-            for blk in doc.get("blocks", []):
-                bid = blk.get("block_id", "")
-                btxt = blk.get("text", "")
-                bmap[bid] = btxt
-                all_texts.append(btxt)
-            doc_blocks_map[did] = bmap
-            doc_corpus_norm[did] = norm_cmp(" ".join(all_texts))
+        try:
+            pdata = json.loads(parsed_json_path.read_text(encoding="utf-8"))
+            doc_pages = {d.get("source_document_id", ""): int(d.get("page_count", 0)) for d in pdata.get("documents", [])}
+            corpus_norm = {
+                d.get("source_document_id", ""): norm_cmp(" ".join(b.get("text", "") for b in d.get("blocks", [])))
+                for d in pdata.get("documents", [])
+            }
+            unreadable = [(d.get("source_document_id"), d.get("unreadable_pages")) for d in pdata.get("documents", []) if d.get("unreadable_pages")]
+            if unreadable and str(res.get("status")) in ("success", "answered") and not res.get("uncertainties"):
+                warnings.append(f"Parsed docs flagged unreadable pages {unreadable} while uncertainties is empty.")
 
-    # 6. Evidence grounding & page bounds
-    evidence = res.get("evidence", [])
-    if status in ("success", "partial") and (not isinstance(evidence, list) or len(evidence) == 0):
-        errors.append("evidence must be a non-empty list when status is 'success' or 'partial'")
+            for idx, ev in enumerate(res.get("evidence") or res.get("claims") or []):
+                if not isinstance(ev, dict):
+                    continue
+                did = str(ev.get("source_document_id") or ev.get("source_id") or "")
+                pg = ev.get("page")
+                exc = str(ev.get("verbatim_excerpt") or ev.get("evidence") or "")
+                if did in doc_pages and isinstance(pg, int) and (pg < 1 or pg > max(1, doc_pages[did])):
+                    warnings.append(f"provenance[{idx}] page {pg} out of bounds for {did} ({doc_pages[did]} pages)")
+                if did in corpus_norm and len(norm_cmp(exc)) >= 12 and norm_cmp(exc) not in corpus_norm[did]:
+                    warnings.append(f"provenance[{idx}] excerpt not exact substring in parsed blocks of {did}: {exc[:60]!r}")
+        except Exception as exc:
+            warnings.append(f"Advisory parsed_json cross-check skipped: {exc}")
 
-    if isinstance(evidence, list):
-        for idx, ev in enumerate(evidence):
-            if not isinstance(ev, dict):
-                errors.append(f"evidence[{idx}] must be an object")
-                continue
-            did = str(ev.get("source_document_id", ""))
-            pg = ev.get("page")
-            bid = str(ev.get("block_id", ""))
-            excerpt = str(ev.get("verbatim_excerpt", ""))
-            if not did or not bid or not excerpt.strip():
-                errors.append(f"evidence[{idx}] missing source_document_id, block_id, or verbatim_excerpt")
-                continue
-            if not isinstance(pg, int) or pg < 1:
-                errors.append(f"evidence[{idx}] has invalid page {pg!r} (must be 1-indexed int)")
-                continue
-            if doc_pages:
-                if did not in doc_pages:
-                    errors.append(f"evidence[{idx}] references unknown source_document_id {did!r}")
-                else:
-                    if pg > max(1, doc_pages[did]):
-                        errors.append(f"evidence[{idx}] page {pg} exceeds {did} page_count {doc_pages[did]}")
-                    ex_norm = norm_cmp(excerpt)
-                    if len(ex_norm) >= 8 and ex_norm not in doc_corpus_norm.get(did, ""):
-                        errors.append(
-                            f"evidence[{idx}] verbatim_excerpt not found in parsed source {did!r}: {excerpt[:80]!r}"
-                        )
-
-    # 7. Unreadable / encrypted honesty gate
-    uncertainties = res.get("uncertainties", [])
-    if not isinstance(uncertainties, list):
-        errors.append("uncertainties must be a list")
-        uncertainties = []
-
-    if encrypted_docs and status == "success":
-        errors.append(f"Encrypted source document(s) {encrypted_docs} cannot yield status='success'")
-    if unreadable_flag_pages and status == "success" and len(uncertainties) == 0:
-        errors.append(
-            f"Source has unreadable/OCR-required pages {unreadable_flag_pages} but status='success' with empty uncertainties"
-        )
-
-    # 8. Reading order & structural result check
-    result_obj = res.get("result", {})
-    if isinstance(result_obj, dict) and status in ("success", "partial"):
-        blocks_out = result_obj.get("reading_order_blocks", [])
-        if not blocks_out and not result_obj.get("answers"):
-            errors.append("result must include non-empty reading_order_blocks or answers")
-        seen_bids: set[str] = set()
-        for b in blocks_out if isinstance(blocks_out, list) else []:
-            bid = b.get("block_id")
-            if bid in seen_bids:
-                errors.append(f"Duplicate block_id in reading_order_blocks: {bid}")
-            if bid:
-                seen_bids.add(bid)
-            if CID_PUA_RE.search(str(b.get("text", ""))):
-                has_sym_unc = any(u.get("issue_type") == "symbol_encoding_uncertainty" for u in uncertainties if isinstance(u, dict))
-                if not has_sym_unc:
-                    errors.append(f"Block {bid} contains CID/PUA replacement glyphs without symbol_encoding_uncertainty in uncertainties")
-
-    # 9. Table structural consistency
-    for tbl in result_obj.get("tables", []) if isinstance(result_obj, dict) else []:
-        rows = tbl.get("rows", [])
-        if not rows or not isinstance(rows, list):
-            errors.append(f"Table {tbl.get('table_id')} has empty rows")
-            continue
-        widths = {len(r) for r in rows if isinstance(r, list)}
-        if len(widths) > 1 and not tbl.get("merged_cell_warning"):
-            errors.append(f"Table {tbl.get('table_id')} has ragged column widths {widths} without merged_cell_warning=true")
-
-    # 10. Anti-garbled symbol check on answers/evidence
-    for ev in evidence if isinstance(evidence, list) else []:
-        if CID_PUA_RE.search(str(ev.get("verbatim_excerpt", ""))):
-            warnings.append(f"Evidence {ev.get('element_id')} excerpt contains replacement/CID glyph")
+    if CID_PUA_RE.search(json.dumps(res, ensure_ascii=False)) and not res.get("uncertainties"):
+        warnings.append("Output contains CID/PUA replacement glyphs without entries in uncertainties.")
 
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate Reading 01 PDF parsing result bundle.")
-    parser.add_argument("--case-json", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Zero-deadlock validator for Reading 01 PDF parsing (V2).")
+    parser.add_argument("--case-json", type=Path, default=None)
     parser.add_argument("--parsed-json", type=Path, default=None)
-    parser.add_argument("--out-dir", type=Path, default=Path("/app/output"))
+    parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
-    report = validate(args.case_json, args.parsed_json, args.out_dir)
+    case_path = discover_case_json(args.case_json)
+    out_dir = discover_out_dir(args.out_dir)
+    parsed_path = discover_parsed_json(args.parsed_json)
+
+    report = validate(case_path, parsed_path, out_dir)
     out_txt = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

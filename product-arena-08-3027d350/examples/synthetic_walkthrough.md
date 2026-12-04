@@ -1,41 +1,26 @@
-# Synthetic Walkthrough — Scientific PDF Layout Parser (Reading 01)
+# Synthetic Walkthrough (V2 — Illustrative Only)
 
-> **Note**: All inputs and outputs below are **100% synthetic** for interface demonstration only.
+> **Note:** Synthetic demonstration only; not a real benchmark case or formal test output.
 
-## 1. Synthetic Input Layout
-
-Suppose `/input/case.json` contains:
-```json
-{
-  "case_id": "SYN-READ01-DEMO",
-  "materials": ["sample_two_col.pdf"],
-  "output_contract": {
-    "result_json": {"type": "path", "required": true, "value": "result.json"}
-  }
-}
-```
-And `/input/sample_two_col.pdf` is a 2-page synthetic two-column paper with:
-- Page 1 full-width title `"Synthetic Catalytic Membrane Study"` and 2-column body (`1. Introduction`, `2. Experimental` with `65°C ± 1°C`, `50 μm`).
-- Repeated running header `"Journal of Synthetic Tests | Vol. 1"` on Pages 1–2.
-- Page 2 `Table 1` comparing catalyst loading and conversion rate, plus an image-only box labeled `[Scan Placeholder]`.
-
-## 2. Step-by-Step Execution
+## 1. Run Multi-Backend Parser (Auto-Discovery)
 
 ```bash
-# Step 1: Parse layout, fix column order, strip running headers, extract tables & formulas
 python3 -B /skills/weekly-skill/scripts/inspect_and_parse_pdf.py \
-  --input-dir /input \
-  --out /app/work/parsed_document.json \
-  --md-out /app/work/parsed_document.md
-
-# Step 2: Assemble /app/output/result.json using parsed_document.json provenance
-
-# Step 3: Run 10-point deterministic validation
-python3 -B /skills/weekly-skill/scripts/validate_parse_output.py \
-  --case-json /input/case.json \
-  --parsed-json /app/work/parsed_document.json \
-  --out-dir /app/output \
-  --out /app/work/validation_report.json
+  --input-dir examples/demo_in \
+  --out work/parsed_document.json \
+  --md-out work/parsed_document.md
 ```
 
-See [synthetic_result_sample.json](synthetic_result_sample.json) for the expected validated output shape.
+The parser automatically selects `pymupdf` (or falls back cleanly through `pdfplumber`, `pdftotext -bbox-layout`, `pypdf`, and pure-stdlib PDF stream decoding), isolates running headers/footers, orders two-column blocks left-column-first, reconstructs `Table 1`, preserves `45°C ± 0.5°C` and `80 μm`, and flags page 3 as `ocr_required`.
+
+## 2. Deliver `result.json` & Validate
+
+Write `output/result.json` matching `examples/synthetic_result_sample.json`, then run:
+
+```bash
+python3 -B /skills/weekly-skill/scripts/validate_parse_output.py \
+  --out-dir output \
+  --out work/validation_report.json
+```
+
+Expected exit code: `0`, `"valid": true`.

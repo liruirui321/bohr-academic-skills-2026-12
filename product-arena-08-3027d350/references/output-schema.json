@@ -1,69 +1,46 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Scientific PDF Layout Parser Output Contract (Reading 01)",
+  "title": "Scientific PDF Layout Parser Output Contract (Reading 01, V2)",
   "type": "object",
-  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "required": ["case_id", "status", "result", "uncertainties"],
   "properties": {
-    "case_id": {"type": "string", "minLength": 1},
+    "case_id": {"type": "string"},
     "status": {
       "type": "string",
-      "enum": ["success", "partial", "unreadable", "cannot_determine", "failed"]
+      "enum": ["answered", "partial", "insufficient_evidence", "input_error", "success", "unreadable", "cannot_determine", "failed"]
     },
-    "status_reason": {"type": "string", "minLength": 1},
+    "status_reason": {"type": "string"},
     "result": {
       "type": "object",
-      "required": ["documents", "reading_order_blocks", "headings", "tables", "equations"],
       "properties": {
-        "documents": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["source_document_id", "page_count", "layout_types_detected"],
-            "properties": {
-              "source_document_id": {"type": "string"},
-              "page_count": {"type": "integer", "minimum": 0},
-              "layout_types_detected": {"type": "array", "items": {"type": "string"}}
-            }
-          }
-        },
-        "reading_order_blocks": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["block_id", "page", "column_index", "block_type", "text"],
-            "properties": {
-              "block_id": {"type": "string"},
-              "page": {"type": "integer", "minimum": 1},
-              "column_index": {"type": "integer", "minimum": 0},
-              "block_type": {"type": "string"},
-              "text": {"type": "string"}
-            }
-          }
-        },
+        "documents": {"type": "array"},
+        "reading_order_blocks": {"type": "array"},
         "headings": {"type": "array"},
-        "tables": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["table_id", "page", "rows", "markdown"],
-            "properties": {
-              "table_id": {"type": "string"},
-              "page": {"type": "integer", "minimum": 1},
-              "caption": {"type": "string"},
-              "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
-              "markdown": {"type": "string"}
-            }
-          }
-        },
+        "tables": {"type": "array"},
         "equations": {"type": "array"},
+        "captions": {"type": "array"},
+        "footnotes": {"type": "array"},
         "answers": {"type": "array"}
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {"type": "string"},
+          "evidence": {"type": "string"},
+          "source_id": {"type": "string"},
+          "page": {"type": "integer", "minimum": 1},
+          "block_id": {"type": "string"},
+          "location": {"type": "string"}
+        }
       }
     },
     "evidence": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["element_id", "source_document_id", "page", "block_id", "verbatim_excerpt"],
         "properties": {
           "element_id": {"type": "string"},
           "source_document_id": {"type": "string"},
@@ -75,30 +52,6 @@
         }
       }
     },
-    "uncertainties": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["issue_type", "description"],
-        "properties": {
-          "issue_type": {
-            "type": "string",
-            "enum": [
-              "ocr_required",
-              "encrypted_pdf",
-              "symbol_encoding_uncertainty",
-              "image_only_table",
-              "merged_table_cells",
-              "cross_page_break",
-              "missing_material",
-              "other"
-            ]
-          },
-          "page": {"type": ["integer", "null"]},
-          "description": {"type": "string"},
-          "manual_review_target": {"type": "string"}
-        }
-      }
-    }
+    "uncertainties": {"type": "array"}
   }
 }

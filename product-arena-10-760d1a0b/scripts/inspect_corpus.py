@@ -1,20 +1,29 @@
 #!/usr/bin/env python3
 """
-Zero-dependency (Python 3.9+ stdlib) multi-paper corpus & JATS/PDF inspector
+Multi-paper corpus, JATS XML, JSON, and PDF provenance inspector (V2)
 for product-arena-10-760d1a0b (Reading 15: Literature Knowledge Graph).
+
+Auto-discovers /input, /app/input, ./input, or cwd (works with or without case.json).
+Strictly isolates per-paper metadata (DOI/title/authors/license) and deduplicates
+multiple file formats belonging to the same paper under one source_id.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
+
+try:
+    import fitz  # type: ignore
+except ImportError:  # pragma: no cover
+    fitz = None
 
 
 def norm_ws(text: str) -> str:
@@ -26,21 +35,30 @@ def local_tag(tag: str) -> str:
 
 
 def extract_xml_text(elem: ET.Element) -> str:
-    parts: list[str] = []
-    for t in elem.itertext():
-        if t:
-            parts.append(t)
-    return norm_ws("".join(parts))
+    return norm_ws("".join(t for t in elem.itertext() if t))
+
+
+def discover_input_dir(explicit: Path | None, case_json: Path | None = None) -> Path:
+    if explicit is not None:
+        return explicit
+    if case_json is not None:
+        return case_json.parent
+    for cand in (Path("/input"), Path("/app/input"), Path("input")):
+        if cand.is_dir() and any(cand.iterdir()):
+            return cand
+    return Path(".")
+
+
+def default_work_dir() -> Path:
+    if Path("/app/work").is_dir() or (Path("/app").is_dir() and os.access("/app", os.W_OK)):
+        return Path("/app/work")
+    return Path("work")
 
 
 def parse_jats_xml(xml_path: Path, default_source_id: str) -> dict[str, Any]:
     tree = ET.parse(xml_path)
     root = tree.getroot()
-
-    title = ""
-    doi = None
-    authors: list[str] = []
-    paragraphs: list[dict[str, Any]] = []
+    title, doi, authors, paragraphs = "", None, [], []
 
     for el in root.iter():
         lt = local_tag(el.tag)
@@ -49,8 +67,7 @@ def parse_jats_xml(xml_path: Path, default_source_id: str) -> dict[str, Any]:
         elif lt == "article-id" and el.attrib.get("pub-id-type") == "doi" and not doi:
             doi = extract_xml_text(el)
         elif lt == "contrib" and el.attrib.get("contrib-type", "author") == "author":
-            surname = ""
-            given = ""
+            surname, given = "", ""
             for sub in el.iter():
                 slt = local_tag(sub.tag)
                 if slt == "surname":
@@ -74,35 +91,18 @@ def parse_jats_xml(xml_path: Path, default_source_id: str) -> dict[str, Any]:
                 if txt:
                     counter[0] += 1
                     pid = child.attrib.get("id") or f"{default_source_id}-p{counter[0]}"
-                    paragraphs.append(
-                        {
-                            "paragraph_id": pid,
-                            "section": sec_title or "body",
-                            "page": None,
-                            "text": txt,
-                        }
-                    )
+                    paragraphs.append({"paragraph_id": pid, "section": sec_title or "body", "page": None, "text": txt})
             elif lt in ("sec", "abstract", "body", "back", "table-wrap", "fig"):
-                next_sec = sec_title
-                if lt == "abstract":
-                    next_sec = "Abstract"
-                elif lt == "table-wrap":
-                    tid = child.attrib.get("id", "table")
-                    next_sec = f"Table ({tid})"
-                elif lt == "fig":
-                    fid = child.attrib.get("id", "fig")
-                    next_sec = f"Figure ({fid})"
+                next_sec = "Abstract" if lt == "abstract" else (f"Table ({child.attrib.get('id', 'table')})" if lt == "table-wrap" else (f"Figure ({child.attrib.get('id', 'fig')})" if lt == "fig" else sec_title))
                 walk_sec(child, next_sec, counter)
 
     walk_sec(root, "front", [0])
     if not paragraphs:
-        # Fallback: gather all <p> tags
         for idx, p in enumerate(root.iter(), start=1):
             if local_tag(p.tag) == "p":
                 txt = extract_xml_text(p)
                 if txt:
-                    pid = p.attrib.get("id") or f"{default_source_id}-p{idx}"
-                    paragraphs.append({"paragraph_id": pid, "section": "body", "page": None, "text": txt})
+                    paragraphs.append({"paragraph_id": p.attrib.get("id") or f"{default_source_id}-p{idx}", "section": "body", "page": None, "text": txt})
 
     return {
         "source_id": default_source_id,
@@ -117,12 +117,8 @@ def parse_jats_xml(xml_path: Path, default_source_id: str) -> dict[str, Any]:
 
 
 def extract_paragraphs_from_json_doc(data: Any, default_source_id: str, file_name: str) -> dict[str, Any]:
-    title = ""
-    doi = None
-    authors: list[str] = []
-    lic = None
+    title, doi, authors, lic, has_pdf_pages = "", None, [], None, False
     paragraphs: list[dict[str, Any]] = []
-    has_pdf_pages = False
 
     if isinstance(data, dict):
         title = str(data.get("title") or data.get("paper_title") or "")
@@ -133,19 +129,11 @@ def extract_paragraphs_from_json_doc(data: Any, default_source_id: str, file_nam
             authors = [str(a.get("name", a) if isinstance(a, dict) else a) for a in raw_authors]
         has_pdf_pages = bool(data.get("has_pdf_pages", False))
 
-        cand_lists = (
-            data.get("paragraphs"),
-            data.get("sections"),
-            data.get("blocks"),
-            data.get("content"),
-        )
-        for clist in cand_lists:
+        for clist in (data.get("paragraphs"), data.get("sections"), data.get("blocks"), data.get("content")):
             if isinstance(clist, list) and clist:
                 for idx, item in enumerate(clist, start=1):
                     if isinstance(item, str) and norm_ws(item):
-                        paragraphs.append(
-                            {"paragraph_id": f"{default_source_id}-p{idx}", "section": "body", "page": None, "text": norm_ws(item)}
-                        )
+                        paragraphs.append({"paragraph_id": f"{default_source_id}-p{idx}", "section": "body", "page": None, "text": norm_ws(item)})
                     elif isinstance(item, dict):
                         sec = str(item.get("section") or item.get("heading") or item.get("title") or "body")
                         pg = item.get("page") if has_pdf_pages else None
@@ -184,10 +172,7 @@ def extract_paragraphs_from_json_doc(data: Any, default_source_id: str, file_nam
 def extract_paragraphs_from_text(text_path: Path, default_source_id: str) -> dict[str, Any]:
     raw = text_path.read_text(encoding="utf-8", errors="replace")
     paragraphs: list[dict[str, Any]] = []
-    cur_sec = "body"
-    title = text_path.stem
-    buf: list[str] = []
-    idx = 0
+    cur_sec, title, buf, idx = "body", text_path.stem, [], 0
 
     def flush() -> None:
         nonlocal idx
@@ -211,7 +196,6 @@ def extract_paragraphs_from_text(text_path: Path, default_source_id: str) -> dic
             continue
         buf.append(stripped)
     flush()
-
     return {
         "source_id": default_source_id,
         "doi": None,
@@ -225,29 +209,31 @@ def extract_paragraphs_from_text(text_path: Path, default_source_id: str) -> dic
 
 
 def extract_paragraphs_from_pdf(pdf_path: Path, default_source_id: str) -> dict[str, Any]:
-    pdftotext_bin = shutil.which("pdftotext")
     paragraphs: list[dict[str, Any]] = []
     notes: list[str] = []
-    if pdftotext_bin:
-        proc = subprocess.run([pdftotext_bin, str(pdf_path), "-"], capture_output=True, text=True, check=False)
-        if proc.returncode == 0 and proc.stdout.strip():
-            pages = proc.stdout.split("\f")
-            for p_idx, page_txt in enumerate(pages, start=1):
-                for b_idx, chunk in enumerate(re.split(r"\n\s*\n", page_txt), start=1):
-                    txt = norm_ws(chunk)
-                    if txt:
-                        paragraphs.append(
-                            {
-                                "paragraph_id": f"{default_source_id}-p{p_idx}-b{b_idx}",
-                                "section": f"page_{p_idx}",
-                                "page": p_idx,
-                                "text": txt,
-                            }
-                        )
-        else:
-            notes.append(f"pdftotext failed or returned empty output for {pdf_path.name}")
-    else:
-        notes.append(f"pdftotext not available to parse {pdf_path.name}")
+    page_texts: list[str] = []
+    if fitz is not None:
+        try:
+            doc = fitz.open(str(pdf_path))
+            if not doc.needs_pass:
+                page_texts = [pg.get_text("text") or "" for pg in doc]
+            doc.close()
+        except Exception:
+            page_texts = []
+    if not page_texts:
+        pdftotext_bin = shutil.which("pdftotext")
+        if pdftotext_bin:
+            proc = subprocess.run([pdftotext_bin, str(pdf_path), "-"], capture_output=True, text=True, check=False)
+            if proc.returncode == 0 and proc.stdout.strip():
+                page_texts = proc.stdout.split("\f")
+    if not page_texts:
+        notes.append(f"No PDF text layer extracted for {pdf_path.name}")
+
+    for p_idx, page_txt in enumerate(page_texts, start=1):
+        for b_idx, chunk in enumerate(re.split(r"\n\s*\n", page_txt), start=1):
+            txt = norm_ws(chunk)
+            if txt:
+                paragraphs.append({"paragraph_id": f"{default_source_id}-p{p_idx}-b{b_idx}", "section": f"page_{p_idx}", "page": p_idx, "text": txt})
 
     return {
         "source_id": default_source_id,
@@ -269,9 +255,7 @@ def load_json_safe(path: Path) -> Any:
 def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
     case_path = input_dir / "case.json"
     case_data = load_json_safe(case_path) if case_path.exists() else {}
-    task_md_path = input_dir / "task.md"
-    task_md = task_md_path.read_text(encoding="utf-8", errors="replace") if task_md_path.exists() else ""
-
+    task_md = (input_dir / "task.md").read_text(encoding="utf-8", errors="replace") if (input_dir / "task.md").exists() else ""
     manifest_path = input_dir / "corpus-manifest.json"
     manifest = load_json_safe(manifest_path) if manifest_path.exists() else None
 
@@ -283,7 +267,6 @@ def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
         if sid not in docs_by_id:
             docs_by_id[sid] = doc
             return
-        # Merge metadata/files carefully without overwriting non-empty primary fields
         existing = docs_by_id[sid]
         for sf in doc.get("source_files", []):
             if sf not in existing["source_files"]:
@@ -297,15 +280,9 @@ def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
         if not existing.get("authors") and doc.get("authors"):
             existing["authors"] = doc["authors"]
 
-    # 1. Manifest-guided ingestion (keeps Paper 1 and Paper 2 metadata strictly isolated)
     manifest_entries: list[dict[str, Any]] = []
     if isinstance(manifest, dict):
-        if isinstance(manifest.get("sources"), list):
-            manifest_entries = manifest["sources"]
-        elif isinstance(manifest.get("documents"), list):
-            manifest_entries = manifest["documents"]
-        elif isinstance(manifest.get("papers"), list):
-            manifest_entries = manifest["papers"]
+        manifest_entries = manifest.get("sources") or manifest.get("documents") or manifest.get("papers") or []
     elif isinstance(manifest, list):
         manifest_entries = manifest
 
@@ -314,10 +291,7 @@ def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
         if not isinstance(entry, dict):
             continue
         sid = str(entry.get("source_id") or entry.get("id") or f"paper_{idx}")
-        rel_files = []
-        for k in ("file", "path", "material_file", "xml_file"):
-            if entry.get(k):
-                rel_files.append(str(entry[k]))
+        rel_files = [str(entry[k]) for k in ("file", "path", "material_file", "xml_file") if entry.get(k)]
         if isinstance(entry.get("files"), list):
             rel_files.extend(str(f) for f in entry["files"])
 
@@ -340,7 +314,7 @@ def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
                 warnings.append(f"Manifest file missing on disk: {rf}")
                 continue
             consumed_files.add(p.name)
-            parsed: dict[str, Any] | None = None
+            parsed = None
             if p.suffix.lower() == ".xml":
                 parsed = parse_jats_xml(p, sid)
             elif p.suffix.lower() == ".json":
@@ -356,24 +330,14 @@ def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
                     doc_obj["has_pdf_pages"] = parsed["has_pdf_pages"]
         register_doc(doc_obj)
 
-    # 2. Check primary-material.json / secondary-material.json / secondary-publisher.xml / material.json
-    special_files = [
-        ("primary-material.json", "paper_1"),
-        ("secondary-material.json", "paper_2"),
-        ("secondary-publisher.xml", "paper_2"),
-    ]
-    for fname, default_sid in special_files:
+    for fname, default_sid in (("primary-material.json", "paper_1"), ("secondary-material.json", "paper_2"), ("secondary-publisher.xml", "paper_2")):
         fpath = input_dir / fname
         if not fpath.exists() or fname in consumed_files:
             continue
         consumed_files.add(fname)
-        if fpath.suffix.lower() == ".xml":
-            parsed = parse_jats_xml(fpath, default_sid)
-        else:
-            parsed = extract_paragraphs_from_json_doc(load_json_safe(fpath), default_sid, fname)
+        parsed = parse_jats_xml(fpath, default_sid) if fpath.suffix.lower() == ".xml" else extract_paragraphs_from_json_doc(load_json_safe(fpath), default_sid, fname)
         register_doc(parsed)
 
-    # material.json may contain combined paragraph index for multiple source_ids
     mat_path = input_dir / "material.json"
     if mat_path.exists() and "material.json" not in consumed_files:
         consumed_files.add("material.json")
@@ -387,34 +351,28 @@ def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
                 txt = norm_ws(str(item.get("text") or item.get("content") or ""))
                 if not txt:
                     continue
-                grouped.setdefault(sid, []).append(
-                    {
-                        "paragraph_id": str(item.get("paragraph_id") or item.get("id") or f"{sid}-p{idx}"),
-                        "section": str(item.get("section") or "body"),
-                        "page": None,
-                        "text": txt,
-                    }
-                )
+                grouped.setdefault(sid, []).append({
+                    "paragraph_id": str(item.get("paragraph_id") or item.get("id") or f"{sid}-p{idx}"),
+                    "section": str(item.get("section") or "body"),
+                    "page": None,
+                    "text": txt,
+                })
             for sid, plist in grouped.items():
-                register_doc(
-                    {
-                        "source_id": sid,
-                        "doi": case_data.get("doi") if sid in ("paper_1", "primary") else None,
-                        "title": case_data.get("title", sid) if sid in ("paper_1", "primary") else sid,
-                        "authors": case_data.get("authors", []) if sid in ("paper_1", "primary") else [],
-                        "license": None,
-                        "has_pdf_pages": False,
-                        "source_files": ["material.json"],
-                        "paragraphs": plist,
-                    }
-                )
+                register_doc({
+                    "source_id": sid,
+                    "doi": case_data.get("doi") if sid in ("paper_1", "primary") else None,
+                    "title": case_data.get("title", sid) if sid in ("paper_1", "primary") else sid,
+                    "authors": case_data.get("authors", []) if sid in ("paper_1", "primary") else [],
+                    "license": None,
+                    "has_pdf_pages": False,
+                    "source_files": ["material.json"],
+                    "paragraphs": plist,
+                })
 
-    # 3. Any remaining PDF/MD/TXT/XML/JSON inputs
     for fpath in sorted(input_dir.iterdir()):
         if not fpath.is_file() or fpath.name in consumed_files or fpath.name.startswith("."):
             continue
-        sid = fpath.stem
-        suf = fpath.suffix.lower()
+        sid, suf = fpath.stem, fpath.suffix.lower()
         if suf == ".xml":
             register_doc(parse_jats_xml(fpath, sid))
         elif suf == ".json":
@@ -424,7 +382,6 @@ def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
         elif suf == ".pdf":
             register_doc(extract_paragraphs_from_pdf(fpath, sid))
 
-    # Bind root case.json metadata strictly to paper_1 (never paper_2)
     docs_list = list(docs_by_id.values())
     if docs_list:
         first = docs_list[0]
@@ -441,7 +398,9 @@ def inspect_input_dir(input_dir: Path) -> dict[str, Any]:
             warnings.append(f"Document {d['source_id']} yielded 0 parsed paragraphs")
 
     return {
-        "case_id": case_data.get("case_id", ""),
+        "case_id": str(case_data.get("case_id") or ""),
+        "input_dir": str(input_dir),
+        "has_case_json": case_path.exists(),
         "output_contract": case_data.get("output_contract", {}),
         "task_excerpt": task_md[:2000],
         "document_count": len(docs_list),
@@ -454,7 +413,7 @@ def render_markdown(index: dict[str, Any]) -> str:
     lines = [
         f"# Corpus Index (`case_id`: `{index.get('case_id', '')}`)",
         "",
-        f"- Independent documents detected: {index.get('document_count', 0)}",
+        f"- Input dir: `{index.get('input_dir')}` | Independent documents: {index.get('document_count', 0)}",
         "",
     ]
     for doc in index.get("documents", []):
@@ -470,18 +429,23 @@ def render_markdown(index: dict[str, Any]) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Inspect multi-paper corpus and build provenance index.")
-    parser.add_argument("--input-dir", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Inspect multi-paper corpus and build provenance index (V2).")
+    parser.add_argument("--input-dir", type=Path, default=None)
+    parser.add_argument("--case-json", type=Path, default=None)
+    parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--md-out", type=Path, default=None)
     args = parser.parse_args()
 
-    idx = inspect_input_dir(args.input_dir)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(idx, ensure_ascii=False, indent=2), encoding="utf-8")
-    if args.md_out:
-        args.md_out.parent.mkdir(parents=True, exist_ok=True)
-        args.md_out.write_text(render_markdown(idx), encoding="utf-8")
+    in_dir = discover_input_dir(args.input_dir, args.case_json)
+    wdir = default_work_dir()
+    out_path = args.out or (wdir / "corpus_index.json")
+    md_path = args.md_out or (wdir / "corpus_index.md")
+
+    idx = inspect_input_dir(in_dir)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(idx, ensure_ascii=False, indent=2), encoding="utf-8")
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.write_text(render_markdown(idx), encoding="utf-8")
     print(json.dumps({"case_id": idx["case_id"], "document_count": idx["document_count"], "warnings": idx["warnings"]}, ensure_ascii=False))
     return 0
 

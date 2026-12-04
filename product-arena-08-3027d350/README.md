@@ -1,59 +1,47 @@
-# Scientific Literature & PDF Layout Parser (`product-arena-08-3027d350`, Reading 01)
+# Scientific PDF Layout Parser (`product-arena-08-3027d350`, Reading 01 — V2)
 
-本 Skill 面向 **阅读01｜文献文档解析（`product-arena-08-3027d350`）**，提供零第三方 Python 依赖（Python 3.9+ 标准库）的版面感知 PDF/文本解析与结构化交付审计流程，围绕 **提得全、排得对、拆得清、核得回** 四大核心指标，解决科研 PDF 解析中的双栏/多栏串栏、页眉页脚混入、跨页续接断裂、表格行列错位、公式特殊字符失真与扫描件盲猜等痛点。
+面向 **阅读01｜文献文档解析** 的多后端科研 PDF 版面与结构解析 Skill：支持 `PyMuPDF`、`pdfplumber`、`pdftotext -bbox-layout`、`pypdf` 与纯标准库流解析四级后端自动降级，在单次命令（`<2s`）内重建多栏阅读顺序、字号驱动章节层级、合并单元格表格、图注脚注、公式上下标与编码异常，并保留逐字原文页码/区块定位。
 
 ---
 
-## 1. M01 资源清单（v1.0.0）
+## 1. 资源清单（v2.0.0）
 
 | 路径 | 运行依赖 | 职责说明 |
 | --- | --- | --- |
-| `SKILL.md` | 无依赖 | 5 步文献文档解析标准流程与防猜/防串栏红线 |
-| `README.md` | 无依赖 | 交付清单、CLI 调用方式、输入输出契约与异常恢复表 |
-| `references/pdf-parsing-playbook.md` | 无依赖 | 多栏 X-区间分栏策略、表格网格重建、公式符号保护与扫描件 OCR 决策规则 |
-| `references/config-schema.json` | 无依赖 | 解析器配置 Schema（OCR 触发阈值、页眉页脚抑制比例、严格页码溯源） |
-| `references/output-schema.json` | 无依赖 | `/app/output/result.json` 与结构化证据定位输出契约 Schema |
-| `scripts/inspect_and_parse_pdf.py` | Python 3.9+ stdlib（自动探测 `pdftotext`/`pdfinfo`/`pdftoppm`/`tesseract`） | 盘点输入契约、解析多栏阅读顺序、剥离页眉页脚、抽取章节/表格/公式/题注并保留 `page` + `block_id` + `bbox` |
-| `scripts/validate_parse_output.py` | Python 3.9+ stdlib | 10 项确定性输出校验：契约字段、页码范围、原文逐字回溯、未读/扫描诚实标记、表格结构与防伪造检查 |
-| `examples/synthetic_walkthrough.md` | 无依赖 | 100% 合成非泄题端到端调用示例 |
-| `examples/synthetic_result_sample.json` | 无依赖 | 合成示例输出 `result.json`（仅作格式说明，非正式案例结果） |
+| `SKILL.md` | 无依赖 | 4 步双语协议、`/app/output/result.json` 与 `output_contract` 交付规范、防死锁红线 |
+| `README.md` | 无依赖 | 使用说明、多后端优先级、CLI 参数与异常处理表 |
+| `references/pdf-parsing-playbook.md` | 无依赖 | 多栏 X-投影分栏、合并表格重建、上下标与编码异常、OCR 边界策略 |
+| `references/config-schema.json` | 无依赖 | 解析配置 Schema |
+| `references/output-schema.json` | 无依赖 | `/app/output/result.json` 兼容契约 Schema（支持 `answered`/`claims` 与 `evidence`） |
+| `scripts/inspect_and_parse_pdf.py` | Python 3.9+（可选 `PyMuPDF`/`pdfplumber`/`pdftotext`/`pypdf`，自带纯 stdlib 兜底） | 自动发现 `/input` / `/app/input` / `./input` / `cwd`（可无 `case.json`），一键输出 `parsed_document.json` 与 `parsed_document.md` |
+| `scripts/validate_parse_output.py` | Python 3.9+ stdlib | 防死锁校验器：仅在缺失/非法 JSON、空交付、错误 `case_id`、占位符时 `exit 1`，其余样式与溯源建议输出到 `warnings` 并 `exit 0` |
+| `examples/synthetic_walkthrough.md` | 无依赖 | 合成双栏论文端到端解析示例 |
+| `examples/synthetic_result_sample.json` | 无依赖 | 合成示例 `result.json`（仅作格式示意） |
+| `tests/test_pdf_parser_skill.py` | Python 3.9+ stdlib (`unittest`) | 单元测试、负向对抗测试、无 `case.json` 自动发现与 Harbor 规范检查 |
 | `GITHUB_URL.txt` | 无依赖 | 公开 GitHub 仓库目录链接 |
 
 ---
 
-## 2. 快速调用步骤
+## 2. 快速开始（Quick Start）
 
 ```bash
-# 1. 解析输入目录并生成带页码/区块定位的结构化工作文件
-python3 -B /skills/weekly-skill/scripts/inspect_and_parse_pdf.py \
-  --input-dir /input \
-  --out /app/work/parsed_document.json \
-  --md-out /app/work/parsed_document.md
+# 1. 自动发现输入并解析 PDF / 文档（输出至 /app/work/parsed_document.{json,md}）
+python3 -B /skills/weekly-skill/scripts/inspect_and_parse_pdf.py
 
-# 2. 若检测到扫描页 (needs_ocr=true) 且镜像已安装 pdftoppm + tesseract，追加 --run-ocr
-python3 -B /skills/weekly-skill/scripts/inspect_and_parse_pdf.py \
-  --input-dir /input \
-  --run-ocr \
-  --out /app/work/parsed_document.json \
-  --md-out /app/work/parsed_document.md
-
-# 3. 交付 /app/output/result.json 后运行 10 项确定性校验（exit 0 通过）
+# 2. 按任务要求交付 /app/output/result.json 后运行防死锁验收
 python3 -B /skills/weekly-skill/scripts/validate_parse_output.py \
-  --case-json /input/case.json \
-  --parsed-json /app/work/parsed_document.json \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
 
 ---
 
-## 3. 异常处理与边界恢复表
+## 3. 异常处理与边界策略
 
-| 异常情形 | 自动识别信号 | 处置与人工接管方式 |
+| 异常情形 | 识别信号 | 处置方式 |
 | --- | --- | --- |
-| 加密 / 权限锁定 PDF | `pdfinfo` 返回 `Encrypted: yes` 或加密流标记 | 标记 `status: "unreadable"` 与 `encrypted_pdf` 原因，不猜测正文；提示人工提供解密副本 |
-| 无文字层扫描件 | 单页可见非空白字符 `< 40` (`needs_ocr: true`) | 若已启用 `--run-ocr` 且 `pdftoppm`/`tesseract` 可用则执行 OCR 并标注 `extraction_method: "ocr"`；否则如实标记 `status: "partial"`/`"unreadable"` 及需 OCR 页码 |
-| 字体映射乱码 (`CID` / `\ufffd` / PUA) | 区块检测到 `(cid:...)`、`` 或 U+E000–U+F8FF | 保留上下文，将受影响公式/字符记入 `uncertainties` (`symbol_encoding_uncertainty`)，严禁脑补符号 |
-| 双栏 / 三栏混排与跨栏标题 | `pdftotext -bbox-layout` 宽度与 X 轴空白沟槽聚类 | 跨栏元素按 Y 轴切分纵向区段，区段内严格按 `(column_index, yMin)` 排序输出 |
-| 跨页续表 / 图像型表格 | 表格缺少文本单元格或出现 `Table N (continued)` | 文本表格按 X 轴间隔拆列并校验列数；图像型表格如实标为 `image_only_table`，提示人工核对原页图像 |
-| `pdftotext` 缺失环境 | `shutil.which("pdftotext")` 为空 | 自动回退至纯 Python 标准库 PDF 流解码器（支持 `/FlateDecode` 与基础文本操作符），并在 `tools_probed` 如实记录 |
+| 无 `case.json` 或非标准输入目录 | 未传入 `--input-dir` | 自动依次探测 `/input`、`/app/input`、`./input`、`.`；缺失 `case.json` 时平稳降级 |
+| 加密 PDF | `encrypted: true` | 在 `uncertainties` 标注 `encrypted_pdf`，设 `status: "partial"` 或 `"input_error"` |
+| 扫描件/无文字层页面 | `unreadable_pages` 非空 | 有 `pdftoppm+tesseract` 时支持 `--run-ocr`，否则诚实标为 `ocr_required` |
+| 乱码字体 / CID / PUA | `has_encoding_anomaly: true` | 保留原位并写入 `symbol_encoding_uncertainty`，绝不凭空猜测补字 |
+| 图片型表格或跨页续表 | `image_only_table` / `merged_cell_warning` | 如实标出不可解析表或合并单元格警告，保留 `continues_table_num` |

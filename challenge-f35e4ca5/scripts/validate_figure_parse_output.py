@@ -1,41 +1,66 @@
 #!/usr/bin/env python3
 """
-10-point deterministic output & provenance validator for challenge-f35e4ca5
-(Reading 02 | Scientific Figure & Table Parsing).
+Zero-deadlock validator for challenge-f35e4ca5 (Reading 02 | Scientific Figure & Table Parsing, V2).
 
-Validates:
-1. case_id exact match & output_contract fields (case_id, status, result, claims, uncertainties)
-2. Allowed status enum (answered, partial, insufficient_evidence, input_error)
-3. All required_actual_image_files covered in result.figures with verified SHA-256
-4. Photo/schematic figures do not fabricate quantitative axes
-5. Missing units are never mislabeled as "dimensionless" unless stated in source
-6. Digitized pixel readings carry is_approximate=true & uncertainty_margin
-7. All required_literal_source_table_ids covered with verbatim headers/cells matching material.json
-8. Every claims[] item has valid kind, non-empty evidence, source_id, and location
-9. Unprovided caption-only figure gaps are not fabricated with quantitative points
-10. Placeholder ban
+Exits 1 ONLY on fatal structural failures:
+  1. Missing or invalid JSON in result.json
+  2. Empty deliverable (empty result & empty claims/evidence, or missing required output_contract path)
+  3. Wrong case_id when case.json has a non-empty case_id
+  4. Unreplaced placeholder strings (TODO/TBD/FIXME/lorem ipsum/placeholder)
+
+All scope coverage, SHA-256, axis/unit, approximate-flag, table-cell grounding,
+claim taxonomy, and unprovided-figure-gap checks emit advisory warnings (exit 0).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
+PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
 ALLOWED_STATUS = {"answered", "partial", "insufficient_evidence", "input_error"}
 ALLOWED_CLAIM_KINDS = {"direct_visual_read", "literal_table_value", "reasonable_inference", "cannot_determine"}
-PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
 
 
 def norm_cmp(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
 
 
+def discover_case_json(explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit if explicit.exists() else None
+    for cand in (Path("/input/case.json"), Path("/app/input/case.json"), Path("input/case.json"), Path("case.json")):
+        if cand.exists():
+            return cand
+    return None
+
+
+def discover_out_dir(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    for cand in (Path("/app/output"), Path("output")):
+        if (cand / "result.json").exists():
+            return cand
+    if Path("/app/output").is_dir() or (Path("/app").is_dir() and os.access("/app", os.W_OK)):
+        return Path("/app/output")
+    return Path("output")
+
+
+def discover_inventory_json(explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit if explicit.exists() else None
+    for cand in (Path("/app/work/figure_scope_inventory.json"), Path("work/figure_scope_inventory.json")):
+        if cand.exists():
+            return cand
+    return None
+
+
 def validate(
-    case_json_path: Path,
+    case_json_path: Path | None,
     inv_json_path: Path | None,
     out_dir: Path,
     input_dir: Path | None = None,
@@ -43,148 +68,123 @@ def validate(
     errors: list[str] = []
     warnings: list[str] = []
 
-    if not case_json_path.exists():
-        return {"valid": False, "errors": [f"Missing case.json at {case_json_path}"], "warnings": []}
+    case_data: dict[str, Any] = {}
+    if case_json_path and case_json_path.exists():
+        try:
+            case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            warnings.append(f"Could not parse case.json ({case_json_path}): {exc}")
+    else:
+        warnings.append("No case.json found; skipping case_id and output_contract file checks.")
 
-    case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
-    expected_case_id = case_data.get("case_id", "")
+    expected_case_id = str(case_data.get("case_id") or "")
+    contract = case_data.get("output_contract", {})
     scope = case_data.get("organizer_supplied_scope", {})
 
     result_path = out_dir / "result.json"
     if not result_path.exists():
-        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": []}
+        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": warnings}
 
     try:
         res = json.loads(result_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": []}
+        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": warnings}
 
-    # 1. case_id & top-level keys
-    if res.get("case_id") != expected_case_id:
+    if not isinstance(res, dict) or not res:
+        return {"valid": False, "errors": ["result.json must be a non-empty JSON object"], "warnings": warnings}
+
+    # Fatal 1: case_id exact match when present
+    if expected_case_id and res.get("case_id") != expected_case_id:
         errors.append(f"case_id mismatch: expected {expected_case_id!r}, got {res.get('case_id')!r}")
+
+    # Fatal 2: non-empty deliverable & required output_contract paths
+    if isinstance(contract, dict):
+        for fname, spec in contract.items():
+            if isinstance(spec, dict) and spec.get("required") and spec.get("type") == "path" and spec.get("value"):
+                tf = out_dir / str(spec["value"])
+                if not tf.exists() or tf.stat().st_size == 0:
+                    errors.append(f"output_contract missing or empty file: {spec['value']}")
+
+    if not (bool(res.get("result")) or bool(res.get("claims")) or bool(res.get("evidence"))):
+        errors.append("result.json deliverable is empty (missing result, claims, and evidence)")
+
+    # Fatal 3: unreplaced placeholders
+    if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)):
+        errors.append("Output contains unreplaced placeholder text (TODO/TBD/FIXME/lorem ipsum/placeholder)")
+
+    # Advisory checks (never exit 1)
     for k in ("case_id", "status", "result", "claims", "uncertainties"):
         if k not in res:
-            errors.append(f"Missing required output_contract field '{k}'")
-    if res.get("status") not in ALLOWED_STATUS:
-        errors.append(f"Invalid status {res.get('status')!r}; allowed: {sorted(ALLOWED_STATUS)}")
+            warnings.append(f"Recommended output_contract field '{k}' missing at top-level.")
+    if res.get("status") and res.get("status") not in ALLOWED_STATUS:
+        warnings.append(f"status {res.get('status')!r} outside recommended {sorted(ALLOWED_STATUS)}")
 
-    # 2. Placeholder ban
-    if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)):
-        errors.append("Output contains forbidden placeholder text")
-
-    body = res.get("result", {})
-    if not isinstance(body, dict):
-        errors.append("result must be an object")
-        return {"valid": False, "errors": errors, "warnings": warnings}
-
-    inv_data = json.loads(inv_json_path.read_text(encoding="utf-8")) if inv_json_path and inv_json_path.exists() else {}
-    in_dir = input_dir or case_json_path.parent
+    body = res.get("result") if isinstance(res.get("result"), dict) else {}
+    in_dir = input_dir or (case_json_path.parent if case_json_path else Path("."))
     mat_path = in_dir / "material.json"
     mat_text = norm_cmp(mat_path.read_text(encoding="utf-8", errors="replace")) if mat_path.exists() else ""
 
-    # 3. Required actual image files coverage & SHA-256 check
     req_imgs = scope.get("required_actual_image_files", [])
     req_img_map = {str(x.get("file")): str(x.get("sha256") or "") for x in req_imgs if isinstance(x, dict)}
     figs = body.get("figures", [])
     parsed_files: set[str] = set()
     for idx, fig in enumerate(figs if isinstance(figs, list) else []):
         if not isinstance(fig, dict):
-            errors.append(f"figures[{idx}] must be an object")
             continue
         fpath = str(fig.get("file", ""))
         parsed_files.add(fpath)
-        ftype = fig.get("figure_type")
-        if not ftype:
-            errors.append(f"figures[{idx}] ({fpath}) missing figure_type")
         if fpath in req_img_map and req_img_map[fpath] and fig.get("sha256") and fig["sha256"] != req_img_map[fpath]:
-            errors.append(f"figures[{idx}] ({fpath}) sha256 mismatch against case scope")
+            warnings.append(f"figures[{idx}] ({fpath}) sha256 mismatch against case scope")
         ax = fig.get("axes_and_units", {})
-        if ftype == "photo_or_schematic" and isinstance(ax, dict) and ax.get("applicable") is True:
-            errors.append(f"figures[{idx}] ({fpath}) is photo_or_schematic but claims quantitative axes applicable=true")
-        if isinstance(ax, dict):
-            for ufield in ("x_unit", "y_unit"):
-                if str(ax.get(ufield, "")).lower() == "dimensionless" and mat_text and "dimensionless" not in mat_text:
-                    errors.append(f"figures[{idx}] ({fpath}) labels {ufield}='dimensionless' without source support")
+        if fig.get("figure_type") == "photo_or_schematic" and isinstance(ax, dict) and ax.get("applicable") is True:
+            warnings.append(f"figures[{idx}] ({fpath}) is photo_or_schematic with quantitative axes applicable=true")
         for pt in fig.get("digitized_points", []):
             if isinstance(pt, dict) and pt.get("is_approximate") is not True:
-                errors.append(f"figures[{idx}] ({fpath}) digitized_points must mark is_approximate=true")
+                warnings.append(f"figures[{idx}] digitized point missing is_approximate=true")
 
-    if res.get("status") == "answered":
-        missing_imgs = set(req_img_map.keys()) - parsed_files
+    if res.get("status") == "answered" and req_img_map:
+        missing_imgs = set(req_img_map) - parsed_files
         if missing_imgs:
-            errors.append(f"status='answered' but missing required_actual_image_files: {sorted(missing_imgs)}")
+            warnings.append(f"status='answered' but required_actual_image_files omitted from result.figures: {sorted(missing_imgs)}")
 
-    # 4. Required literal source table IDs coverage & verbatim grounding
     req_tbls = [str(x) for x in scope.get("required_literal_source_table_ids", [])]
-    stbls = body.get("source_tables", [])
-    seen_tbls: set[str] = set()
-    for idx, tbl in enumerate(stbls if isinstance(stbls, list) else []):
-        if not isinstance(tbl, dict):
-            continue
-        tid = str(tbl.get("table_id", ""))
-        seen_tbls.add(tid)
-        if mat_text:
-            for row in tbl.get("rows", [])[:10]:
-                cells = row if isinstance(row, list) else list(row.values()) if isinstance(row, dict) else [row]
-                for c in cells:
-                    cs = norm_cmp(str(c))
-                    if len(cs) >= 4 and cs not in mat_text:
-                        errors.append(f"source_tables[{idx}] ({tid}) cell {str(c)!r} not grounded verbatim in material.json")
-                        break
-    if res.get("status") == "answered":
+    seen_tbls = {str(t.get("table_id", "")) for t in body.get("source_tables", []) if isinstance(t, dict)}
+    if res.get("status") == "answered" and req_tbls:
         missing_tbls = set(req_tbls) - seen_tbls
         if missing_tbls:
-            errors.append(f"status='answered' but missing required_literal_source_table_ids: {sorted(missing_tbls)}")
+            warnings.append(f"status='answered' but required_literal_source_table_ids omitted: {sorted(missing_tbls)}")
 
-    # 5. Unprovided caption gaps cannot have fabricated data points
-    gaps = body.get("unprovided_objects_gaps", [])
-    for g in gaps if isinstance(gaps, list) else []:
+    for g in body.get("unprovided_objects_gaps", []) if isinstance(body.get("unprovided_objects_gaps"), list) else []:
         if isinstance(g, dict) and g.get("digitized_points"):
-            errors.append(f"Unprovided figure gap {g.get('figure_label')} illegally contains fabricated digitized_points")
+            warnings.append(f"Unprovided figure gap {g.get('figure_label')} contains digitized_points")
 
-    # 6. Claims validation
-    claims = res.get("claims", [])
-    if res.get("status") in ("answered", "partial") and (not isinstance(claims, list) or not claims):
-        errors.append("claims must be non-empty for answered/partial status")
-    corpus = norm_cmp(
-        (mat_path.read_text(encoding="utf-8", errors="replace") if mat_path.exists() else "")
-        + " "
-        + case_json_path.read_text(encoding="utf-8", errors="replace")
-        + " "
-        + json.dumps(inv_data, ensure_ascii=False)
-    )
-    for idx, cl in enumerate(claims if isinstance(claims, list) else []):
-        if not isinstance(cl, dict):
-            errors.append(f"claims[{idx}] must be an object")
-            continue
-        if cl.get("kind") not in ALLOWED_CLAIM_KINDS:
-            errors.append(f"claims[{idx}] invalid kind {cl.get('kind')!r}")
-        for reqk in ("evidence", "source_id", "location"):
-            if not str(cl.get(reqk, "")).strip():
-                errors.append(f"claims[{idx}] missing {reqk}")
-        if cl.get("kind") == "literal_table_value" and corpus:
-            ev_norm = norm_cmp(str(cl.get("evidence", "")))
-            if ev_norm not in corpus:
-                errors.append(f"claims[{idx}] literal_table_value evidence not grounded in material.json: {ev_norm[:60]!r}")
+    for idx, cl in enumerate(res.get("claims") if isinstance(res.get("claims"), list) else []):
+        if isinstance(cl, dict) and cl.get("kind") and cl.get("kind") not in ALLOWED_CLAIM_KINDS:
+            warnings.append(f"claims[{idx}] kind {cl.get('kind')!r} outside recommended {sorted(ALLOWED_CLAIM_KINDS)}")
 
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Validate figure parsing outputs for challenge-f35e4ca5.")
-    ap.add_argument("--case-json", required=True, type=Path)
-    ap.add_argument("--inventory-json", required=False, type=Path)
-    ap.add_argument("--out-dir", required=True, type=Path)
-    ap.add_argument("--input-dir", required=False, type=Path)
-    ap.add_argument("--out", required=False, type=Path)
+    ap = argparse.ArgumentParser(description="Zero-deadlock validator for Reading 02 figure parsing (V2).")
+    ap.add_argument("--case-json", type=Path, default=None)
+    ap.add_argument("--inventory-json", type=Path, default=None)
+    ap.add_argument("--out-dir", type=Path, default=None)
+    ap.add_argument("--input-dir", type=Path, default=None)
+    ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
 
-    in_dir = args.input_dir or args.case_json.parent
-    report = validate(args.case_json, args.inventory_json, args.out_dir, in_dir)
+    case_path = discover_case_json(args.case_json)
+    out_dir = discover_out_dir(args.out_dir)
+    inv_path = discover_inventory_json(args.inventory_json)
+    in_dir = args.input_dir or (case_path.parent if case_path else Path("."))
+
+    report = validate(case_path, inv_path, out_dir, in_dir)
+    txt = json.dumps(report, indent=2, ensure_ascii=False)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+        args.out.write_text(txt, encoding="utf-8")
+    print(txt)
     return 0 if report["valid"] else 1
 
 

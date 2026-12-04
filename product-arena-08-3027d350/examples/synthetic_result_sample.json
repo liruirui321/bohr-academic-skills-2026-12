@@ -1,95 +1,99 @@
 {
-  "case_id": "SYN-READ01-DEMO",
+  "_note": "SYNTHETIC EXAMPLE ONLY — NOT A REAL BENCHMARK CASE OR FORMAL ANSWER",
+  "case_id": "SYN-READ01-V2-DEMO",
   "status": "partial",
-  "status_reason": "Two-column reading order, section hierarchy, Table 1, and special symbols extracted with exact page/block provenance; Page 2 contains one low-text scanned region flagged for manual review.",
+  "status_reason": "Pages 1-2 parsed cleanly via multi-backend layout order; page 3 flagged ocr_required.",
   "result": {
     "documents": [
       {
-        "source_document_id": "sample_two_col.pdf",
-        "page_count": 2,
-        "layout_types_detected": ["two_column", "mixed_spanning"]
+        "source_document_id": "synthetic_adsorption_paper.pdf",
+        "page_count": 3,
+        "extraction_backend": "pymupdf",
+        "layout_types_detected": ["two_column", "scanned_or_image_only"]
       }
     ],
     "reading_order_blocks": [
       {
-        "block_id": "P1-B001",
-        "page": 1,
-        "column_index": 0,
-        "block_type": "title",
-        "text": "Synthetic Catalytic Membrane Study"
-      },
-      {
-        "block_id": "P1-B002",
+        "block_id": "synthetic_adsorption_paper.pdf-p1-b1",
         "page": 1,
         "column_index": 0,
         "block_type": "heading",
         "text": "1. Introduction"
       },
       {
-        "block_id": "P1-B003",
+        "block_id": "synthetic_adsorption_paper.pdf-p1-b2",
         "page": 1,
         "column_index": 0,
         "block_type": "paragraph",
-        "text": "Operating temperature was maintained at 65°C ± 1°C across 50 μm films."
+        "text": "Experiments were conducted at 45°C ± 0.5°C with 80 μm membranes."
       }
     ],
     "headings": [
-      {"block_id": "P1-B002", "page": 1, "level": 1, "text": "1. Introduction"}
+      {
+        "block_id": "synthetic_adsorption_paper.pdf-p1-b1",
+        "page": 1,
+        "level": 1,
+        "text": "1. Introduction"
+      }
     ],
     "tables": [
       {
-        "table_id": "T1",
+        "table_id": "synthetic_adsorption_paper.pdf-p2-t1",
         "page": 2,
-        "caption": "Table 1. Synthetic Membrane Performance Metrics",
+        "caption": "Table 1. Synthetic uptake kinetics.",
+        "col_count": 3,
         "rows": [
-          ["Sample", "Loading (wt%)", "Conversion (%)"],
-          ["Mem-A", "1.5", "92.4 ± 0.8"]
+          ["Material", "Temp (°C)", "Uptake (mg/g)"],
+          ["MOF-Syn1", "45", "142.5"]
         ],
-        "markdown": "| Sample | Loading (wt%) | Conversion (%) |\n| --- | --- | --- |\n| Mem-A | 1.5 | 92.4 ± 0.8 |"
+        "markdown": "| Material | Temp (°C) | Uptake (mg/g) |\n| --- | --- | --- |\n| MOF-Syn1 | 45 | 142.5 |",
+        "merged_cell_warning": false
       }
     ],
     "equations": [
       {
-        "equation_id": "Eq. (1)",
+        "equation_id": "synthetic_adsorption_paper.pdf-p1-b4-eq",
         "page": 1,
-        "block_id": "P1-B005",
-        "text": "η = (C_0 - C_t) / C_0 × 100%  (1)"
+        "block_id": "synthetic_adsorption_paper.pdf-p1-b4",
+        "text": "q_e = (C_0 - C_e) V / m  (1)"
       }
     ],
     "answers": [
       {
-        "question_id": "Q1",
-        "answer": "Operating temperature is 65°C ± 1°C on 50 μm films (Table 1 conversion: 92.4 ± 0.8%).",
-        "evidence_ids": ["E1", "E2"]
+        "question": "Operating temperature and membrane thickness?",
+        "answer": "45°C ± 0.5°C and 80 μm.",
+        "page": 1,
+        "block_id": "synthetic_adsorption_paper.pdf-p1-b2"
       }
     ]
   },
+  "claims": [
+    {
+      "kind": "direct_extract",
+      "evidence": "Experiments were conducted at 45°C ± 0.5°C with 80 μm membranes.",
+      "source_id": "synthetic_adsorption_paper.pdf",
+      "page": 1,
+      "block_id": "synthetic_adsorption_paper.pdf-p1-b2",
+      "location": "Page 1, 1. Introduction, block synthetic_adsorption_paper.pdf-p1-b2"
+    }
+  ],
   "evidence": [
     {
-      "element_id": "E1",
-      "source_document_id": "sample_two_col.pdf",
+      "element_id": "C1",
+      "source_document_id": "synthetic_adsorption_paper.pdf",
       "page": 1,
-      "block_id": "P1-B003",
+      "block_id": "synthetic_adsorption_paper.pdf-p1-b2",
       "section": "1. Introduction",
-      "locator": "Page 1, Column 1, Block P1-B003",
-      "verbatim_excerpt": "Operating temperature was maintained at 65°C ± 1°C across 50 μm films."
-    },
-    {
-      "element_id": "E2",
-      "source_document_id": "sample_two_col.pdf",
-      "page": 2,
-      "block_id": "P2-B002",
-      "section": "Table 1",
-      "locator": "Page 2, Table 1, Row 2",
-      "verbatim_excerpt": "Mem-A | 1.5 | 92.4 ± 0.8"
+      "locator": "Page 1, col 0",
+      "verbatim_excerpt": "Experiments were conducted at 45°C ± 0.5°C with 80 μm membranes."
     }
   ],
   "uncertainties": [
     {
       "issue_type": "ocr_required",
-      "page": 2,
-      "description": "Embedded scanned inset on Page 2 lacks a selectable text layer and tesseract was not enabled.",
-      "manual_review_target": "sample_two_col.pdf page 2 inset figure"
+      "page": 3,
+      "description": "Page 3 has insufficient text layer; OCR or manual review required.",
+      "manual_review_target": "synthetic_adsorption_paper.pdf#page=3"
     }
   ]
 }

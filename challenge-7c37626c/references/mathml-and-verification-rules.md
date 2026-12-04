@@ -1,26 +1,17 @@
-# MathML Conversion, Variable Provenance & Missing-Branch Rules
+# MathML, SymPy Symbolic/Dimensional & Verification Rules (V2)
 
-## 1. Deterministic MathML -> LaTeX Preservation ("认得准")
-- `<mfrac><num/><den/></mfrac>` -> `\frac{num}{den}` (always wrap numerator & denominator cleanly).
-- `<msup><base/><sup/></msup>` -> `{base}^{sup}`, `<msub><base/><sub/></msub>` -> `{base}_{sub}`, `<msubsup>` -> `{base}_{sub}^{sup}`.
-- `<msqrt>` -> `\sqrt{...}`, `<mroot><base/><idx/></mroot>` -> `\sqrt[idx]{base}`.
-- `<mover>`, `<munder>`, `<munderover>` -> handle `\hat`, `\bar`, `\vec`, `\sum_{}^{}`, `\int_{}^{}`, `\prod_{}^{}`.
-- `<mtable>` -> `\begin{matrix} ... \end{matrix}` preserving row (`mtr`) and column (`mtd`) alignment.
-- Retain original `formula_id` / XML `id` attribute and raw MathML snippet in intermediate work files for auditability.
+## 1. Deliverable Target (`/app/output/result.json`)
+- Always write `/app/output/result.json` honoring `case.json`'s `output_contract` (`case_id`, `status`, `result`, `claims`, `evidence`, `uncertainties`).
 
-## 2. Variable Definition Provenance ("讲得清")
-- `text_explicit`: Explicitly defined in paper text ("where $\eta$ is the thermal efficiency (%)"). Must attach `verbatim_excerpt` and `locator`.
-- `context_inferred`: Clear from surrounding equation units/labels; state inference basis explicitly.
-- `unreported`: Symbol appears in formula without definition in supplied text. Never claim it is author-defined; record in `uncertainties[]`.
+## 2. MathML-to-LaTeX & Metric Separation (`parse_mathml_and_tex.py`)
+- Preserves `<mfrac>`, `<msup>`, `<msub>`, `<msubsup>`, `<mmultiscripts>`, `<msqrt>`, `<mroot>`, `<mover>`, `<munder>`, `<munderover>`, `<mfenced>`, `<menclose>`, and `<mtable>`.
+- Separates prose aggregate metrics (`n = 12`, `p = 0.05`, `accuracy = 88.5%`) into `reported_metrics_in_text` so missing-formula snapshots (`missing_math_branch: true`) are detected accurately without brittle regex false positives.
 
-## 3. Derivations & Safe Numerical Checks ("推得顺" / "算得回")
-- Every derivation step lists `assumptions_and_approximations[]` and `boundary_conditions`.
-- Numerical checks use a restricted Python `ast` evaluator supporting `+`, `-`, `*`, `/`, `**`, unary `-`, and standard `math` functions (`sin`, `cos`, `tan`, `exp`, `log`, `log10`, `sqrt`, `pi`, `e`)—never arbitrary `eval()`.
-- Report `computed_value`, `reported_value`, `abs_error`, `rel_error`, and `order_of_magnitude_match`.
+## 3. SymPy, Dimensional & Safe AST Verification (`verify_formula_math.py`)
+- **Symbolic Equivalence**: `sympy.simplify(lhs - rhs) == 0` checks algebraic rearrangements and reports `free_symbols`.
+- **Dimensional Consistency**: Compares 7-base SI dimension vectors across `lhs_unit` and `rhs_unit` (e.g., `W` vs `J/s` -> `dimensionally_consistent`; `J` vs `W` -> `dimensional_mismatch`).
+- **Safe Numerical Substitution**: Evaluates via SymPy / Python `ast.parse` allowlist only. Missing operands (`null`/`""`/`"unreported"`) yield `verification_status: "insufficient_inputs"`—never substitute `0`.
 
-## 4. Missing Formula / Missing Raw Data Branch
-- If the input snapshot contains neither formula expressions (`source-formulas.xml` / display equations) nor recalculable per-item raw data:
-  - Set `missing_math_branch: true`.
-  - Verify only explicitly reported aggregate metrics and conditions (`reported_metrics_verified[]`).
-  - Report `status: "partial"` or `"insufficient_evidence"` (or `"cannot_determine"`) for missing derivations/recalculations.
-  - **Strictly forbidden**: reverse-engineering unstated formulas or substituting `0` for unknown variables.
+## 4. Zero-Deadlock Validation (`validate_math_output.py`)
+- **Exit 1 ONLY on**: missing/invalid `/app/output/result.json`, empty deliverable (or missing required `output_contract` path), `case_id` mismatch when `case.json` specifies one, or unreplaced placeholder strings.
+- **Exit 0 with `warnings`**: advisory checks for `missing_math_branch`, brace balance, provenance excerpts, and null-binding checks.

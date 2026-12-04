@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
-Zero-dependency (Python 3.9+ stdlib) literature translation workorder builder
+Multi-format literature translation workorder builder (V2)
 for product-arena-01-5a9928c1 (Reading 03).
-Segments PDF/DOCX/TXT/JSON inputs cleanly in reading order, loads or extracts
-domain glossaries, and captures protected numbers, citations, formulas, and negations.
+
+Auto-discovers /input, /app/input, ./input, or cwd (works with or without case.json).
+Supports PDF (PyMuPDF -> pdftotext -bbox-layout -> pypdf -> stdlib), DOCX,
+JATS/publisher XML, structured JSON (material.json / segments / paragraphs / sections),
+Markdown, and TXT; extracts glossaries, candidate acronyms, and protected tokens.
 """
 
 from __future__ import annotations
@@ -11,6 +14,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -20,28 +24,73 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+try:
+    import fitz  # type: ignore
+except ImportError:  # pragma: no cover
+    fitz = None
+
+try:
+    from pypdf import PdfReader  # type: ignore
+except ImportError:  # pragma: no cover
+    PdfReader = None
+
 HEADING_RE = re.compile(
-    r"^(?:(?:abstract|introduction|methods?|results?|discussion|conclusions?|references|摘要|引言|方法|结果|讨论|结论|参考文献)\b"
-    r"|(?:\d+(?:\.\d+){0,3}|[A-Z]\.\d+|[一二三四五六七八九十]+[、.])\s+\S+)",
+    r"^(?:(?:abstract|introduction|background|methods?|materials\s+and\s+methods|results?(?:\s+and\s+discussion)?|discussion|conclusions?|references|摘要|引言|方法|结果|讨论|结论|参考文献)\b"
+    r"|(?:\d+(?:\.\d+){0,3}\.?|[A-Z]\.\d+\.?|[一二三四五六七八九十]+[、.])\s+\S+)",
     re.IGNORECASE,
 )
 CAPTION_RE = re.compile(r"^(?:Fig(?:ure)?\.?|Table|Tab\.?|图|表)\s*\d+[A-Za-z]?[:.\s]", re.IGNORECASE)
 CITATION_RE = re.compile(r"\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]|\([A-Z][A-Za-z-]+(?:\s+et\s+al\.)?,\s*\d{4}[a-z]?\)")
 FIG_TAB_RE = re.compile(r"\b(?:Fig(?:ure)?\.?|Table|Tab\.?|Eq\.?)\s*\(?S?\d+[A-Za-z]?\)?|(?:图|表|式)\s*[（(]?S?\d+[A-Za-z]?[)）]?", re.IGNORECASE)
-NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])[-+]?\d+(?:\.\d+)?%?")
+NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])[-+]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)%?")
+UNIT_RE = re.compile(r"\b(?:mg/g|mg·L⁻¹|mg/L|μm|µm|nm|mm|cm|mV|kV|kPa|MPa|GPa|wt%|vol%|rpm|Hz|kHz|MHz|mol/L|mmol|μmol|h|min|s|K)\b|°C|℃")
 INLINE_EQ_RE = re.compile(r"\$[^$]+\$|\(\d+(?:\.\d+)?\)\s*$")
 EN_NEG_RE = re.compile(
     r"\b(?:not|never|no\s+significant|without|neither|nor|failed\s+to|unable\s+to|non-significant|only\s+if|unless|except\s+when)\b",
     re.IGNORECASE,
 )
 ZH_NEG_RE = re.compile(r"(?:未见|未出现|没有|并不|并非|不能|未能|不显著|无显著|仅当|除非|除了)")
-ACRONYM_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9\s/-]{4,45})\s*\(([A-Z][A-Z0-9-]{1,10})\)")
+ACRONYM_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9\s/-]{3,50})\s*\(([A-Z][A-Z0-9-]{1,12})\)")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 LATIN_RE = re.compile(r"[A-Za-z]")
 
 
 def norm_ws(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
+
+
+def local_tag(tag: str) -> str:
+    return tag.split("}", 1)[-1] if "}" in tag else tag
+
+
+def discover_input_dir(explicit: Path | None, case_json: Path | None = None) -> Path:
+    if explicit is not None:
+        return explicit
+    if case_json is not None:
+        return case_json.parent
+    for cand in (Path("/input"), Path("/app/input"), Path("input")):
+        if cand.is_dir() and any(cand.iterdir()):
+            return cand
+    return Path(".")
+
+
+def iter_input_files(input_dir: Path) -> list[Path]:
+    """Enumerate input files safely without running rglob over cwd or /app."""
+    resolved = input_dir.resolve()
+    is_dedicated = input_dir.name == "input" or resolved in (Path("/input"), Path("/app/input"))
+    if is_dedicated:
+        return sorted(p for p in input_dir.rglob("*") if p.is_file())
+    files = [p for p in sorted(input_dir.iterdir()) if p.is_file()]
+    art = input_dir / "artifacts"
+    if art.is_dir():
+        files.extend(p for p in sorted(art.rglob("*")) if p.is_file())
+    return files
+
+
+def default_work_dir() -> Path:
+    if Path("/app/work").is_dir() or (Path("/app").is_dir() and os.access("/app", os.W_OK)):
+        return Path("/app/work")
+    return Path("work")
 
 
 def run_cmd(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
@@ -54,8 +103,7 @@ def run_cmd(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
 
 def _decode_pdf_literal(raw_bytes: bytes) -> str:
     out = bytearray()
-    i = 0
-    n = len(raw_bytes)
+    i, n = 0, len(raw_bytes)
     while i < n:
         ch = raw_bytes[i]
         if ch == 0x5C and i + 1 < n:
@@ -77,48 +125,78 @@ def _decode_pdf_literal(raw_bytes: bytes) -> str:
 
 
 def extract_pdf_pages_ordered(pdf_path: Path) -> tuple[list[dict[str, Any]], list[int]]:
-    """Extract multi-column ordered lines per page via pdftotext -bbox-layout or stdlib fallback."""
-    pdftotext_bin = shutil.which("pdftotext")
     pages_lines: list[dict[str, Any]] = []
 
-    if pdftotext_bin:
-        rc, xml_out, _ = run_cmd([pdftotext_bin, "-bbox-layout", str(pdf_path), "-"])
-        if rc == 0 and "<page" in xml_out:
-            root = ET.fromstring(xml_out)
-            pnum = 0
-            for elem in root.iter():
-                if elem.tag.split("}", 1)[-1] != "page":
-                    continue
-                pnum += 1
-                w = float(elem.attrib.get("width", "612") or 612)
-                h = float(elem.attrib.get("height", "792") or 792)
-                lns: list[dict[str, Any]] = []
-                for line_el in elem.iter():
-                    if line_el.tag.split("}", 1)[-1] != "line":
+    if fitz is not None:
+        try:
+            doc = fitz.open(str(pdf_path))
+            if not doc.needs_pass:
+                for pno, page in enumerate(doc, start=1):
+                    pw, ph = float(page.rect.width or 612.0), float(page.rect.height or 792.0)
+                    lns: list[dict[str, Any]] = []
+                    for blk in page.get_text("dict").get("blocks", []):
+                        if blk.get("type", 0) != 0:
+                            continue
+                        for ln in blk.get("lines", []):
+                            txt = norm_ws("".join(sp.get("text", "") for sp in ln.get("spans", [])))
+                            if not txt:
+                                continue
+                            bb = ln.get("bbox", [0, 0, 0, 0])
+                            lns.append({"xMin": float(bb[0]), "yMin": float(bb[1]), "xMax": float(bb[2]), "yMax": float(bb[3]), "text": txt})
+                    pages_lines.append({"page": pno, "width": pw, "height": ph, "lines": lns})
+            doc.close()
+        except Exception:
+            pages_lines = []
+
+    if not pages_lines:
+        pdftotext_bin = shutil.which("pdftotext")
+        if pdftotext_bin:
+            rc, xml_out, _ = run_cmd([pdftotext_bin, "-bbox-layout", str(pdf_path), "-"])
+            if rc == 0 and "<page" in xml_out:
+                root = ET.fromstring(xml_out)
+                pnum = 0
+                for elem in root.iter():
+                    if local_tag(elem.tag) != "page":
                         continue
-                    words = [
-                        {
-                            "xMin": float(we.attrib.get("xMin", "0")),
-                            "yMin": float(we.attrib.get("yMin", "0")),
-                            "xMax": float(we.attrib.get("xMax", "0")),
-                            "yMax": float(we.attrib.get("yMax", "0")),
-                            "text": (we.text or "").strip(),
-                        }
-                        for we in line_el
-                        if we.tag.split("}", 1)[-1] == "word" and (we.text or "").strip()
-                    ]
-                    if not words:
-                        continue
-                    lns.append(
-                        {
-                            "xMin": min(wd["xMin"] for wd in words),
-                            "yMin": min(wd["yMin"] for wd in words),
-                            "xMax": max(wd["xMax"] for wd in words),
-                            "yMax": max(wd["yMax"] for wd in words),
-                            "text": norm_ws(" ".join(wd["text"] for wd in words)),
-                        }
-                    )
-                pages_lines.append({"page": pnum, "width": w, "height": h, "lines": lns})
+                    pnum += 1
+                    w = float(elem.attrib.get("width", "612") or 612)
+                    h = float(elem.attrib.get("height", "792") or 792)
+                    lns = []
+                    for line_el in elem.iter():
+                        if local_tag(line_el.tag) != "line":
+                            continue
+                        words = [
+                            {
+                                "xMin": float(we.attrib.get("xMin", "0")),
+                                "yMin": float(we.attrib.get("yMin", "0")),
+                                "xMax": float(we.attrib.get("xMax", "0")),
+                                "yMax": float(we.attrib.get("yMax", "0")),
+                                "text": (we.text or "").strip(),
+                            }
+                            for we in line_el
+                            if local_tag(we.tag) == "word" and (we.text or "").strip()
+                        ]
+                        if words:
+                            lns.append(
+                                {
+                                    "xMin": min(wd["xMin"] for wd in words),
+                                    "yMin": min(wd["yMin"] for wd in words),
+                                    "xMax": max(wd["xMax"] for wd in words),
+                                    "yMax": max(wd["yMax"] for wd in words),
+                                    "text": norm_ws(" ".join(wd["text"] for wd in words)),
+                                }
+                            )
+                    pages_lines.append({"page": pnum, "width": w, "height": h, "lines": lns})
+
+    if not pages_lines and PdfReader is not None:
+        try:
+            reader = PdfReader(str(pdf_path))
+            for pno, pg in enumerate(reader.pages, start=1):
+                txt = pg.extract_text() or ""
+                lns = [{"xMin": 50.0, "yMin": 60.0 + i * 14.0, "xMax": 540.0, "yMax": 72.0 + i * 14.0, "text": norm_ws(ln)} for i, ln in enumerate(txt.splitlines()) if norm_ws(ln)]
+                pages_lines.append({"page": pno, "width": 612.0, "height": 792.0, "lines": lns})
+        except Exception:
+            pages_lines = []
 
     if not pages_lines:
         raw = pdf_path.read_bytes()
@@ -146,7 +224,6 @@ def extract_pdf_pages_ordered(pdf_path: Path) -> tuple[list[dict[str, Any]], lis
             if lns:
                 pages_lines.append({"page": idx, "width": 612.0, "height": 792.0, "lines": lns})
 
-    # Strip repeated headers/footers & sort two-column layouts cleanly
     unreadable_pages: list[int] = []
     margin_counts: dict[str, set[int]] = {}
     if len(pages_lines) >= 2:
@@ -161,22 +238,19 @@ def extract_pdf_pages_ordered(pdf_path: Path) -> tuple[list[dict[str, Any]], lis
     ordered_pages: list[dict[str, Any]] = []
     for pg in pages_lines:
         pw, ph = pg["width"] or 612.0, pg["height"] or 792.0
-        body = []
-        for ln in pg["lines"]:
-            nk = re.sub(r"\d+", "#", ln["text"].lower()).strip()
-            if (ln["yMin"] < 0.08 * ph or ln["yMax"] > 0.92 * ph) and (nk in chrome_norm or re.match(r"^\d+$", ln["text"])):
-                continue
-            body.append(ln)
-        non_ws = sum(len(re.sub(r"\s+", "", ln["text"])) for ln in body)
-        if non_ws < 25:
+        body = [
+            ln for ln in pg["lines"]
+            if not ((ln["yMin"] < 0.08 * ph or ln["yMax"] > 0.92 * ph) and (re.sub(r"\d+", "#", ln["text"].lower()).strip() in chrome_norm or re.match(r"^\d+$", ln["text"])))
+        ]
+        if sum(len(re.sub(r"\s+", "", ln["text"])) for ln in body) < 25:
             unreadable_pages.append(pg["page"])
 
         narrow = [ln for ln in body if (ln["xMax"] - ln["xMin"]) <= 0.56 * pw]
         gutter = None
-        if len(narrow) >= 6:
+        if len(narrow) >= 4:
             lcnt = sum(1 for ln in narrow if ln["xMax"] <= 0.50 * pw)
             rcnt = sum(1 for ln in narrow if ln["xMin"] >= 0.50 * pw)
-            if lcnt >= 3 and rcnt >= 3:
+            if lcnt >= 2 and rcnt >= 2:
                 gutter = 0.50 * pw
 
         body.sort(key=lambda l: (round(l["yMin"], 1), round(l["xMin"], 1)))
@@ -202,7 +276,6 @@ def extract_pdf_pages_ordered(pdf_path: Path) -> tuple[list[dict[str, Any]], lis
                 b.sort(key=lambda l: (l["_col"], round(l["yMin"], 1), round(l["xMin"], 1)))
             ordered_lns.extend(b)
 
-        # Group into paragraphs
         paras: list[str] = []
         grp: list[dict[str, Any]] = []
 
@@ -245,8 +318,7 @@ def load_glossaries(input_dir: Path, case_data: dict[str, Any]) -> list[dict[str
     seen_src: set[str] = set()
 
     def add_entry(src: str, tgt: str, aliases: list[str] | None = None, origin: str = "case_glossary") -> None:
-        src_c = norm_ws(src)
-        tgt_c = norm_ws(tgt)
+        src_c, tgt_c = norm_ws(src), norm_ws(tgt)
         if not src_c or not tgt_c or src_c.lower() in seen_src:
             return
         seen_src.add(src_c.lower())
@@ -261,14 +333,11 @@ def load_glossaries(input_dir: Path, case_data: dict[str, Any]) -> list[dict[str
             }
         )
 
-    # Check inline glossary in case.json
     for key in ("terms", "glossary"):
         if isinstance(case_data.get(key), list):
             for item in case_data[key]:
                 if isinstance(item, dict):
-                    s = item.get("source_term") or item.get("en") or item.get("source") or ""
-                    t = item.get("target_term") or item.get("zh") or item.get("target") or ""
-                    add_entry(str(s), str(t), item.get("aliases") or [])
+                    add_entry(str(item.get("source_term") or item.get("en") or item.get("source") or ""), str(item.get("target_term") or item.get("zh") or item.get("target") or ""), item.get("aliases") or [])
 
     for fname in ("terms.json", "glossary.json"):
         fpath = input_dir / fname
@@ -278,26 +347,113 @@ def load_glossaries(input_dir: Path, case_data: dict[str, Any]) -> list[dict[str
             if isinstance(items, list):
                 for item in items:
                     if isinstance(item, dict):
-                        s = item.get("source_term") or item.get("en") or item.get("source") or ""
-                        t = item.get("target_term") or item.get("zh") or item.get("target") or ""
-                        add_entry(str(s), str(t), item.get("aliases") or [])
+                        add_entry(str(item.get("source_term") or item.get("en") or item.get("source") or ""), str(item.get("target_term") or item.get("zh") or item.get("target") or ""), item.get("aliases") or [])
 
     for fname in ("terms.csv", "glossary.csv"):
         fpath = input_dir / fname
         if fpath.exists():
             with fpath.open(encoding="utf-8", newline="") as fh:
                 for row in csv.DictReader(fh):
-                    s = row.get("source_term") or row.get("en") or row.get("source") or ""
-                    t = row.get("target_term") or row.get("zh") or row.get("target") or ""
-                    add_entry(str(s), str(t))
+                    add_entry(str(row.get("source_term") or row.get("en") or row.get("source") or ""), str(row.get("target_term") or row.get("zh") or row.get("target") or ""))
     return glossary
 
 
+def extract_segments_from_json(doc_path: Path) -> list[dict[str, Any]]:
+    data = json.loads(doc_path.read_text(encoding="utf-8"))
+    segs: list[dict[str, Any]] = []
+    idx = 0
+
+    def add_seg(txt: str, sid: str = "", sec: str = "Body", btype: str = "paragraph", page: int | None = None) -> None:
+        nonlocal idx
+        clean = norm_ws(txt)
+        if not clean:
+            return
+        idx += 1
+        segs.append(
+            {
+                "segment_id": sid or f"S{idx:03d}",
+                "source_document_id": doc_path.name,
+                "page": page,
+                "section": sec,
+                "block_type": btype,
+                "source_text": clean,
+            }
+        )
+
+    if isinstance(data, dict):
+        if data.get("title"):
+            add_seg(str(data["title"]), sid=f"{doc_path.stem}-title", sec="Title", btype="title")
+        if isinstance(data.get("abstract"), str):
+            add_seg(data["abstract"], sid=f"{doc_path.stem}-abs", sec="Abstract", btype="abstract")
+        for key in ("segments", "paragraphs", "blocks", "sections", "content"):
+            items = data.get(key)
+            if not isinstance(items, list) or not items:
+                continue
+            for item in items:
+                if isinstance(item, str):
+                    add_seg(item)
+                elif isinstance(item, dict):
+                    sec = str(item.get("section") or item.get("heading") or item.get("title") or "Body")
+                    pg = item.get("page") if isinstance(item.get("page"), int) else None
+                    if isinstance(item.get("paragraphs"), list):
+                        for sp in item["paragraphs"]:
+                            if isinstance(sp, dict):
+                                add_seg(str(sp.get("source_text") or sp.get("text") or sp.get("content") or ""), sid=str(sp.get("segment_id") or sp.get("paragraph_id") or sp.get("id") or ""), sec=sec, page=pg)
+                            else:
+                                add_seg(str(sp), sec=sec, page=pg)
+                    else:
+                        add_seg(
+                            str(item.get("source_text") or item.get("text") or item.get("content") or item.get("caption") or ""),
+                            sid=str(item.get("segment_id") or item.get("paragraph_id") or item.get("id") or ""),
+                            sec=sec,
+                            btype=str(item.get("block_type") or "paragraph"),
+                            page=pg,
+                        )
+            if segs:
+                break
+    elif isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict):
+                add_seg(str(item.get("source_text") or item.get("text") or item.get("content") or ""), sid=str(item.get("segment_id") or item.get("paragraph_id") or item.get("id") or ""), sec=str(item.get("section") or "Body"))
+            elif isinstance(item, str):
+                add_seg(item)
+    return segs
+
+
+def extract_segments_from_xml(xml_path: Path) -> list[dict[str, Any]]:
+    tree = ET.parse(xml_path)
+    root = tree.getroot()
+    segs: list[dict[str, Any]] = []
+    idx = 0
+    for el in root.iter():
+        lt = local_tag(el.tag)
+        if lt in ("article-title", "p", "caption"):
+            txt = norm_ws("".join(el.itertext()))
+            if not txt:
+                continue
+            idx += 1
+            segs.append(
+                {
+                    "segment_id": el.attrib.get("id") or f"S{idx:03d}",
+                    "source_document_id": xml_path.name,
+                    "page": None,
+                    "section": "Title" if lt == "article-title" else ("Caption" if lt == "caption" else "Body"),
+                    "block_type": "title" if lt == "article-title" else ("caption" if lt == "caption" else "paragraph"),
+                    "source_text": txt,
+                }
+            )
+    return segs
+
+
 def extract_segments_from_doc(doc_path: Path) -> tuple[list[dict[str, Any]], list[int]]:
+    sfx = doc_path.suffix.lower()
+    if sfx == ".json":
+        return extract_segments_from_json(doc_path), []
+    if sfx == ".xml":
+        return extract_segments_from_xml(doc_path), []
+
     raw_pages: list[dict[str, Any]] = []
     unreadable_pages: list[int] = []
-    sfx = doc_path.suffix.lower()
-
     if sfx == ".pdf":
         raw_pages, unreadable_pages = extract_pdf_pages_ordered(doc_path)
     elif sfx == ".docx":
@@ -310,31 +466,11 @@ def extract_segments_from_doc(doc_path: Path) -> tuple[list[dict[str, Any]], lis
                         t = norm_ws("".join(el.text or "" for el in p.iter() if el.tag.endswith("}t")))
                         if t:
                             paras.append(t)
-        raw_pages = [{"page": 1, "paragraphs": paras}]
-    elif sfx == ".json":
-        data = json.loads(doc_path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("segments"), list):
-            segs = []
-            for idx, item in enumerate(data["segments"], start=1):
-                txt = norm_ws(str(item.get("source_text") or item.get("text") or ""))
-                if txt:
-                    segs.append(
-                        {
-                            "segment_id": str(item.get("segment_id") or f"S{idx:03d}"),
-                            "source_document_id": doc_path.name,
-                            "page": int(item.get("page", 1)),
-                            "section": str(item.get("section", "Body")),
-                            "block_type": str(item.get("block_type", "paragraph")),
-                            "source_text": txt,
-                        }
-                    )
-            return segs, []
-        paras = [norm_ws(str(data))]
-        raw_pages = [{"page": 1, "paragraphs": paras}]
+        raw_pages = [{"page": None, "paragraphs": paras}]
     else:
         txt = doc_path.read_text(encoding="utf-8", errors="replace")
         paras = [norm_ws(chunk) for chunk in re.split(r"\n\s*\n", txt) if norm_ws(chunk)]
-        raw_pages = [{"page": 1, "paragraphs": paras}]
+        raw_pages = [{"page": None, "paragraphs": paras}]
 
     segments: list[dict[str, Any]] = []
     cur_section = "Title / Frontmatter"
@@ -374,9 +510,7 @@ def infer_direction(case_data: dict[str, Any], task_md: str, segments: list[dict
     if re.search(r"中译英|翻译成英文|译为英文|translate\s+to\s+english|zh\s*->\s*en", task_md, re.I):
         return "zh->en"
     sample = " ".join(s["source_text"] for s in segments[:10])
-    cjk_cnt = len(CJK_RE.findall(sample))
-    lat_cnt = len(LATIN_RE.findall(sample))
-    return "zh->en" if cjk_cnt > lat_cnt else "en->zh"
+    return "zh->en" if len(CJK_RE.findall(sample)) > len(LATIN_RE.findall(sample)) else "en->zh"
 
 
 def attach_protected_tokens(segments: list[dict[str, Any]]) -> list[str]:
@@ -387,17 +521,17 @@ def attach_protected_tokens(segments: list[dict[str, Any]]) -> list[str]:
         citations = CITATION_RE.findall(txt)
         fig_refs = FIG_TAB_RE.findall(txt)
         equations = INLINE_EQ_RE.findall(txt)
-        # Strip citations from number scan so [12] isn't miscounted as standalone quantity
         txt_no_cit = CITATION_RE.sub(" ", txt)
         numbers = NUMBER_RE.findall(txt_no_cit)
-        neg_en = EN_NEG_RE.findall(txt)
-        neg_zh = ZH_NEG_RE.findall(txt)
+        units = UNIT_RE.findall(txt)
+        neg_cues = EN_NEG_RE.findall(txt) + ZH_NEG_RE.findall(txt)
         seg["protected_tokens"] = {
             "numbers": numbers,
+            "units": units,
             "citations": citations,
             "figure_table_refs": fig_refs,
             "equations": equations,
-            "negation_cues": neg_en + neg_zh,
+            "negation_cues": neg_cues,
         }
         for full, acro in ACRONYM_RE.findall(txt):
             key = f"{norm_ws(full)} ({acro})"
@@ -407,24 +541,16 @@ def attach_protected_tokens(segments: list[dict[str, Any]]) -> list[str]:
     return candidates
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Prepare Reading 03 translation workorder.")
-    parser.add_argument("--input-dir", type=Path, default=Path("/input"))
-    parser.add_argument("--case-json", type=Path, default=None)
-    parser.add_argument("--out", type=Path, default=Path("/app/work/translation_workorder.json"))
-    parser.add_argument("--md-out", type=Path, default=None)
-    args = parser.parse_args()
-
-    input_dir = args.case_json.parent if args.case_json else args.input_dir
-    case_path = args.case_json or (input_dir / "case.json")
+def prepare_workorder(input_dir: Path) -> dict[str, Any]:
+    case_path = input_dir / "case.json"
     case_data: dict[str, Any] = json.loads(case_path.read_text(encoding="utf-8")) if case_path.exists() else {}
     task_md = (input_dir / "task.md").read_text(encoding="utf-8", errors="replace") if (input_dir / "task.md").exists() else ""
 
     glossary = load_glossaries(input_dir, case_data)
-    skip_files = {"case.json", "task.md", "terms.json", "glossary.json", "terms.csv", "glossary.csv"}
+    skip_files = {"case.json", "task.md", "terms.json", "glossary.json", "terms.csv", "glossary.csv", "corpus-manifest.json"}
     docs = sorted(
-        p for p in input_dir.rglob("*")
-        if p.is_file() and p.name not in skip_files and p.suffix.lower() in {".pdf", ".docx", ".txt", ".md", ".json"}
+        p for p in iter_input_files(input_dir)
+        if p.name not in skip_files and p.suffix.lower() in {".pdf", ".docx", ".txt", ".md", ".json", ".xml"}
     )
 
     all_segments: list[dict[str, Any]] = []
@@ -435,16 +561,20 @@ def main() -> int:
         for pg in bad_pgs:
             unreadable_pages.append({"source_document_id": d.name, "page": pg})
 
-    # Re-index segment_id globally if multiple docs exist
+    # Ensure unique segment_ids across multi-doc inputs
+    seen_sids: set[str] = set()
     for idx, seg in enumerate(all_segments, start=1):
-        if len(docs) > 1:
+        if seg["segment_id"] in seen_sids:
             seg["segment_id"] = f"S{idx:03d}"
+        seen_sids.add(seg["segment_id"])
 
     direction = infer_direction(case_data, task_md, all_segments)
     candidate_terms = attach_protected_tokens(all_segments)
 
-    workorder = {
-        "case_id": case_data.get("case_id", "UNKNOWN_CASE"),
+    return {
+        "case_id": str(case_data.get("case_id") or ""),
+        "input_dir": str(input_dir),
+        "has_case_json": case_path.exists(),
         "direction": direction,
         "output_contract": case_data.get("output_contract", {}),
         "source_documents": [d.name for d in docs],
@@ -454,26 +584,41 @@ def main() -> int:
         "unreadable_pages": unreadable_pages,
     }
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(workorder, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    if args.md_out:
-        md = [
-            f"# Translation Workorder `{workorder['case_id']}` ({direction})",
-            f"- Source documents: {workorder['source_documents']}",
-            f"- Locked glossary terms: {len(glossary)} | Segments: {len(all_segments)}",
-            "",
-            "## Locked Glossary",
-        ]
-        for g in glossary:
-            md.append(f"- `{g['term_id']}`: **{g['source_term']}** -> **{g['target_term']}**")
-        md.append("\n## Segments")
-        for s in all_segments:
-            md.append(f"- **[{s['segment_id']} | p.{s['page']} | {s['section']} | {s['block_type']}]** {s['source_text']}")
-        args.md_out.parent.mkdir(parents=True, exist_ok=True)
-        args.md_out.write_text("\n".join(md) + "\n", encoding="utf-8")
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Prepare Reading 03 translation workorder (V2).")
+    parser.add_argument("--input-dir", type=Path, default=None)
+    parser.add_argument("--case-json", type=Path, default=None)
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--md-out", type=Path, default=None)
+    args = parser.parse_args()
 
-    print(json.dumps({"case_id": workorder["case_id"], "direction": direction, "segments": len(all_segments), "locked_terms": len(glossary)}, ensure_ascii=False))
+    in_dir = discover_input_dir(args.input_dir, args.case_json)
+    wdir = default_work_dir()
+    out_path = args.out or (wdir / "translation_workorder.json")
+    md_path = args.md_out or (wdir / "translation_workorder.md")
+
+    workorder = prepare_workorder(in_dir)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(workorder, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    md = [
+        f"# Translation Workorder `{workorder['case_id']}` ({workorder['direction']})",
+        f"- Input dir: `{in_dir}` | Source docs: {workorder['source_documents']}",
+        f"- Locked glossary terms: {len(workorder['glossary'])} | Segments: {len(workorder['segments'])}",
+        "",
+        "## Locked Glossary",
+    ]
+    for g in workorder["glossary"]:
+        md.append(f"- `{g['term_id']}`: **{g['source_term']}** -> **{g['target_term']}**")
+    md.append("\n## Segments")
+    for s in workorder["segments"][:120]:
+        pg_lbl = f"p.{s['page']}" if s.get("page") is not None else "no_pdf_page"
+        md.append(f"- **[{s['segment_id']} | {pg_lbl} | {s['section']} | {s['block_type']}]** {s['source_text']}")
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.write_text("\n".join(md) + "\n", encoding="utf-8")
+
+    print(json.dumps({"case_id": workorder["case_id"], "direction": workorder["direction"], "segments": len(workorder["segments"]), "locked_terms": len(workorder["glossary"])}, ensure_ascii=False))
     return 0
 
 

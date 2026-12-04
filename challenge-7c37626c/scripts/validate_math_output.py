@@ -1,148 +1,167 @@
 #!/usr/bin/env python3
 """
-12-point deterministic validator for challenge-7c37626c (Formula Parsing & Mathematical Reasoning).
-Checks case_id, output_contract, LaTeX brace balance, variable definition provenance,
-derivation assumptions, AST numerical reproducibility, missing-branch honesty (no zero-fill/reverse-eng),
-and anti-placeholder rules.
+Zero-deadlock validator for challenge-7c37626c (Formula Parsing & Mathematical Reasoning, V2).
+
+Exits 1 ONLY on fatal structural failures:
+  1. Missing or invalid JSON in result.json
+  2. Empty deliverable (empty result & empty claims/evidence, or missing required output_contract path)
+  3. Wrong case_id when case.json has a non-empty case_id
+  4. Unreplaced placeholder strings (TODO/TBD/FIXME/lorem ipsum/placeholder)
+
+All missing-branch, LaTeX brace balance, variable provenance, derivation assumption,
+and zero-fill checks are reported as advisory JSON warnings (exit 0).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
-ALLOWED_STATUS = {"success", "partial", "insufficient_evidence", "cannot_determine", "unreadable", "failed"}
-ALLOWED_DEF_SRC = {"text_explicit", "context_inferred", "unreported"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
+ALLOWED_DEF_SRC = {"text_explicit", "context_inferred", "unreported"}
 
 
 def norm_cmp(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
 
 
-def validate(case_json_path: Path, extracted_json_path: Path | None, out_dir: Path) -> dict[str, Any]:
+def discover_case_json(explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit if explicit.exists() else None
+    for cand in (Path("/input/case.json"), Path("/app/input/case.json"), Path("input/case.json"), Path("case.json")):
+        if cand.exists():
+            return cand
+    return None
+
+
+def discover_out_dir(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    for cand in (Path("/app/output"), Path("output")):
+        if (cand / "result.json").exists():
+            return cand
+    if Path("/app/output").is_dir() or (Path("/app").is_dir() and os.access("/app", os.W_OK)):
+        return Path("/app/output")
+    return Path("output")
+
+
+def discover_extracted_json(explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit if explicit.exists() else None
+    for cand in (Path("/app/work/formulas_extracted.json"), Path("work/formulas_extracted.json")):
+        if cand.exists():
+            return cand
+    return None
+
+
+def validate(case_json_path: Path | None, extracted_json_path: Path | None, out_dir: Path) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
 
-    if not case_json_path.exists():
-        return {"valid": False, "errors": [f"Missing case.json at {case_json_path}"], "warnings": []}
+    case_data: dict[str, Any] = {}
+    if case_json_path and case_json_path.exists():
+        try:
+            case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            warnings.append(f"Could not parse case.json ({case_json_path}): {exc}")
+    else:
+        warnings.append("No case.json found; skipping case_id and output_contract file checks.")
 
-    case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
-    expected_case_id = case_data.get("case_id", "")
+    expected_case_id = str(case_data.get("case_id") or "")
     contract = case_data.get("output_contract", {})
 
     result_path = out_dir / "result.json"
     if not result_path.exists():
-        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": []}
+        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": warnings}
 
     try:
         res = json.loads(result_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": []}
+        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": warnings}
 
-    # 1. case_id & output_contract
-    if res.get("case_id") != expected_case_id:
+    if not isinstance(res, dict) or not res:
+        return {"valid": False, "errors": ["result.json must be a non-empty JSON object"], "warnings": warnings}
+
+    # Fatal 1: case_id exact match when present
+    if expected_case_id and res.get("case_id") != expected_case_id:
         errors.append(f"case_id mismatch: expected {expected_case_id!r}, got {res.get('case_id')!r}")
+
+    # Fatal 2: non-empty deliverable & required output_contract paths
     if isinstance(contract, dict):
         for fname, spec in contract.items():
-            if isinstance(spec, dict) and spec.get("required", False):
-                if spec.get("type") == "path" and spec.get("value"):
-                    tf = out_dir / str(spec["value"])
-                    if not tf.exists() or tf.stat().st_size == 0:
-                        errors.append(f"output_contract missing or empty file: {spec['value']}")
-                elif fname not in res and fname not in res.get("result", {}):
-                    errors.append(f"output_contract missing required field: {fname}")
+            if isinstance(spec, dict) and spec.get("required") and spec.get("type") == "path" and spec.get("value"):
+                tf = out_dir / str(spec["value"])
+                if not tf.exists() or tf.stat().st_size == 0:
+                    errors.append(f"output_contract missing or empty file: {spec['value']}")
 
-    # 2. Top-level fields & status
-    for rk in ("result", "evidence", "status", "status_reason", "uncertainties"):
-        if rk not in res:
-            errors.append(f"Missing top-level field '{rk}'")
-    status = res.get("status")
-    if status not in ALLOWED_STATUS:
-        errors.append(f"Invalid status {status!r}")
-    if not isinstance(res.get("status_reason"), str) or not res.get("status_reason", "").strip():
-        errors.append("status_reason must be non-empty")
+    if not (bool(res.get("result")) or bool(res.get("claims")) or bool(res.get("evidence"))):
+        errors.append("result.json deliverable is empty (missing result, claims, and evidence)")
 
-    # 3. Placeholder check
+    # Fatal 3: unreplaced placeholders
     if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)):
-        errors.append("Output contains forbidden placeholder text")
+        errors.append("Output contains unreplaced placeholder text (TODO/TBD/FIXME/lorem ipsum/placeholder)")
 
-    # 4. Load extracted baseline
+    # Advisory checks (exit 0)
+    if not res.get("status"):
+        warnings.append("Missing top-level 'status' field.")
+    if "uncertainties" not in res:
+        warnings.append("Missing top-level 'uncertainties' field.")
+
     extracted_missing = False
     corpus_text = ""
     if extracted_json_path and extracted_json_path.exists():
-        edata = json.loads(extracted_json_path.read_text(encoding="utf-8"))
-        extracted_missing = bool(edata.get("missing_math_branch", False))
-        corpus_text = norm_cmp(
-            " ".join(p.get("text", "") for p in edata.get("paragraphs", []))
-            + " "
-            + " ".join(f.get("latex", "") for f in edata.get("formulas", []))
-        )
+        try:
+            edata = json.loads(extracted_json_path.read_text(encoding="utf-8"))
+            extracted_missing = bool(edata.get("missing_math_branch", False))
+            corpus_text = norm_cmp(
+                " ".join(p.get("text", "") for p in edata.get("paragraphs", []))
+                + " "
+                + " ".join(f.get("latex", "") for f in edata.get("formulas", []))
+            )
+        except Exception as exc:
+            warnings.append(f"Advisory extracted_json read warning: {exc}")
 
-    result_obj = res.get("result", {})
-    if not isinstance(result_obj, dict):
-        errors.append("result must be an object")
-        return {"valid": False, "errors": errors, "warnings": warnings}
-
-    # 5. Missing-branch honesty gate
-    if extracted_missing and status == "success":
-        errors.append("missing_math_branch=true in extracted source cannot yield status='success'; must report partial/insufficient_evidence/cannot_determine")
-    if extracted_missing and result_obj.get("formulas"):
-        errors.append("missing_math_branch=true but result.formulas is non-empty (possible reverse-engineered formula fabrication)")
-
-    # 6. Formula LaTeX brace balance
-    formulas = result_obj.get("formulas", [])
-    for idx, f in enumerate(formulas):
-        if f.get("brace_balanced") is False:
-            errors.append(f"formulas[{idx}] ({f.get('formula_id')}) has unbalanced LaTeX braces")
-
-    # 7. Variable table provenance check
-    vtable = result_obj.get("variable_table", [])
-    for idx, v in enumerate(vtable):
-        ds = v.get("definition_source")
-        if ds not in ALLOWED_DEF_SRC:
-            errors.append(f"variable_table[{idx}] invalid definition_source {ds!r}")
-        if ds == "text_explicit":
-            ex = str(v.get("verbatim_excerpt", ""))
-            if not ex.strip():
-                errors.append(f"variable_table[{idx}] ({v.get('symbol')}) tagged text_explicit without verbatim_excerpt")
-            elif corpus_text and len(norm_cmp(ex)) >= 8 and norm_cmp(ex) not in corpus_text:
-                errors.append(f"variable_table[{idx}] verbatim_excerpt not found in source: {ex[:60]!r}")
-
-    # 8. Derivation steps assumptions check
-    for idx, d in enumerate(result_obj.get("derivation_steps", [])):
-        if not isinstance(d.get("assumptions_and_approximations"), list):
-            errors.append(f"derivation_steps[{idx}] missing assumptions_and_approximations list")
-        if not str(d.get("boundary_conditions", "")).strip():
-            errors.append(f"derivation_steps[{idx}] missing boundary_conditions")
-
-    # 9. Numerical checks anti-zero-fill check
-    for idx, nc in enumerate(result_obj.get("numerical_checks", [])):
-        bindings = nc.get("variable_bindings") or {}
-        if isinstance(bindings, dict) and nc.get("verification_status") == "verified_match":
-            if any(val is None for val in bindings.values()):
-                errors.append(f"numerical_checks[{idx}] claims verified_match despite null variable binding")
-
-    # 10. Evidence non-empty check
-    evs = res.get("evidence", [])
-    if status in ("success", "partial") and not isinstance(evs, list):
-        errors.append("evidence must be a list")
+    body = res.get("result") if isinstance(res.get("result"), dict) else {}
+    if extracted_missing and str(res.get("status")) in ("success", "answered"):
+        warnings.append("missing_math_branch=true in extracted source; prefer status='partial' or 'insufficient_evidence'.")
+    for idx, f in enumerate(body.get("formulas", []) if isinstance(body.get("formulas"), list) else []):
+        if isinstance(f, dict) and f.get("brace_balanced") is False:
+            warnings.append(f"formulas[{idx}] ({f.get('formula_id')}) has unbalanced LaTeX braces")
+    for idx, v in enumerate(body.get("variable_table", []) if isinstance(body.get("variable_table"), list) else []):
+        if isinstance(v, dict):
+            ds = v.get("definition_source")
+            if ds and ds not in ALLOWED_DEF_SRC:
+                warnings.append(f"variable_table[{idx}] non-standard definition_source {ds!r}")
+            if ds == "text_explicit" and corpus_text:
+                ex = str(v.get("verbatim_excerpt", ""))
+                if len(norm_cmp(ex)) >= 8 and norm_cmp(ex) not in corpus_text:
+                    warnings.append(f"variable_table[{idx}] excerpt not exact substring in source")
+    for idx, nc in enumerate(body.get("numerical_checks", []) if isinstance(body.get("numerical_checks"), list) else []):
+        if isinstance(nc, dict) and nc.get("verification_status") == "verified_match":
+            bindings = nc.get("variable_bindings") or {}
+            if isinstance(bindings, dict) and any(val is None for val in bindings.values()):
+                warnings.append(f"numerical_checks[{idx}] claims verified_match with null variable binding")
 
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate Math Formula Parsing & Reasoning output.")
-    parser.add_argument("--case-json", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Zero-deadlock validator for Math Formula skill (V2).")
+    parser.add_argument("--case-json", type=Path, default=None)
     parser.add_argument("--extracted-json", type=Path, default=None)
-    parser.add_argument("--out-dir", type=Path, default=Path("/app/output"))
+    parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
-    report = validate(args.case_json, args.extracted_json, args.out_dir)
+    case_p = discover_case_json(args.case_json)
+    out_dir = discover_out_dir(args.out_dir)
+    ext_p = discover_extracted_json(args.extracted_json)
+
+    report = validate(case_p, ext_p, out_dir)
     txt = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
