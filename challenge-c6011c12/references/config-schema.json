@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scientific Series Style & Asset Unifier Configuration (G01)",
+  "type": "object",
+  "properties": {
+    "render_png": {
+      "type": "boolean",
+      "default": true,
+      "description": "Render companion PNG previews alongside unified SVGs using available tools (rsvg-convert / cairosvg / inkscape)."
+    },
+    "strict_node_preservation": {
+      "type": "boolean",
+      "default": true,
+      "description": "Guarantee 1:1 preservation of scientific nodes, connectors/arrows, orientation, and text labels."
+    },
+    "enforce_terms_csv": {
+      "type": "boolean",
+      "default": true,
+      "description": "Apply case terms.csv standardized terminology replacements across figure text elements."
+    },
+    "embed_assets_inline": {
+      "type": "boolean",
+      "default": true,
+      "description": "Embed SVG icon assets referenced by assets_map.json cleanly into target stage containers with unified styling."
+    },
+    "fallback_palette": {
+      "type": "array",
+      "items": {"type": "string"},
+      "default": ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9"],
+      "description": "Okabe-Ito colorblind-safe fallback palette used only when input style.json omits palette colors."
+    }
+  },
+  "additionalProperties": false
+}

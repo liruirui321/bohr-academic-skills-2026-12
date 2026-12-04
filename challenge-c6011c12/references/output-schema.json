@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "G01 Series Unification Output Contract (/app/output/result.json)",
+  "type": "object",
+  "required": ["case_id", "status", "unified_figures", "style_config", "audit"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "status": {"type": "string", "enum": ["completed", "partial", "failed"]},
+    "unified_figures": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["source_file", "svg_path", "node_count_before", "node_count_after"],
+        "properties": {
+          "source_file": {"type": "string"},
+          "svg_path": {"type": "string"},
+          "png_path": {"type": ["string", "null"]},
+          "node_count_before": {"type": "integer", "minimum": 0},
+          "node_count_after": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "style_config": {"type": "string"},
+    "asset_mapping": {"type": ["string", "null"]},
+    "audit": {
+      "type": "object",
+      "required": ["passed", "checks_run", "errors"]
+    }
+  },
+  "additionalProperties": true
+}

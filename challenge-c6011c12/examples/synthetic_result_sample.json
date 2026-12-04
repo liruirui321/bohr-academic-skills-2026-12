@@ -1,0 +1,39 @@
+{
+  "synthetic_example": true,
+  "case_id": "SYN-G01-03",
+  "status": "completed",
+  "unified_figures": [
+    {
+      "source_file": "series_a.svg",
+      "svg_path": "series_a.svg",
+      "png_path": "series_a.png",
+      "orientation": "landscape",
+      "node_count_before": 6,
+      "node_count_after": 6,
+      "connector_count_before": 2,
+      "connector_count_after": 2,
+      "embedded_asset_ids": ["sample_tube", "incubator"],
+      "terms_replaced": 0
+    },
+    {
+      "source_file": "series_b.svg",
+      "svg_path": "series_b.svg",
+      "png_path": "series_b.png",
+      "orientation": "landscape",
+      "node_count_before": 6,
+      "node_count_after": 6,
+      "connector_count_before": 2,
+      "connector_count_after": 2,
+      "embedded_asset_ids": ["plate_reader"],
+      "terms_replaced": 0
+    }
+  ],
+  "style_config": "unified_style_config.json",
+  "asset_mapping": "asset_mapping.json",
+  "renderers_used": ["rsvg-convert"],
+  "audit": {
+    "passed": true,
+    "checks_run": 10,
+    "errors": []
+  }
+}
