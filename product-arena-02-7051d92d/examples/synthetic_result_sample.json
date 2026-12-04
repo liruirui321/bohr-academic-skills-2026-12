@@ -1,0 +1,33 @@
+{
+  "synthetic_example": true,
+  "case_id": "SYN-W02-001",
+  "deliverable": {
+    "format": "markdown",
+    "file_path": "polished_manuscript.md",
+    "text": "RNA sequencing (RNA-seq) has been widely applied to profile transcriptomes (n = 30; P = 0.015) \\cite{lee2024}. These preliminary findings may suggest an association, although not all subgroups responded. [LOCKED] All samples were stored at -80 °C."
+  },
+  "glossary": [
+    {"canonical_term": "RNA-seq", "acronym": "RNA-seq", "variants_replaced": ["RNAseq", "RNA-Seq"]}
+  ],
+  "preserved_facts": {
+    "numbers_and_units": ["n = 30", "P = 0.015", "-80 °C"],
+    "citations": ["\\cite{lee2024}"],
+    "latex_macros": ["\\cite{lee2024}"]
+  },
+  "evidence_map": [
+    {"material_id": "materials/draft.md", "locator": "full_manuscript", "supports": "Polished text preserves every protected invariant."}
+  ],
+  "change_log": [
+    {
+      "sentence_id": "S001",
+      "original": "With the rapid development of RNAseq, it have been widely used (n = 30; P = 0.015) \\cite{lee2024}.",
+      "revised": "RNA sequencing (RNA-seq) has been widely applied to profile transcriptomes (n = 30; P = 0.015) \\cite{lee2024}.",
+      "edit_type": "chinglish_fix",
+      "reason": "Removed Chinglish opener, fixed subject-verb agreement, expanded acronym on first use, and unified RNA-seq term.",
+      "strength_preserved": true,
+      "human_review_needed": false
+    }
+  ],
+  "status": {"code": "success", "reason": "Minimal-edit polish verified with strength and term consistency."},
+  "uncertainties": []
+}

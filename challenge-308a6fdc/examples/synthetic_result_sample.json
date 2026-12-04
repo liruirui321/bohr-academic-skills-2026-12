@@ -1,0 +1,50 @@
+{
+  "synthetic_example": true,
+  "case_id": "SYN-W01-001",
+  "deliverable": {
+    "format": "markdown",
+    "file_path": "manuscript.md",
+    "text": "## Methods\nThis observational cohort included n = 64 participants (mean age 54.2 years). Baseline covariates were summarized in Table 1.\n\n## Results\nThe overall recovery rate reached 78.1% (P = 0.012), consistent with prior observational trends (Chen et al., 2023).\n\n## Declarations\nData availability and ethics approval numbers were not supplied in the source package and require author confirmation.",
+    "sections_present": ["Methods", "Results", "Declarations"],
+    "missing_sections_or_fields": ["ethics_approval_number"]
+  },
+  "preserved_facts": {
+    "numbers_and_units": ["n = 64", "54.2 years", "78.1%", "P = 0.012"],
+    "citations_verified": ["(Chen et al., 2023)"],
+    "figure_table_labels": ["Table 1"],
+    "locked_spans_preserved": true
+  },
+  "evidence_map": [
+    {
+      "claim_id": "CL-01",
+      "claim_excerpt": "observational cohort included n = 64 participants (mean age 54.2 years)",
+      "material_id": "materials/lab_notes.md",
+      "locator": "materials/lab_notes.md#B01",
+      "citation_keys": [],
+      "support_status": "verified"
+    },
+    {
+      "claim_id": "CL-02",
+      "claim_excerpt": "recovery rate reached 78.1% (P = 0.012), consistent with prior observational trends (Chen et al., 2023)",
+      "material_id": "materials/refs.bib",
+      "locator": "chen2023cohort",
+      "citation_keys": ["chen2023cohort"],
+      "support_status": "verified"
+    }
+  ],
+  "change_log": [
+    {
+      "location": "Declarations",
+      "action": "flagged_missing_field",
+      "reason": "Ethics approval ID absent from source materials; marked for author input instead of inventing.",
+      "requires_human_review": true
+    }
+  ],
+  "status": {
+    "code": "partial",
+    "reason": "Grounded Methods and Results generated; missing ethics_approval_number flagged for author confirmation."
+  },
+  "uncertainties": [
+    "Ethics approval number not provided in input materials."
+  ]
+}

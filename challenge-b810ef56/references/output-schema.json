@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Evidence-Driven Academic Writing Output Contract (challenge-b810ef56)",
+  "type": "object",
+  "required": ["case_id", "deliverable", "claim_list", "evidence_table", "preserved_facts", "evidence_map", "change_log", "status", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "deliverable": {
+      "type": "object",
+      "required": ["format", "text"],
+      "properties": {
+        "format": {"type": "string"},
+        "file_path": {"type": "string"},
+        "text": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": true
+    },
+    "claim_list": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claim_id", "claim_text", "strength_grade"],
+        "properties": {
+          "claim_id": {"type": "string"},
+          "claim_text": {"type": "string"},
+          "strength_grade": {"type": "string", "enum": ["High", "Moderate", "Low", "Very Low"]},
+          "uncertainty_note": {"type": "string"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "evidence_table": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claim_id", "source_id", "locator", "verbatim_excerpt", "study_design", "support_relation", "strength_grade", "rationale"],
+        "properties": {
+          "claim_id": {"type": "string"},
+          "source_id": {"type": "string"},
+          "locator": {"type": "string"},
+          "verbatim_excerpt": {"type": "string"},
+          "study_design": {"type": "string"},
+          "sample_size": {"type": "string"},
+          "support_relation": {"type": "string", "enum": ["supports", "partial", "contradicts", "indirect"]},
+          "strength_grade": {"type": "string", "enum": ["High", "Moderate", "Low", "Very Low"]},
+          "secondary_citation": {"type": "boolean"},
+          "rationale": {"type": "string"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "preserved_facts": {"type": "object"},
+    "evidence_map": {"type": "array"},
+    "change_log": {"type": "array"},
+    "status": {
+      "type": "object",
+      "required": ["code", "reason"],
+      "properties": {
+        "code": {"type": "string", "enum": ["success", "partial", "unable_to_determine", "refused", "failed"]},
+        "reason": {"type": "string"}
+      }
+    },
+    "uncertainties": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

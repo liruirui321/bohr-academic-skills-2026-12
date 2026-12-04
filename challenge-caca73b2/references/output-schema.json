@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Results & Discussion Output Contract (challenge-caca73b2)",
+  "type": "object",
+  "required": ["case_id", "deliverable", "results_section", "discussion_section", "preserved_facts", "evidence_map", "change_log", "status", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "deliverable": {
+      "type": "object",
+      "required": ["format", "text"],
+      "properties": {
+        "format": {"type": "string"},
+        "file_path": {"type": "string"},
+        "text": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": true
+    },
+    "results_section": {"type": "string", "minLength": 1},
+    "discussion_section": {"type": "string", "minLength": 1},
+    "preserved_facts": {"type": "object"},
+    "evidence_map": {"type": "array"},
+    "change_log": {"type": "array"},
+    "status": {
+      "type": "object",
+      "required": ["code", "reason"],
+      "properties": {
+        "code": {"type": "string", "enum": ["success", "partial", "unable_to_determine", "refused", "failed"]},
+        "reason": {"type": "string"}
+      }
+    },
+    "uncertainties": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

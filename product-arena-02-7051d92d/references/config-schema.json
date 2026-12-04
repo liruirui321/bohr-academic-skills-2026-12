@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Language Polishing Configuration (product-arena-02-7051d92d)",
+  "type": "object",
+  "properties": {
+    "target_genre": {
+      "type": "string",
+      "enum": ["auto", "journal_article", "thesis", "grant_proposal", "rebuttal", "abstract"],
+      "default": "auto"
+    },
+    "edit_strategy": {
+      "type": "string",
+      "enum": ["minimal_edit", "moderate_flow"],
+      "default": "minimal_edit"
+    },
+    "enforce_strength_conservation": {
+      "type": "boolean",
+      "default": true
+    },
+    "enforce_glossary_consistency": {
+      "type": "boolean",
+      "default": true
+    }
+  },
+  "additionalProperties": false
+}

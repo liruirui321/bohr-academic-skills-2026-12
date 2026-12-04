@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Results & Discussion Writing Configuration (challenge-caca73b2)",
+  "type": "object",
+  "properties": {
+    "strict_section_separation": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enforce no mechanism speculation or literature comparison inside Results."
+    },
+    "require_null_result_survival": {
+      "type": "boolean",
+      "default": true,
+      "description": "Ensure P >= 0.05 / null comparisons from input data are explicitly reported."
+    },
+    "enforce_error_bar_disclosure": {
+      "type": "boolean",
+      "default": true,
+      "description": "Flag unspecified error bars rather than guessing SD vs SEM."
+    }
+  },
+  "additionalProperties": false
+}

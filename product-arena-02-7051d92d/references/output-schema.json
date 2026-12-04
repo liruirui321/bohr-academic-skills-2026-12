@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Language Polishing Output Contract (product-arena-02-7051d92d)",
+  "type": "object",
+  "required": ["case_id", "deliverable", "glossary", "preserved_facts", "evidence_map", "change_log", "status", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "deliverable": {
+      "type": "object",
+      "required": ["format", "text"],
+      "properties": {
+        "format": {"type": "string"},
+        "file_path": {"type": "string"},
+        "text": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": true
+    },
+    "glossary": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["canonical_term", "variants_replaced"],
+        "properties": {
+          "canonical_term": {"type": "string"},
+          "zh_term": {"type": "string"},
+          "acronym": {"type": "string"},
+          "variants_replaced": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": true
+      }
+    },
+    "preserved_facts": {"type": "object"},
+    "evidence_map": {"type": "array"},
+    "change_log": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sentence_id", "original", "revised", "edit_type", "reason", "strength_preserved"],
+        "properties": {
+          "sentence_id": {"type": "string"},
+          "original": {"type": "string"},
+          "revised": {"type": "string"},
+          "edit_type": {
+            "type": "string",
+            "enum": ["grammar", "syntax", "terminology", "register_and_style", "chinglish_fix", "punctuation", "keep_as_is"]
+          },
+          "reason": {"type": "string"},
+          "strength_preserved": {"type": "boolean"},
+          "human_review_needed": {"type": "boolean"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": ["code", "reason"],
+      "properties": {
+        "code": {"type": "string", "enum": ["success", "partial", "unable_to_determine", "refused", "failed"]},
+        "reason": {"type": "string"}
+      }
+    },
+    "uncertainties": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

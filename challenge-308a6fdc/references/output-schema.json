@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Paper Writing Output Contract (challenge-308a6fdc)",
+  "type": "object",
+  "required": ["case_id", "deliverable", "preserved_facts", "evidence_map", "change_log", "status", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "deliverable": {
+      "type": "object",
+      "required": ["format", "text"],
+      "properties": {
+        "format": {"type": "string", "enum": ["markdown", "latex", "plain_text", "structured_json"]},
+        "file_path": {"type": "string"},
+        "text": {"type": "string", "minLength": 1},
+        "sections_present": {"type": "array", "items": {"type": "string"}},
+        "missing_sections_or_fields": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "preserved_facts": {
+      "type": "object",
+      "required": ["numbers_and_units", "citations_verified", "locked_spans_preserved"],
+      "properties": {
+        "numbers_and_units": {"type": "array", "items": {"type": "string"}},
+        "citations_verified": {"type": "array", "items": {"type": "string"}},
+        "figure_table_labels": {"type": "array", "items": {"type": "string"}},
+        "locked_spans_preserved": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "evidence_map": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claim_id", "claim_excerpt", "material_id", "locator", "support_status"],
+        "properties": {
+          "claim_id": {"type": "string"},
+          "claim_excerpt": {"type": "string"},
+          "material_id": {"type": "string"},
+          "locator": {"type": "string"},
+          "citation_keys": {"type": "array", "items": {"type": "string"}},
+          "support_status": {"type": "string", "enum": ["verified", "partial", "conflict", "missing_source"]}
+        },
+        "additionalProperties": true
+      }
+    },
+    "change_log": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["location", "action", "reason"],
+        "properties": {
+          "location": {"type": "string"},
+          "action": {"type": "string"},
+          "reason": {"type": "string"},
+          "requires_human_review": {"type": "boolean"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": ["code", "reason"],
+      "properties": {
+        "code": {"type": "string", "enum": ["success", "partial", "unable_to_determine", "refused", "failed"]},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  },
+  "additionalProperties": true
+}

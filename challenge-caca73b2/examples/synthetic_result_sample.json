@@ -1,0 +1,16 @@
+{
+  "synthetic_example": true,
+  "case_id": "SYN-W10-001",
+  "deliverable": {
+    "format": "markdown",
+    "file_path": "results_and_discussion.md",
+    "text": "## Results\n\nIn the high-dose group (n = 24), concentration rose from 10.0 to 15.0 mg/L (P = 0.008; Fig. 1A, mean ± SD). In contrast, the low-dose group (n = 24) showed no significant difference (P = 0.21).\n\n## Discussion\n\nThe high-dose response aligns with prior cohort reports (10.1000/syn.rd), whereas the null low-dose finding may reflect threshold kinetics. Limitations include the single-center retrospective design (n = 48) and missing 24 h follow-up in 3 samples."
+  },
+  "results_section": "In the high-dose group (n = 24), concentration rose from 10.0 to 15.0 mg/L (P = 0.008; Fig. 1A, mean ± SD). In contrast, the low-dose group (n = 24) showed no significant difference (P = 0.21).",
+  "discussion_section": "The high-dose response aligns with prior cohort reports (10.1000/syn.rd), whereas the null low-dose finding may reflect threshold kinetics. Limitations include the single-center retrospective design (n = 48) and missing 24 h follow-up in 3 samples.",
+  "preserved_facts": {"figure_table_labels": ["Fig. 1A"], "error_bar_types": ["SD"], "dois_referenced": ["10.1000/syn.rd"]},
+  "evidence_map": [{"claim_id": "RD-01", "material_id": "materials/notes.md", "locator": "Fig. 1A", "support_status": "verified"}],
+  "change_log": [{"location": "Results/Discussion", "action": "separated_sections", "reason": "Kept observed values in Results and literature/limitations in Discussion."}],
+  "status": {"code": "success", "reason": "Verified R&D sections cleanly separated and grounded."},
+  "uncertainties": []
+}

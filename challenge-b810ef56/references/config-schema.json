@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Evidence-Driven Academic Writing Configuration (challenge-b810ef56)",
+  "type": "object",
+  "properties": {
+    "grading_scheme": {
+      "type": "string",
+      "enum": ["4-tier-grade", "high-mod-low-verylow"],
+      "default": "high-mod-low-verylow"
+    },
+    "strict_verbatim_excerpt": {
+      "type": "boolean",
+      "default": true,
+      "description": "Require every evidence_table verbatim_excerpt to match source corpus substring."
+    },
+    "enforce_epistemic_calibration": {
+      "type": "boolean",
+      "default": true,
+      "description": "Block causal/consensus overstatement when backing evidence is Low/Very Low or observational."
+    },
+    "flag_abstract_only": {
+      "type": "boolean",
+      "default": true
+    }
+  },
+  "additionalProperties": false
+}

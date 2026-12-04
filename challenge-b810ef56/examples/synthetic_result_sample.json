@@ -1,0 +1,56 @@
+{
+  "synthetic_example": true,
+  "case_id": "SYN-W05-001",
+  "deliverable": {
+    "format": "markdown",
+    "file_path": "evidence_report.md",
+    "text": "Preliminary observational evidence from a small cohort (n = 42; 10.1000/syn.a) suggests an association between biomarker X and response rate (68.0%, P = 0.04). However, a larger randomized trial (n = 110; 10.1000/syn.b) found no statistically significant difference (P = 0.31), indicating that current evidence remains mixed and does not establish causation."
+  },
+  "claim_list": [
+    {
+      "claim_id": "C01",
+      "claim_text": "Biomarker X was associated with a 68.0% response rate in a small observational cohort (n = 42).",
+      "strength_grade": "Low",
+      "uncertainty_note": "Observational single-cohort design with small sample size."
+    },
+    {
+      "claim_id": "C02",
+      "claim_text": "Conflicting trial evidence (n = 110) showed no statistically significant difference (P = 0.31).",
+      "strength_grade": "Moderate",
+      "uncertainty_note": "Direct conflict with C01 observational cohort."
+    }
+  ],
+  "evidence_table": [
+    {
+      "claim_id": "C01",
+      "source_id": "materials/paper_a.md",
+      "locator": "materials/paper_a.md#P01",
+      "verbatim_excerpt": "In this retrospective observational cohort (n = 42), biomarker X was associated with a 68.0% response rate (P = 0.04).",
+      "study_design": "observational_cohort",
+      "sample_size": "42",
+      "support_relation": "supports",
+      "strength_grade": "Low",
+      "secondary_citation": false,
+      "rationale": "Retrospective small observational cohort supports association only, not causation."
+    },
+    {
+      "claim_id": "C02",
+      "source_id": "materials/paper_b.md",
+      "locator": "materials/paper_b.md#P01",
+      "verbatim_excerpt": "In our randomized controlled trial (n = 110), biomarker X showed no statistically significant difference (P = 0.31).",
+      "study_design": "primary_rct",
+      "sample_size": "110",
+      "support_relation": "contradicts",
+      "strength_grade": "Moderate",
+      "secondary_citation": false,
+      "rationale": "Larger RCT contradicts observational positive association."
+    }
+  ],
+  "preserved_facts": {"dois_referenced": ["10.1000/syn.a", "10.1000/syn.b"]},
+  "evidence_map": [
+    {"claim_id": "C01", "material_id": "materials/paper_a.md", "locator": "materials/paper_a.md#P01", "verbatim_excerpt": "In this retrospective observational cohort (n = 42), biomarker X was associated with a 68.0% response rate (P = 0.04)."}
+  ],
+  "change_log": [{"location": "Paragraph 1", "action": "calibrated_strength_and_conflict", "reason": "Bounded observational association and contrasted RCT null finding."}],
+  "status": {"code": "success", "reason": "All claims grounded verbatim with calibrated strength and conflict disclosure."},
+  "uncertainties": ["Study A (observational, n=42) and Study B (RCT, n=110) show conflicting outcomes."]
+}

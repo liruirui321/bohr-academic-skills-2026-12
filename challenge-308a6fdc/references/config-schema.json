@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Paper Writing Configuration (challenge-308a6fdc)",
+  "type": "object",
+  "properties": {
+    "language": {
+      "type": "string",
+      "enum": ["auto", "zh", "en", "bilingual"],
+      "default": "auto",
+      "description": "Target manuscript language; 'auto' detects from task.md and input materials."
+    },
+    "citation_style": {
+      "type": "string",
+      "enum": ["auto", "numeric", "author-year", "bibtex"],
+      "default": "auto",
+      "description": "Citation format preserved or normalized across manuscript."
+    },
+    "strict_fact_grounding": {
+      "type": "boolean",
+      "default": true,
+      "description": "Reject ungrounded numbers, units, sample sizes, and fabricated DOIs."
+    },
+    "require_declaration_audit": {
+      "type": "boolean",
+      "default": true,
+      "description": "Audit Data Availability, Ethics, Funding, and Competing Interests sections."
+    },
+    "locked_markers": {
+      "type": "array",
+      "items": {"type": "string"},
+      "default": ["[LOCKED]", "[READ-ONLY]", "【锁定】", "只读"]
+    }
+  },
+  "additionalProperties": false
+}
