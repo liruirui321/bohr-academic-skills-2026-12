@@ -1,19 +1,29 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Research KB QA Verifier Configuration",
+  "title": "Research KB QA Verifier Configuration (v2.0.0)",
   "type": "object",
   "properties": {
     "chunk_size_lines": {
       "type": "integer",
       "minimum": 5,
       "maximum": 200,
-      "default": 25
+      "default": 24
     },
     "top_k_passages_per_question": {
       "type": "integer",
       "minimum": 1,
       "maximum": 20,
       "default": 5
+    },
+    "cjk_bigram_and_unigram_tokenization": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    },
+    "enable_version_numeric_and_claim_diff": {
+      "type": "boolean",
+      "const": true,
+      "default": true
     },
     "require_sha256_on_inventory": {
       "type": "boolean",

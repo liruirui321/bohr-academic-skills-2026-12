@@ -5,10 +5,11 @@
     "two_group_parametric_equal_var": {"test": "students_t_test", "effect_size": "hedges_g"},
     "two_group_parametric_unequal_var": {"test": "welchs_t_test", "effect_size": "hedges_g"},
     "two_group_nonparametric": {"test": "mann_whitney_u", "effect_size": "rank_biserial_r"},
-    "multi_group_parametric": {"test": "one_way_anova", "effect_size": "eta_squared"},
-    "multi_group_nonparametric": {"test": "kruskal_wallis_h", "effect_size": "epsilon_squared"},
+    "multi_group_parametric": {"test": "one_way_anova", "effect_size": "eta_squared", "post_hoc": "welchs_t_test_holm"},
+    "multi_group_nonparametric": {"test": "kruskal_wallis_h", "effect_size": "epsilon_squared", "post_hoc": "mann_whitney_u_holm"},
     "correlation_parametric": {"test": "pearson_r", "effect_size": "r_squared"},
-    "correlation_nonparametric": {"test": "spearman_rho", "effect_size": "spearman_rho"}
+    "correlation_nonparametric": {"test": "spearman_rho", "effect_size": "spearman_rho"},
+    "categorical_independence": {"test": "chi_square_independence", "effect_size": "cramers_v"}
   },
   "forbidden_overclaims": [
     "proves efficacy",

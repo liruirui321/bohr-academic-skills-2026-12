@@ -1,5 +1,5 @@
 {
-  "taxonomy_version": "1.0.0",
+  "taxonomy_version": "2.0.0",
   "answer_statuses": [
     "supported",
     "partially_supported",
@@ -20,6 +20,7 @@
     "version_conflict",
     "conflicting_sources",
     "unreadable_or_restricted_file",
+    "needs_ocr_scanned_pdf",
     "duplicate_alias_ambiguity",
     "local_kb_boundary"
   ]

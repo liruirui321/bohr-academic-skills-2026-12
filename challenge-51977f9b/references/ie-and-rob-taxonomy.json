@@ -1,5 +1,5 @@
 {
-  "taxonomy_version": "1.0.0",
+  "taxonomy_version": "2.0.0",
   "exclusion_reason_codes": [
     {"code": "E_OUT_OF_POPULATION_OR_DOMAIN", "label_zh": "研究对象或领域不符纳入标准", "stage": "both"},
     {"code": "E_WRONG_INTERVENTION_OR_METHOD", "label_zh": "干预/方法不属于目标范围", "stage": "both"},
@@ -11,12 +11,19 @@
     {"code": "E_DUPLICATE_RECORD", "label_zh": "与已纳入记录重复（同 DOI/PMID/题录）", "stage": "title_abstract"}
   ],
   "quality_dimensions": [
-    "selection_and_sampling",
-    "measurement_and_protocol_rigor",
-    "confounding_or_baseline_control",
-    "reporting_and_data_completeness"
+    "selection_bias",
+    "measurement_validity",
+    "confounding_control",
+    "reporting_completeness"
   ],
+  "legacy_dimension_aliases": {
+    "selection_and_sampling": "selection_bias",
+    "measurement_and_protocol_rigor": "measurement_validity",
+    "confounding_or_baseline_control": "confounding_control",
+    "reporting_and_data_completeness": "reporting_completeness"
+  },
   "quality_ratings": ["low_risk", "moderate_concern", "high_risk", "unclear"],
+  "outcome_directions": ["positive", "negative", "null", "mixed", "unclear"],
   "uncertainty_codes": [
     "screening_disagreement",
     "unavailable_fulltext",

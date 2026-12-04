@@ -1,77 +1,107 @@
 ---
 name: statistical-analysis-interpreter
-version: 1.0.0
+version: 2.0.0
 description: >-
-  Reproducible assumption-checked statistical analysis and interpretation skill (challenge-c0e1e220).
-  Profiles CSV/TSV/JSON/SQLite tables and data dictionaries, audits missingness, sentinels,
-  duplicates, zero-variance columns, and unit semantics before computation, runs normality and
-  Brown-Forsythe/Levene variance checks to route between parametric and non-parametric tests
-  (Welch t, Mann-Whitney U, ANOVA, Kruskal-Wallis, Pearson/Spearman), applies Holm/BH-FDR
-  multiple-comparison correction, computes matched effect sizes with 95% CIs, and guards
-  against p-value overclaims and numeric parity drift.
+  Bilingual (CN+EN) assumption-checked statistical analysis and interpretation skill (challenge-c0e1e220).
+  Auto-discovers CSV/TSV/JSON/SQLite tables and data dictionaries, audits units, sentinels (-999/NA/ND/<LOD),
+  exact duplicates, IQR outliers, and zero-variance columns, runs exact pure-stdlib betainc/t/F/chi2 p-values
+  and t_crit 95% CIs, routes 2-group, k>=3 omnibus + Holm post-hoc, Pearson/Spearman correlation, and
+  Chi-square + Cramer's V tests, and validates deliverables via a non-deadlocking validator.
 ---
 
-# Statistical Analysis & Result Interpreter (`challenge-c0e1e220`)
+# 统计分析与结果解读 | Statistical Analysis & Result Interpreter (`challenge-c0e1e220` v2.0.0)
 
-Follow this 5-step protocol for every case (`/input/case.json`, `/input/task.md`, and supplied CSV/TSV/JSON/SQLite databases and data dictionaries). Work under `/app/work`, write final deliverables to `/app/output/result.json` (plus reproducible analysis script if needed), and never coerce missing sentinels (`NA`, `ND`, `-999`) to `0` or misapply parametric tests without checking assumptions.
+本 Skill 面向科研表格与数据库统计分析，严格防止七类常见失误：**缺失值误作 0、异常值未识别、重复记录未去重、多组误用两样本 t 检验、跳过正态/方差齐性假设、只有 p 值缺效应量与 CI、数据库字段单位与口径缺失**。
+
+Work under `/app/work` (or `./work` locally) and write final deliverables to `/app/output/result.json` (or `./output/result.json`) plus every path/field required by `/input/case.json`'s `output_contract`.
 
 ---
 
-## Step 1 — Inventory Data Dictionaries, Units, Missingness & Duplicates
+## Step 1 — Inventory Data, Units, Sentinels & Duplicates (盘点数据字典、单位与脏数据)
 
-Run the zero-dependency statistical profiler & engine first (supports CSV/TSV/JSON and SQLite `.db`/`.sqlite`):
+Run the deterministic profiling and statistical engine once (auto-discovers `/input`, `/app/input`, `./input`, or `.`, and works even when `case.json` is absent):
+
 ```bash
 python3 -B /skills/weekly-skill/scripts/run_stats_pipeline.py \
-  --input-dir /input \
   --out /app/work/stats_analysis.json \
   --md-out /app/work/stats_report.md
 ```
-Confirm from `/app/work/stats_analysis.json`:
-- `case_id`, `output_contract`, SQLite/CSV table schemas, and field units from any data dictionary (flag missing units as `"unit_not_reported"`, never guess `mg` vs `μg`).
-- Exact counts of missing values (`raw_rows`, `valid_n`, `missing_count`), sentinel replacements prevented (never turn `NA`/`-999` into `0`), exact duplicate records, IQR outliers, and zero-variance columns.
+
+*(Pass `--input-dir` / `--case-json` / `--out-dir` explicitly if your inputs live outside standard paths.)*
+
+Verify from `stats_analysis.json`:
+1. **Case & Schema**: Record `case_id`, `output_contract`, SQLite table schemas, and all `.csv`/`.tsv`/`.json`/`.sqlite` sources.
+2. **Units (口径与单位)**: Read parsed units from `.md`/`.txt`/`.json`/`.csv` data dictionaries. If a column unit is missing, mark `"unit_not_reported"` — **never guess** `mg` vs `μg`.
+3. **Data Hygiene (数据清洗留痕)**:
+   - Never coerce sentinels (`""`, `NA`, `ND`, `<LOD`, `-999`, `-9999`) to `0`. Keep `raw_rows`, `exact_duplicates_removed`, `analytic_rows`, `missing_count`, and `sentinel_counts_by_column`.
+   - Inspect `iqr_outlier_count` (`[Q1 - 1.5*IQR, Q3 + 1.5*IQR]`) and `zero_variance_columns` before modeling.
 
 ---
 
-## Step 2 — Audit Assumptions Before Choosing Statistical Tests
+## Step 2 — Check Assumptions & Route Matched Tests (假设检验与方法路由)
 
-Follow [statistical-decision-tree.md](references/statistical-decision-tree.md) and [test-selection-rules.json](references/test-selection-rules.json):
-- **Normality Check**: Shapiro-Wilk (when `scipy` available and `3 <= n <= 5000`) or Jarque-Bera / skewness-kurtosis check per group.
-- **Homogeneity of Variance**: Levene / Brown-Forsythe test across groups.
-- **Design-Matched Routing**:
-  - `k == 2` independent groups: Student's `t` (normal + equal variance), Welch's `t` (normal + unequal variance), or Mann-Whitney `U` (non-normal or small skewed sample).
-  - `k >= 3` independent groups: One-way ANOVA (normal + equal variance) or Kruskal-Wallis `H` (non-normal / unequal variance). **Never** collapse `k >= 3` groups into an unadjusted two-sample `t`-test.
-  - Bivariate continuous pairs: Pearson `r` (bivariate normal / linear) or Spearman `rho` (monotonic / skewed / outliers).
-- **Multiple Comparisons**: Whenever `m >= 2` hypothesis tests or pairwise post-hoc comparisons are evaluated, apply Holm-Bonferroni (`adjusted_p_value`) or Benjamini-Hochberg FDR and report both raw `p_value` and `adjusted_p_value`.
+Follow [statistical-decision-tree.md](references/statistical-decision-tree.md) and [test-selection-rules.json](references/test-selection-rules.json). The engine uses exact pure-stdlib `betainc` / `gammaincc` (6+ digit accuracy even without `scipy`):
 
----
+| Design (设计类型) | Assumption Check (前提检验) | Selected Test (选用检验) | Effect Size & CI (效应量与区间) |
+| --- | --- | --- | --- |
+| `k == 2` independent | Normal + equal variance | Student's `t`-test | Hedges' `g` + exact `t_crit` 95% CI |
+| `k == 2` independent | Normal + unequal variance | Welch's `t`-test | Hedges' `g` + exact `t_crit` 95% CI |
+| `k == 2` independent | Non-normal or small skewed `n` | Mann-Whitney `U` | Rank-biserial `r` + 95% CI |
+| `k >= 3` independent | Normal + equal variance | One-way ANOVA (`F`) | `eta_squared` + grand mean 95% CI |
+| `k >= 3` independent | Non-normal or unequal variance | Kruskal-Wallis `H` | `epsilon_squared` + grand mean 95% CI |
+| `k >= 3` with `p < 0.05` | Post-hoc pairwise (`norm_ok`) | Holm-adjusted Welch `t` / Mann-Whitney `U` | Pairwise `adjusted_p_value` + effect size |
+| 2 numeric columns | Bivariate normal & low outliers (`<=5%`) | Pearson `r` (else Spearman `rho`) | `r`, `R^2`, Fisher-z 95% CI, exact `p` |
+| 2 categorical columns | Contingency table (`r>=2, c>=2`) | Chi-square (flag expected `< 5`) | Cramér's `V` + 95% interval |
 
-## Step 3 — Compute Effect Sizes, Confidence Intervals & Guard Edge Cases
-
-Every inferential test entry MUST include:
-- `test_name`, `assumptions_checked` (`normality_ok`, `homoscedasticity_ok`, `assumptions_notes`), `statistic`, `df`, `p_value`, `adjusted_p_value` (when `m >= 2`), `effect_size` (`metric`, `value`, `direction`, `ci_95`), and `confidence_interval` (`estimate`, `ci_95_low`, `ci_95_high`, `interpretation_note`).
-- **Edge-case guards**:
-  - If group `n < 3` or within-group variance `== 0`, do NOT run a division-by-zero `t`/ANOVA test—record `test_status: "cannot_compute"` and log the exact reason in `uncertainties`.
-  - Never interpret a `95% CI` for a mean or difference as the range of individual observations.
-
----
-
-## Step 4 — Write Balanced Scientific Interpretation & Assemble `/app/output/result.json`
-
-Assemble `/app/output/result.json` with:
-- `case_id`, all `output_contract` fields, `status` (`"success" | "partial" | "cannot_determine" | "failed"`), `status_reason`.
-- `result`: `data_hygiene_summary`, `descriptive_statistics`, `inferential_tests`, `interpretation_summary` (distinguishing statistical significance from practical effect magnitude, explicitly stating limitations; **never** claim `"p < 0.05 proves efficacy"` or causality from observational data), and `reproducibility` (`python_version`, `package_versions`, `seed`).
-- `evidence[]`: verbatim excerpts grounded in `/input` files/schemas.
-- `uncertainties[]`: missing units, small `n`, violated assumptions, excluded duplicates/outliers, or zero-variance warnings.
+**Hard Guardrails (硬性红线)**:
+- **Never** collapse `k >= 3` groups into an unadjusted two-sample `t`-test.
+- **Multiple Comparisons**: Whenever `m >= 2` tests or post-hoc pairs run, report both raw `p_value` and Holm-Bonferroni `adjusted_p_value`.
+- **Degenerate Cases**: If `n < 3` or within-group variance `== 0`, skip computation (`cannot_compute`) and document in `uncertainties[]`.
 
 ---
 
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
+## Step 3 — Assemble `/app/output/result.json` & Balanced Interpretation (交付结果与克制解读)
+
+Write `/app/output/result.json` (plus any extra files listed in `case.json`'s `output_contract`, such as reports or charts):
+
+```json
+{
+  "case_id": "<from case.json or omit/empty if absent>",
+  "status": "success | partial | cannot_determine | failed",
+  "status_reason": "<concise summary of data hygiene, tests run, and limits>",
+  "result": {
+    "data_hygiene_summary": {},
+    "descriptive_statistics": [],
+    "inferential_tests": [],
+    "interpretation_summary": {},
+    "reproducibility": {}
+  },
+  "evidence": [
+    {"element_id": "EV1", "source_document_id": "<file>", "locator": "<table/line>", "verbatim_excerpt": "<exact snippet>"}
+  ],
+  "uncertainties": [
+    {"issue_type": "<sentinel_excluded|unit_not_reported|assumption_violated|outlier_present>", "description": "<details>"}
+  ]
+}
+```
+
+**Interpretation Discipline (结果解读纪律)**:
+1. Distinguish **statistical significance** (`p` / `adjusted_p_value`) from **practical magnitude** (effect size + 95% CI width).
+2. **Never** write `"p < 0.05 proves efficacy"`, `"证明有效"`, or `"证实因果"`; observational data supports association only.
+3. **Never** misinterpret a 95% CI for a mean or difference as the spread of individual subjects.
+4. Keep numbers strictly consistent with `stats_analysis.json`, ground every `verbatim_excerpt` in `/input` or `stats_analysis.json`, and leave zero placeholders (`TODO`/`TBD`/`FIXME`).
+
+---
+
+## Step 4 — Single-Pass Non-Blocking Validation (单次校验与快速交付)
+
+Run the non-deadlocking validator once after assembling `/app/output/result.json`:
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/validate_stats_output.py \
-  --case-json /input/case.json \
   --analysis-json /app/work/stats_analysis.json \
-  --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (numerical mismatch against `stats_analysis.json`, missing assumption checks, `k >= 3` misrouted to two-sample `t`-test, unadjusted multi-test `p`-values, missing effect size/CI, `"proves"` overclaim, ungrounded excerpt, or placeholder text) until exit code `0`.
+
+- **Exit 1 (`critical_errors` non-empty)**: Only triggers on missing/invalid `result.json`, empty `result` or missing/empty `output_contract` deliverable, `case_id` mismatch (when `case.json` specifies one), or unreplaced placeholders (`TODO`/`TBD`/`FIXME`). Fix those immediately and re-run once.
+- **Exit 0 (`warnings[]` advisory)**: Reports statistical integrity, parity, overclaim, or grounding advisories without trapping the agent in retry loops. Address clear warnings if time permits, then finish cleanly.
