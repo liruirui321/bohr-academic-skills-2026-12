@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scientific Figure Text Correction & Bilingual Typography Config (G04)",
+  "type": "object",
+  "properties": {
+    "target_language": {
+      "type": "string",
+      "enum": ["auto", "zh", "en", "bilingual"],
+      "default": "auto",
+      "description": "Strict output language policy; never translate English figures to Chinese unless explicitly specified."
+    },
+    "preserve_non_target_graphics": {
+      "type": "boolean",
+      "default": true,
+      "description": "Keep all non-target shapes, arrows, colors, and scientific qualifiers intact."
+    },
+    "preserve_scientific_qualifiers": {
+      "type": "boolean",
+      "default": true,
+      "description": "Reflow or wrap long text rather than truncating scientific qualifiers or thresholds."
+    },
+    "min_padding_px": {
+      "type": "integer",
+      "minimum": 2,
+      "default": 4
+    }
+  },
+  "additionalProperties": false
+}

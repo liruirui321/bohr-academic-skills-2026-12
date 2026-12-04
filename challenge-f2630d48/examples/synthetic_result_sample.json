@@ -1,0 +1,12 @@
+{
+  "synthetic_example": true,
+  "case_id": "SYN-G04-01",
+  "status": "completed",
+  "language_policy": "en",
+  "figure": "figure.png",
+  "labels_check": "labels_check.json",
+  "audit": {
+    "passed": true,
+    "errors": []
+  }
+}

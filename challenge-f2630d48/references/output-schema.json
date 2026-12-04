@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "G04 Output Contract (figure.png, labels_check.json, result.json)",
+  "type": "object",
+  "required": ["case_id", "figure", "labels_check", "status"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "figure": {"type": "string", "default": "figure.png"},
+    "labels_check": {"type": "string", "default": "labels_check.json"},
+    "status": {"type": "string", "enum": ["completed", "partial", "failed"]},
+    "language_policy": {"type": "string"},
+    "labels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "original_text", "target_text", "verified", "collision_free"]
+      }
+    }
+  },
+  "additionalProperties": true
+}
