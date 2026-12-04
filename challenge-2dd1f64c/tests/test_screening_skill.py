@@ -306,8 +306,37 @@ def test_missing_case_json_and_autodiscovery() -> None:
         assert any("case.json not found" in w for w in rep["warnings"])
 
 
+def test_no_cwd_rglob_fallback() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        nested = tmp / "nested_unrelated"
+        nested.mkdir()
+        (nested / "unrelated.json").write_text(
+            json.dumps([{"record_id": "UNREL-1", "title": "Unrelated Nested Paper", "abstract": "Should never be scanned."}]),
+            encoding="utf-8",
+        )
+        out_dir = tmp / "output"
+        out_dir.mkdir()
+        # No input/, no --input-dir, no --case-json -> must NOT fall back to Path.cwd() and scan nested_unrelated
+        p = run_py(SCREENER, ["--emit-result"], cwd=tmp)
+        assert p.returncode == 0, p.stderr
+        ana = json.loads((out_dir / "screening_analysis.json").read_text(encoding="utf-8"))
+        assert ana["screening_summary"]["raw_candidate_count"] == 0, ana
+
+        # With explicit --case-json in cwd -> derives input_dir=cwd, uses shallow iterdir() (not rglob)
+        case_p = tmp / "case.json"
+        case_p.write_text(json.dumps({"case_id": "SHALLOW-CWD", "candidates": []}), encoding="utf-8")
+        p2 = run_py(SCREENER, ["--case-json", str(case_p), "--emit-result"], cwd=tmp)
+        assert p2.returncode == 0, p2.stderr
+        ana2 = json.loads((out_dir / "screening_analysis.json").read_text(encoding="utf-8"))
+        assert ana2["screening_summary"]["raw_candidate_count"] == 0, ana2
+        vp = run_py(VALIDATOR, ["--case-json", str(case_p)], cwd=tmp)
+        assert vp.returncode == 0, vp.stdout + vp.stderr
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_multiformat_screening_and_validation()
     test_missing_case_json_and_autodiscovery()
-    print("ALL challenge-2dd1f64c V2 TESTS PASSED (Harbor + Multi-Format + Missing case.json + Critical/Advisory Validator)")
+    test_no_cwd_rglob_fallback()
+    print("ALL challenge-2dd1f64c V2 TESTS PASSED (Harbor + Multi-Format + Missing case.json + No-CWD-rglob + Critical/Advisory Validator)")

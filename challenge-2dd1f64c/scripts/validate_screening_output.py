@@ -33,13 +33,13 @@ def norm_cmp(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
 
 
-def discover_input_dir(explicit: str, case_json: Path | None = None) -> Path | None:
+def discover_input_dir(explicit: str, explicit_case_json: Path | None = None) -> Path | None:
     if explicit:
         p = Path(explicit)
-        return p if p.exists() else None
-    if case_json is not None and case_json.parent.exists():
-        return case_json.parent
-    for cand in (Path("/input"), Path("/app/input"), Path("./input")):
+        return p if p.exists() and p.is_dir() else None
+    if explicit_case_json is not None and explicit_case_json.parent.exists():
+        return explicit_case_json.parent
+    for cand in (Path("/input"), Path("/app/input"), Path.cwd() / "input"):
         if cand.exists() and cand.is_dir():
             if (cand / "case.json").exists() or any(cand.iterdir()):
                 return cand
@@ -76,12 +76,13 @@ def discover_analysis_json(explicit: str, out_dir: Path) -> Path | None:
     return None
 
 
-def collect_corpus_strings(input_dir: Path | None, analysis_data: dict[str, Any] | None) -> str:
+def collect_corpus_strings(input_dir: Path | None, analysis_data: dict[str, Any] | None, shallow_only: bool = False) -> str:
     chunks: list[str] = []
     if analysis_data:
         chunks.append(json.dumps(analysis_data, ensure_ascii=False))
     if input_dir and input_dir.exists():
-        for p in sorted(input_dir.rglob("*")):
+        scanner = sorted(input_dir.iterdir()) if shallow_only else sorted(input_dir.rglob("*"))
+        for p in scanner:
             if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".ndjson", ".txt", ".md", ".csv", ".tsv", ".xml", ".bib", ".ris"):
                 try:
                     chunks.append(p.read_text(encoding="utf-8", errors="replace"))
@@ -145,6 +146,7 @@ def validate(
     analysis_json_path: Path | None,
     out_dir: Path,
     input_dir: Path | None = None,
+    shallow_only: bool = False,
 ) -> dict[str, Any]:
     critical_errors: list[str] = []
     warnings: list[str] = []
@@ -289,7 +291,7 @@ def validate(
     if status in ("success", "partial") and (not isinstance(evidence, list) or len(evidence) == 0):
         warnings.append("evidence should be non-empty when status is 'success' or 'partial'")
     corpus_base = input_dir or (case_json_path.parent if case_json_path else None)
-    corpus_norm = collect_corpus_strings(corpus_base, analysis_data)
+    corpus_norm = collect_corpus_strings(corpus_base, analysis_data, shallow_only=shallow_only)
     if isinstance(evidence, list):
         for idx, ev in enumerate(evidence):
             if not isinstance(ev, dict):
@@ -322,14 +324,20 @@ def main() -> int:
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
-    case_json = discover_case_json(args.case_json, Path(args.input_dir) if args.input_dir else None)
-    input_dir = discover_input_dir(args.input_dir, case_json)
-    if case_json is None and input_dir is not None:
-        case_json = discover_case_json("", input_dir)
+    explicit_case = Path(args.case_json) if args.case_json else None
+    if explicit_case is not None and not explicit_case.exists():
+        explicit_case = None
+    input_dir = discover_input_dir(args.input_dir, explicit_case)
+    case_json = explicit_case or discover_case_json("", input_dir)
     out_dir = discover_out_dir(args.out_dir)
     analysis_json = discover_analysis_json(args.analysis_json, out_dir)
 
-    rep = validate(case_json, analysis_json, out_dir, input_dir)
+    shallow_only = bool(
+        input_dir is not None
+        and not args.input_dir
+        and input_dir.resolve() == Path.cwd().resolve()
+    )
+    rep = validate(case_json, analysis_json, out_dir, input_dir, shallow_only=shallow_only)
     if args.out:
         out_p = Path(args.out)
         out_p.parent.mkdir(parents=True, exist_ok=True)

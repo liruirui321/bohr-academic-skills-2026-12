@@ -675,16 +675,17 @@ def select_best_abstract_quote(abstract: str, terms: list[str], max_len: int = 2
     return best[:max_len].strip()
 
 
-def discover_input_dir(explicit: str, case_json: Path | None = None) -> Path:
+def discover_input_dir(explicit: str, explicit_case_json: Path | None = None) -> Path | None:
     if explicit:
-        return Path(explicit)
-    if case_json is not None and case_json.parent.exists():
-        return case_json.parent
-    for cand in (Path("/input"), Path("/app/input"), Path("./input")):
+        p = Path(explicit)
+        return p if p.exists() and p.is_dir() else None
+    if explicit_case_json is not None and explicit_case_json.parent.exists():
+        return explicit_case_json.parent
+    for cand in (Path("/input"), Path("/app/input"), Path.cwd() / "input"):
         if cand.exists() and cand.is_dir():
             if (cand / "case.json").exists() or any(cand.iterdir()):
                 return cand
-    return Path.cwd()
+    return None
 
 
 def discover_case_json(explicit: str, input_dir: Path | None = None) -> Path | None:
@@ -791,8 +792,12 @@ def load_records_from_file(p: Path, rel: str, start_idx: int) -> list[dict[str, 
     return [normalize_record(item, start_idx + i, loc) for i, (item, loc) in enumerate(raw_items)]
 
 
-def analyze_directory(input_dir: Path, case_json_path: Path | None = None) -> dict[str, Any]:
-    case_path = case_json_path or (input_dir / "case.json")
+def analyze_directory(
+    input_dir: Path | None,
+    case_json_path: Path | None = None,
+    shallow_only: bool = False,
+) -> dict[str, Any]:
+    case_path = case_json_path or (input_dir / "case.json" if input_dir else None)
     case_data: dict[str, Any] = {}
     if case_path and case_path.exists():
         try:
@@ -803,8 +808,8 @@ def analyze_directory(input_dir: Path, case_json_path: Path | None = None) -> di
             case_data = {}
 
     case_id = str(case_data.get("case_id") or "UNKNOWN_CASE")
-    task_md_path = input_dir / "task.md"
-    task_md_text = task_md_path.read_text(encoding="utf-8", errors="replace") if task_md_path.exists() else ""
+    task_md_path = (input_dir / "task.md") if input_dir else None
+    task_md_text = task_md_path.read_text(encoding="utf-8", errors="replace") if (task_md_path and task_md_path.exists()) else ""
 
     crit = extract_criteria(case_data, task_md_text)
     inc_terms: list[str] = crit["include_terms"]
@@ -828,8 +833,9 @@ def analyze_directory(input_dir: Path, case_json_path: Path | None = None) -> di
                         normalize_record(item, len(raw_records) + 1, f"case.json:search_rounds[{r_idx}].results[{h_idx}]")
                     )
 
-    if input_dir.exists():
-        for p in sorted(input_dir.rglob("*")):
+    if input_dir is not None and input_dir.exists():
+        scanner = sorted(input_dir.iterdir()) if shallow_only else sorted(input_dir.rglob("*"))
+        for p in scanner:
             if not p.is_file():
                 continue
             if case_path and p.resolve() == case_path.resolve():
@@ -1180,13 +1186,19 @@ def main() -> int:
     parser.add_argument("--emit-result", action="store_true", help="Also write result.json to --out-dir.")
     args = parser.parse_args()
 
-    case_json = discover_case_json(args.case_json, Path(args.input_dir) if args.input_dir else None)
-    input_dir = discover_input_dir(args.input_dir, case_json)
-    if case_json is None:
-        case_json = discover_case_json("", input_dir)
+    explicit_case = Path(args.case_json) if args.case_json else None
+    if explicit_case is not None and not explicit_case.exists():
+        explicit_case = None
+    input_dir = discover_input_dir(args.input_dir, explicit_case)
+    case_json = explicit_case or discover_case_json("", input_dir)
     out_dir = discover_out_dir(args.out_dir)
 
-    res = analyze_directory(input_dir, case_json)
+    shallow_only = bool(
+        input_dir is not None
+        and not args.input_dir
+        and input_dir.resolve() == Path.cwd().resolve()
+    )
+    res = analyze_directory(input_dir, case_json, shallow_only=shallow_only)
 
     if args.out:
         out_p = Path(args.out)
