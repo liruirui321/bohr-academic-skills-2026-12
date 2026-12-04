@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Multi-Document Comparative Synthesizer Configuration (challenge-95061011)",
+  "type": "object",
+  "properties": {
+    "mandatory_comparability_axes": {
+      "type": "array",
+      "items": {"type": "string"},
+      "default": ["task", "metric", "units", "material", "pollutant", "budget"],
+      "description": "All 6 dimensions that must be verified comparable prior to quantitative synthesis."
+    },
+    "allow_pooling_unlike_datasets_or_dyes": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Strictly forbidden to pool noncomparable datasets, dyes, pollutants, metrics, or units."
+    },
+    "retain_unreported_and_noncomparable": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Must retain all unreported and noncomparable conditions explicitly."
+    },
+    "require_cell_paragraph_provenance": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Every populated matrix cell must carry exact source_document_id and paragraph_id."
+    }
+  },
+  "additionalProperties": false
+}

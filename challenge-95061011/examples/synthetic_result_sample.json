@@ -1,0 +1,108 @@
+{
+  "case_id": "SYN-COMP-DEMO",
+  "status": "success",
+  "status_reason": "Compared all 3 corpus papers with paragraph provenance; pooled only comparable subset [doc_A, doc_B] and retained doc_C noncomparable/unreported conditions.",
+  "result": {
+    "documents_covered": ["doc_A.txt", "doc_B.txt", "doc_C.txt"],
+    "comparison_matrix": [
+      {
+        "source_document_id": "doc_A.txt",
+        "fields": {
+          "task": {"value": "photocatalytic degradation", "unit": "none", "source_document_id": "doc_A.txt", "paragraph_id": "P001", "verbatim_excerpt": "Photocatalytic degradation of Rhodamine B over TiO2-Syn"},
+          "material": {"value": "TiO2-Syn", "unit": "none", "source_document_id": "doc_A.txt", "paragraph_id": "P001", "verbatim_excerpt": "over TiO2-Syn"},
+          "pollutant": {"value": "Rhodamine B", "unit": "none", "source_document_id": "doc_A.txt", "paragraph_id": "P001", "verbatim_excerpt": "Rhodamine B"},
+          "budget": {"value": "60 min, 0.5 g/L", "unit": "min, g/L", "source_document_id": "doc_A.txt", "paragraph_id": "P002", "verbatim_excerpt": "catalyst dose 0.5 g/L for 60 min"},
+          "metric": {"value": "removal efficiency", "unit": "%", "source_document_id": "doc_A.txt", "paragraph_id": "P002", "verbatim_excerpt": "removal efficiency reached 88.0%"},
+          "performance_value": {"value": "88.0", "unit": "%", "metric": "removal efficiency", "source_document_id": "doc_A.txt", "paragraph_id": "P002", "verbatim_excerpt": "removal efficiency reached 88.0%"}
+        }
+      },
+      {
+        "source_document_id": "doc_B.txt",
+        "fields": {
+          "task": {"value": "photocatalytic degradation", "unit": "none", "source_document_id": "doc_B.txt", "paragraph_id": "P001", "verbatim_excerpt": "Photocatalytic degradation of Rhodamine B using TiO2-Syn"},
+          "material": {"value": "TiO2-Syn", "unit": "none", "source_document_id": "doc_B.txt", "paragraph_id": "P001", "verbatim_excerpt": "using TiO2-Syn"},
+          "pollutant": {"value": "Rhodamine B", "unit": "none", "source_document_id": "doc_B.txt", "paragraph_id": "P001", "verbatim_excerpt": "Rhodamine B"},
+          "budget": {"value": "60 min, 0.5 g/L", "unit": "min, g/L", "source_document_id": "doc_B.txt", "paragraph_id": "P002", "verbatim_excerpt": "0.5 g/L dosage within 60 min"},
+          "metric": {"value": "removal efficiency", "unit": "%", "source_document_id": "doc_B.txt", "paragraph_id": "P002", "verbatim_excerpt": "removal efficiency was 92.0%"},
+          "performance_value": {"value": "92.0", "unit": "%", "metric": "removal efficiency", "source_document_id": "doc_B.txt", "paragraph_id": "P002", "verbatim_excerpt": "removal efficiency was 92.0%"}
+        }
+      },
+      {
+        "source_document_id": "doc_C.txt",
+        "fields": {
+          "task": {"value": "photocatalytic degradation", "unit": "none", "source_document_id": "doc_C.txt", "paragraph_id": "P001", "verbatim_excerpt": "degradation of Methylene Blue over ZnO-Syn"},
+          "material": {"value": "ZnO-Syn", "unit": "none", "source_document_id": "doc_C.txt", "paragraph_id": "P001", "verbatim_excerpt": "over ZnO-Syn"},
+          "pollutant": {"value": "Methylene Blue", "unit": "none", "source_document_id": "doc_C.txt", "paragraph_id": "P001", "verbatim_excerpt": "Methylene Blue"},
+          "budget": {"value": "90 min; dose not_reported", "unit": "min", "source_document_id": "doc_C.txt", "paragraph_id": "P002", "verbatim_excerpt": "reaction time was 90 min"},
+          "metric": {"value": "rate constant k", "unit": "min^-1", "source_document_id": "doc_C.txt", "paragraph_id": "P002", "verbatim_excerpt": "rate constant k of 0.031 min^-1"},
+          "performance_value": {"value": "0.031", "unit": "min^-1", "metric": "rate constant k", "source_document_id": "doc_C.txt", "paragraph_id": "P002", "verbatim_excerpt": "rate constant k of 0.031 min^-1"},
+          "catalyst_dose": {"value": "not_reported", "cell_status": "not_reported", "source_document_id": "doc_C.txt", "paragraph_id": null}
+        }
+      }
+    ],
+    "comparability_assessment": {
+      "axes_tested": ["task", "metric", "units", "material", "pollutant", "budget"],
+      "pairwise_or_group_checks": [
+        {
+          "group": ["doc_A.txt", "doc_B.txt"],
+          "axis_status": {"task": "comparable", "metric": "comparable", "units": "comparable", "material": "comparable", "pollutant": "comparable", "budget": "comparable"},
+          "overall_comparable": true,
+          "rationale": "Identical task, TiO2-Syn material, Rhodamine B dye, 60 min / 0.5 g/L budget, and % removal efficiency."
+        },
+        {
+          "group": ["doc_A.txt", "doc_C.txt"],
+          "axis_status": {"task": "comparable", "metric": "noncomparable", "units": "noncomparable", "material": "noncomparable", "pollutant": "noncomparable", "budget": "noncomparable"},
+          "overall_comparable": false,
+          "rationale": "doc_C.txt uses ZnO-Syn, Methylene Blue dye, min^-1 rate constant, and 90 min reaction time with unreported catalyst dose."
+        }
+      ]
+    },
+    "comparable_subsets": [
+      {
+        "subset_id": "SUBSET-1",
+        "documents": ["doc_A.txt", "doc_B.txt"],
+        "shared_conditions": {"task": "photocatalytic degradation", "material": "TiO2-Syn", "pollutant": "Rhodamine B", "metric": "removal efficiency", "units": "%", "budget": "60 min, 0.5 g/L"},
+        "quantitative_synthesis": "Comparable removal efficiency across doc_A.txt (88.0%) and doc_B.txt (92.0%) gives mean 90.0% (range 88.0-92.0%)."
+      }
+    ],
+    "noncomparable_conditions": [
+      {
+        "source_document_id": "doc_C.txt",
+        "noncomparable_axes": ["metric", "units", "material", "pollutant", "budget"],
+        "reason": "Evaluated Methylene Blue dye with ZnO-Syn and rate constant (min^-1) over 90 min; excluded from SUBSET-1 quantitative pooling."
+      }
+    ],
+    "unreported_conditions": [
+      {
+        "source_document_id": "doc_C.txt",
+        "field": "catalyst_dose",
+        "description": "Catalyst dosage was not reported in doc_C.txt."
+      }
+    ],
+    "conflict_attributions": [
+      {
+        "conflict_id": "CONF-1",
+        "documents_involved": ["doc_A.txt", "doc_B.txt"],
+        "consistency_label": "partially_consistent",
+        "attributed_factors": ["experimental_condition", "calcination_or_surface_state"],
+        "explanation": "Both report high Rhodamine B removal (88.0% vs 92.0%) under identical TiO2-Syn dose/time; 4.0% difference aligns with doc_B.txt higher surface area.",
+        "provenance": [
+          {"source_document_id": "doc_A.txt", "paragraph_id": "P002"},
+          {"source_document_id": "doc_B.txt", "paragraph_id": "P002"}
+        ]
+      }
+    ]
+  },
+  "evidence": [
+    {"claim_id": "C1", "source_document_id": "doc_A.txt", "paragraph_id": "P002", "verbatim_excerpt": "removal efficiency reached 88.0%"},
+    {"claim_id": "C2", "source_document_id": "doc_B.txt", "paragraph_id": "P002", "verbatim_excerpt": "removal efficiency was 92.0%"},
+    {"claim_id": "C3", "source_document_id": "doc_C.txt", "paragraph_id": "P002", "verbatim_excerpt": "rate constant k of 0.031 min^-1"}
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "unreported_condition",
+      "source_document_id": "doc_C.txt",
+      "description": "Catalyst dosage missing in doc_C.txt, preventing budget normalization."
+    }
+  ]
+}

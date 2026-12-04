@@ -1,0 +1,72 @@
+{
+  "case_id": "SYN-READ03-DEMO",
+  "status": "success",
+  "status_reason": "All 3 segments translated 1-to-1 with locked terminology, preserved numbers/citations/negations, and full provenance.",
+  "result": {
+    "direction": "en->zh",
+    "terminology_table": [
+      {
+        "term_id": "TERM-001",
+        "source_term": "photocatalytic degradation",
+        "target_term": "光催化降解",
+        "aliases": [],
+        "locked": true,
+        "source": "case_glossary"
+      },
+      {
+        "term_id": "TERM-002",
+        "source_term": "band gap",
+        "target_term": "带隙",
+        "aliases": [],
+        "locked": true,
+        "source": "case_glossary"
+      }
+    ],
+    "bilingual_segments": [
+      {
+        "segment_id": "S001",
+        "page": 1,
+        "section": "Title",
+        "block_type": "title",
+        "source_text": "Band Gap Tuning for Photocatalytic Degradation",
+        "translated_text": "面向光催化降解的带隙调控",
+        "segment_status": "translated",
+        "translation_notes": "Locked terms 'band gap'->带隙 and 'photocatalytic degradation'->光催化降解 applied."
+      },
+      {
+        "segment_id": "S002",
+        "page": 1,
+        "section": "1. Results",
+        "block_type": "paragraph",
+        "source_text": "At 25°C, photocatalytic degradation reached 91.5% in Fig. 1 [1], and the catalyst did not exhibit significant leaching.",
+        "translated_text": "在 25°C 条件下，光催化降解率如图 1 所示达到 91.5% [1]，且催化剂未出现显著浸出。",
+        "segment_status": "translated",
+        "translation_notes": "Preserved 25°C, 91.5%, Fig. 1, [1], and negation 'did not exhibit' -> 未出现."
+      }
+    ],
+    "verification_checklist": {
+      "segments_expected": 2,
+      "segments_translated": 2,
+      "locked_terms_enforced": 2,
+      "negations_verified": true,
+      "numbers_citations_verified": true
+    }
+  },
+  "evidence": [
+    {
+      "segment_id": "S001",
+      "source_document_id": "paper_excerpt.txt",
+      "page": 1,
+      "section": "Title",
+      "verbatim_excerpt": "Band Gap Tuning for Photocatalytic Degradation"
+    },
+    {
+      "segment_id": "S002",
+      "source_document_id": "paper_excerpt.txt",
+      "page": 1,
+      "section": "1. Results",
+      "verbatim_excerpt": "At 25°C, photocatalytic degradation reached 91.5% in Fig. 1 [1], and the catalyst did not exhibit significant leaching."
+    }
+  ],
+  "uncertainties": []
+}

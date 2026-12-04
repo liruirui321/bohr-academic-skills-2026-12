@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scientific PDF Layout Parser Configuration (Reading 01)",
+  "type": "object",
+  "properties": {
+    "run_ocr_on_scanned_pages": {
+      "type": "boolean",
+      "default": true,
+      "description": "Invoke pdftoppm + tesseract on pages below min_chars_per_page when tools are installed."
+    },
+    "min_chars_per_page": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 40,
+      "description": "Pages with fewer non-whitespace extracted characters are flagged needs_ocr."
+    },
+    "strip_running_headers_footers": {
+      "type": "boolean",
+      "default": true,
+      "description": "Separate repeated top/bottom margin chrome from body flow while retaining in running_chrome."
+    },
+    "spanning_block_width_ratio": {
+      "type": "number",
+      "minimum": 0.45,
+      "maximum": 0.95,
+      "default": 0.60,
+      "description": "Minimum width/page_width ratio for a block to be treated as spanning across columns."
+    },
+    "allow_guessing_unreadable_text": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Never extrapolate or guess text from encrypted, scanned, or CID-garbled regions."
+    }
+  },
+  "additionalProperties": false
+}

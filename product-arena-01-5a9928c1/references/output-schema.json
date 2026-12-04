@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scientific Literature Translator Output Contract (Reading 03)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {
+      "type": "string",
+      "enum": ["success", "partial", "unreadable", "cannot_determine", "failed"]
+    },
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["direction", "terminology_table", "bilingual_segments", "verification_checklist"],
+      "properties": {
+        "direction": {"type": "string", "enum": ["en->zh", "zh->en"]},
+        "terminology_table": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["term_id", "source_term", "target_term", "locked", "source"],
+            "properties": {
+              "term_id": {"type": "string"},
+              "source_term": {"type": "string"},
+              "target_term": {"type": "string"},
+              "aliases": {"type": "array", "items": {"type": "string"}},
+              "locked": {"type": "boolean"},
+              "source": {"type": "string"}
+            }
+          }
+        },
+        "bilingual_segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["segment_id", "page", "section", "block_type", "source_text", "translated_text", "segment_status"],
+            "properties": {
+              "segment_id": {"type": "string"},
+              "page": {"type": "integer", "minimum": 1},
+              "section": {"type": "string"},
+              "block_type": {"type": "string"},
+              "source_text": {"type": "string"},
+              "translated_text": {"type": "string"},
+              "segment_status": {"type": "string", "enum": ["translated", "untranslatable", "partial", "skipped"]},
+              "translation_notes": {"type": "string"}
+            }
+          }
+        },
+        "verification_checklist": {"type": "object"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["segment_id", "source_document_id", "page", "section", "verbatim_excerpt"],
+        "properties": {
+          "segment_id": {"type": "string"},
+          "source_document_id": {"type": "string"},
+          "page": {"type": "integer", "minimum": 1},
+          "section": {"type": "string"},
+          "verbatim_excerpt": {"type": "string"}
+        }
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"],
+        "properties": {
+          "issue_type": {"type": "string"},
+          "segment_id": {"type": ["string", "null"]},
+          "description": {"type": "string"},
+          "manual_review_target": {"type": "string"}
+        }
+      }
+    }
+  }
+}

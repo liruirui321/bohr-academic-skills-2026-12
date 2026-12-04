@@ -1,0 +1,95 @@
+{
+  "case_id": "SYN-READ01-DEMO",
+  "status": "partial",
+  "status_reason": "Two-column reading order, section hierarchy, Table 1, and special symbols extracted with exact page/block provenance; Page 2 contains one low-text scanned region flagged for manual review.",
+  "result": {
+    "documents": [
+      {
+        "source_document_id": "sample_two_col.pdf",
+        "page_count": 2,
+        "layout_types_detected": ["two_column", "mixed_spanning"]
+      }
+    ],
+    "reading_order_blocks": [
+      {
+        "block_id": "P1-B001",
+        "page": 1,
+        "column_index": 0,
+        "block_type": "title",
+        "text": "Synthetic Catalytic Membrane Study"
+      },
+      {
+        "block_id": "P1-B002",
+        "page": 1,
+        "column_index": 0,
+        "block_type": "heading",
+        "text": "1. Introduction"
+      },
+      {
+        "block_id": "P1-B003",
+        "page": 1,
+        "column_index": 0,
+        "block_type": "paragraph",
+        "text": "Operating temperature was maintained at 65°C ± 1°C across 50 μm films."
+      }
+    ],
+    "headings": [
+      {"block_id": "P1-B002", "page": 1, "level": 1, "text": "1. Introduction"}
+    ],
+    "tables": [
+      {
+        "table_id": "T1",
+        "page": 2,
+        "caption": "Table 1. Synthetic Membrane Performance Metrics",
+        "rows": [
+          ["Sample", "Loading (wt%)", "Conversion (%)"],
+          ["Mem-A", "1.5", "92.4 ± 0.8"]
+        ],
+        "markdown": "| Sample | Loading (wt%) | Conversion (%) |\n| --- | --- | --- |\n| Mem-A | 1.5 | 92.4 ± 0.8 |"
+      }
+    ],
+    "equations": [
+      {
+        "equation_id": "Eq. (1)",
+        "page": 1,
+        "block_id": "P1-B005",
+        "text": "η = (C_0 - C_t) / C_0 × 100%  (1)"
+      }
+    ],
+    "answers": [
+      {
+        "question_id": "Q1",
+        "answer": "Operating temperature is 65°C ± 1°C on 50 μm films (Table 1 conversion: 92.4 ± 0.8%).",
+        "evidence_ids": ["E1", "E2"]
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "element_id": "E1",
+      "source_document_id": "sample_two_col.pdf",
+      "page": 1,
+      "block_id": "P1-B003",
+      "section": "1. Introduction",
+      "locator": "Page 1, Column 1, Block P1-B003",
+      "verbatim_excerpt": "Operating temperature was maintained at 65°C ± 1°C across 50 μm films."
+    },
+    {
+      "element_id": "E2",
+      "source_document_id": "sample_two_col.pdf",
+      "page": 2,
+      "block_id": "P2-B002",
+      "section": "Table 1",
+      "locator": "Page 2, Table 1, Row 2",
+      "verbatim_excerpt": "Mem-A | 1.5 | 92.4 ± 0.8"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "ocr_required",
+      "page": 2,
+      "description": "Embedded scanned inset on Page 2 lacks a selectable text layer and tesseract was not enabled.",
+      "manual_review_target": "sample_two_col.pdf page 2 inset figure"
+    }
+  ]
+}

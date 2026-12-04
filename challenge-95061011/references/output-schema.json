@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Multi-Document Comparative Synthesizer Output Contract (challenge-95061011)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {
+      "type": "string",
+      "enum": ["success", "partial", "unreadable", "cannot_determine", "failed"]
+    },
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "documents_covered",
+        "comparison_matrix",
+        "comparability_assessment",
+        "comparable_subsets",
+        "noncomparable_conditions",
+        "unreported_conditions",
+        "conflict_attributions"
+      ],
+      "properties": {
+        "documents_covered": {"type": "array", "minItems": 2, "items": {"type": "string"}},
+        "comparison_matrix": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source_document_id", "fields"],
+            "properties": {
+              "source_document_id": {"type": "string"},
+              "fields": {"type": "object"}
+            }
+          }
+        },
+        "comparability_assessment": {
+          "type": "object",
+          "required": ["axes_tested", "pairwise_or_group_checks"],
+          "properties": {
+            "axes_tested": {"type": "array", "items": {"type": "string"}},
+            "pairwise_or_group_checks": {"type": "array"}
+          }
+        },
+        "comparable_subsets": {"type": "array"},
+        "noncomparable_conditions": {"type": "array"},
+        "unreported_conditions": {"type": "array"},
+        "conflict_attributions": {"type": "array"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source_document_id", "paragraph_id", "verbatim_excerpt"],
+        "properties": {
+          "claim_id": {"type": "string"},
+          "source_document_id": {"type": "string"},
+          "paragraph_id": {"type": "string"},
+          "verbatim_excerpt": {"type": "string"}
+        }
+      }
+    },
+    "uncertainties": {"type": "array"}
+  }
+}

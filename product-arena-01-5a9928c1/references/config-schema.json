@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scientific Literature Translator Configuration (Reading 03)",
+  "type": "object",
+  "properties": {
+    "direction": {
+      "type": "string",
+      "enum": ["auto", "en->zh", "zh->en"],
+      "default": "auto",
+      "description": "Translation direction inferred from task.md or source script ratio."
+    },
+    "enforce_locked_glossary": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Require every locked term in terminology_table to be realized consistently across all segments."
+    },
+    "preserve_numbers_units_citations": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Require numeric literals, scientific units, citations, and figure/table IDs to match source."
+    },
+    "guard_negation_polarity": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Flag missing negation/restriction markers when source contains explicit negation or limitation cues."
+    },
+    "allow_guessing_unreadable_segments": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Unreadable or OCR-corrupted passages must be marked untranslatable/uncertain rather than extrapolated."
+    }
+  },
+  "additionalProperties": false
+}
