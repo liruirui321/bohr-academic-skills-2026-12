@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "G03 Versioned Local Edit Plan Schema",
+  "type": "object",
+  "required": ["case_id", "base_version", "base_image", "edits"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "base_version": {"type": "string"},
+    "base_image": {"type": "string"},
+    "prior_confirmed_edits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "round": {"type": ["integer", "string"]},
+          "description": {"type": "string"},
+          "bbox": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4}
+        }
+      }
+    },
+    "protected_regions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "description": {"type": "string"},
+          "bbox": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4}
+        }
+      }
+    },
+    "edits": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "action", "bbox"],
+        "properties": {
+          "id": {"type": "string"},
+          "action": {
+            "type": "string",
+            "enum": ["composite_crop", "recolor", "material_finish", "shape_replace", "restore_region", "apply_candidate_patch"]
+          },
+          "description": {"type": "string"},
+          "bbox": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
+          "source_image": {"type": "string"},
+          "source_bbox": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
+          "target_color": {"type": "string"},
+          "source_color": {"type": "string"},
+          "material_style": {"type": "string"},
+          "shape": {"type": "string"},
+          "label": {"type": "string"},
+          "feather_px": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
+  }
+}

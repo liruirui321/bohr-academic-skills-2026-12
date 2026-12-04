@@ -1,0 +1,17 @@
+{
+  "case_id": "SYN-G02-EX",
+  "title": "Synthetic Convergent Pathway Vertical Reflow",
+  "target_layout": "vertical",
+  "nodes": [
+    {"id": "S1", "label": "Upstream Signal A", "group": "Inputs"},
+    {"id": "S2", "label": "Upstream Signal B", "group": "Inputs"},
+    {"id": "HUB", "label": "Core Complex", "subtitle": "Convergent Hub", "group": "Core"},
+    {"id": "EFF", "label": "Downstream Response", "group": "Output"}
+  ],
+  "edges": [
+    {"id": "E1", "source": "S1", "target": "HUB", "label": "activates", "arrow_type": "activation", "status": "corrected", "original_error": "Reversed in original (HUB -> S1)"},
+    {"id": "E2", "source": "S2", "target": "HUB", "label": "co-activates", "arrow_type": "activation", "status": "corrected", "original_error": "Reversed in original (HUB -> S2)"},
+    {"id": "E3", "source": "HUB", "target": "EFF", "label": "drives", "arrow_type": "activation"},
+    {"id": "E4", "source": "EFF", "target": "HUB", "label": "negative feedback", "arrow_type": "inhibition"}
+  ]
+}

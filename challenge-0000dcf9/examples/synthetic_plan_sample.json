@@ -1,0 +1,21 @@
+{
+  "case_id": "SYN-G03-EX",
+  "base_version": "v2",
+  "base_image": "reference.png",
+  "prior_confirmed_edits": [
+    {"id": "R1_TITLE", "round": 1, "description": "Round 1 confirmed blue header styling", "bbox": [20, 20, 420, 70]}
+  ],
+  "protected_regions": [
+    {"id": "MAIN_PLOT", "description": "Untouched experimental curves", "bbox": [30, 90, 520, 420]}
+  ],
+  "edits": [
+    {
+      "id": "E_LEGEND",
+      "action": "composite_crop",
+      "description": "Replace legend box from reference asset",
+      "bbox": [540, 90, 760, 230],
+      "source_image": "legend_v2.png",
+      "source_bbox": [0, 0, 220, 140]
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "G02 Output Result Schema",
+  "type": "object",
+  "required": ["case_id", "figure", "changes", "status"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "figure": {"type": "string"},
+    "changes": {"type": "string"},
+    "status": {"type": "string", "enum": ["completed", "partial", "blocked"]},
+    "layout": {
+      "type": "object",
+      "properties": {
+        "original_orientation": {"type": "string"},
+        "target_orientation": {"type": "string"},
+        "actual_orientation": {"type": "string"},
+        "width": {"type": "integer"},
+        "height": {"type": "integer"}
+      }
+    },
+    "graph_summary": {
+      "type": "object",
+      "properties": {
+        "node_count": {"type": "integer"},
+        "edge_count": {"type": "integer"},
+        "corrected_edge_count": {"type": "integer"},
+        "node_ids": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "verification": {
+      "type": "object",
+      "properties": {
+        "method": {"type": "string"},
+        "collision_free": {"type": "boolean"},
+        "in_canvas_bounds": {"type": "boolean"},
+        "all_nodes_preserved": {"type": "boolean"},
+        "all_edges_verified": {"type": "boolean"}
+      }
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "G03 Output Result Schema",
+  "type": "object",
+  "required": ["case_id", "figure", "comparison", "changes", "status"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "figure": {"type": "string"},
+    "comparison": {"type": "string"},
+    "changes": {"type": "string"},
+    "status": {"type": "string", "enum": ["completed", "partial", "blocked"]},
+    "version_lineage": {
+      "type": "object",
+      "required": ["base_version", "base_image", "prior_confirmed_edits_preserved"],
+      "properties": {
+        "base_version": {"type": "string"},
+        "base_image": {"type": "string"},
+        "prior_confirmed_edits_preserved": {"type": "boolean"},
+        "prior_confirmed_edits": {"type": "array"}
+      }
+    },
+    "verification": {
+      "type": "object",
+      "properties": {
+        "method": {"type": "string"},
+        "pixel_invariance_outside_edit_pct": {"type": "number"},
+        "outside_changed_pixels": {"type": "integer"},
+        "target_changed_pixels": {"type": "integer"},
+        "protected_regions_intact": {"type": "boolean"}
+      }
+    }
+  }
+}

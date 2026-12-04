@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Canonical Relation Diagram Spec (G02)",
+  "type": "object",
+  "required": ["case_id", "target_layout", "nodes", "edges"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "title": {"type": "string"},
+    "target_layout": {"type": "string", "enum": ["vertical", "horizontal"]},
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+          "id": {"type": "string"},
+          "label": {"type": "string"},
+          "subtitle": {"type": "string"},
+          "group": {"type": "string"},
+          "layer": {"type": ["integer", "null"]},
+          "role": {"type": "string"}
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "source", "target", "arrow_type"],
+        "properties": {
+          "id": {"type": "string"},
+          "source": {"type": "string"},
+          "target": {"type": "string"},
+          "label": {"type": "string"},
+          "arrow_type": {
+            "type": "string",
+            "enum": ["activation", "inhibition", "dashed", "bidirectional", "feedback", "solid"]
+          },
+          "status": {"type": "string"},
+          "original_error": {"type": "string"}
+        }
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+          "id": {"type": "string"},
+          "label": {"type": "string"},
+          "color": {"type": "string"}
+        }
+      }
+    }
+  }
+}
