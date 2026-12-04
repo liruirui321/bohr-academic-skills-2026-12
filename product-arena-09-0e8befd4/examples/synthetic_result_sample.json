@@ -1,0 +1,105 @@
+{
+  "_example_notice": "100% synthetic non-spoiler example for schema illustration only.",
+  "case_id": "SYN-NP-001",
+  "status": "success",
+  "status_reason": "Extracted and validated 2 atomic Nanopublications from 1 compound sentence.",
+  "result": {
+    "nanopublications": [
+      {
+        "head": {
+          "np_id": "NP-001",
+          "uri": "urn:nanopub:synthetic_paper:a1b2c3d4e5f6",
+          "version": "1.0",
+          "schema_version": "1.0.0"
+        },
+        "assertion": {
+          "assertion_id": "A-001",
+          "statement": "Catalyst C-9 achieved 94.2% conversion at 350 °C",
+          "subject": {"label": "Catalyst C-9", "type": "Material"},
+          "predicate": {"curie": "IAO:measured_in", "label": "measured_in"},
+          "object": {"label": "94.2% conversion", "type": "Metric"},
+          "qualifiers": {"section": "Results", "temperature": "350 °C"},
+          "polarity": "positive"
+        },
+        "provenance": {
+          "evidence_type": "direct_evidence",
+          "minimal_evidence_span": "Catalyst C-9 achieved 94.2% conversion at 350 °C",
+          "source_id": "synthetic_paper",
+          "paragraph_id": "synthetic_paper-p1",
+          "section": "Results",
+          "page": null,
+          "confidence": "high",
+          "confidence_rationale": "Direct experimental measurement in Results."
+        },
+        "pubinfo": {
+          "title": "Synthetic Catalysis Evaluation",
+          "authors": ["Alice Example"],
+          "year": "2026",
+          "doi": "10.0000/syn.np1",
+          "version": "1.0",
+          "source_hash": "deadbeef01234567"
+        }
+      },
+      {
+        "head": {
+          "np_id": "NP-002",
+          "uri": "urn:nanopub:synthetic_paper:b2c3d4e5f6a1",
+          "version": "1.0",
+          "schema_version": "1.0.0"
+        },
+        "assertion": {
+          "assertion_id": "A-002",
+          "statement": "Baseline B-1 yielded 68.0% conversion under identical flow",
+          "subject": {"label": "Baseline B-1", "type": "Material"},
+          "predicate": {"curie": "IAO:measured_in", "label": "measured_in"},
+          "object": {"label": "68.0% conversion", "type": "Metric"},
+          "qualifiers": {"section": "Results", "condition": "identical flow"},
+          "polarity": "positive"
+        },
+        "provenance": {
+          "evidence_type": "direct_evidence",
+          "minimal_evidence_span": "Baseline B-1 yielded 68.0% conversion under identical flow",
+          "source_id": "synthetic_paper",
+          "paragraph_id": "synthetic_paper-p1",
+          "section": "Results",
+          "page": null,
+          "confidence": "high",
+          "confidence_rationale": "Direct experimental comparator in Results."
+        },
+        "pubinfo": {
+          "title": "Synthetic Catalysis Evaluation",
+          "authors": ["Alice Example"],
+          "year": "2026",
+          "doi": "10.0000/syn.np1",
+          "version": "1.0",
+          "source_hash": "deadbeef01234567"
+        }
+      }
+    ],
+    "quality_audit": {
+      "flagged_compound_splits": [
+        {
+          "source_sentence_id": "synthetic_paper-p1-s1",
+          "original_length": 116,
+          "split_into_count": 2,
+          "reason": "Compound multi-clause statement decomposed into atomic assertions."
+        }
+      ],
+      "deduplicated_pairs": [],
+      "contradictions": [],
+      "missing_provenance_flags": []
+    },
+    "jsonld_path": "nanopubs.jsonld"
+  },
+  "evidence": [
+    {
+      "element_id": "NP-001",
+      "source_id": "synthetic_paper",
+      "paragraph_id": "synthetic_paper-p1",
+      "section": "Results",
+      "page": null,
+      "verbatim_excerpt": "Catalyst C-9 achieved 94.2% conversion at 350 °C"
+    }
+  ],
+  "uncertainties": []
+}

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nanopublication Output Contract (Reading 14)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "unreadable", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["nanopublications", "quality_audit", "jsonld_path"],
+      "properties": {
+        "nanopublications": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["head", "assertion", "provenance", "pubinfo"],
+            "properties": {
+              "head": {
+                "type": "object",
+                "required": ["np_id", "uri", "version", "schema_version"]
+              },
+              "assertion": {
+                "type": "object",
+                "required": ["assertion_id", "statement", "subject", "predicate", "object", "qualifiers", "polarity"],
+                "properties": {
+                  "assertion_id": {"type": "string"},
+                  "statement": {"type": "string", "maxLength": 360},
+                  "subject": {"type": "object", "required": ["label", "type"]},
+                  "predicate": {"type": "object", "required": ["curie", "label"]},
+                  "object": {"type": "object", "required": ["label", "type"]},
+                  "qualifiers": {"type": "object"},
+                  "polarity": {"type": "string", "enum": ["positive", "negative", "neutral", "null_result"]}
+                }
+              },
+              "provenance": {
+                "type": "object",
+                "required": ["evidence_type", "minimal_evidence_span", "source_id", "paragraph_id", "confidence", "confidence_rationale"],
+                "properties": {
+                  "evidence_type": {"type": "string", "enum": ["direct_evidence", "indirect_inference", "cited_prior_work", "unverified"]},
+                  "minimal_evidence_span": {"type": "string"},
+                  "source_id": {"type": "string"},
+                  "paragraph_id": {"type": "string"},
+                  "section": {"type": "string"},
+                  "page": {"type": ["integer", "null"]},
+                  "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+                  "confidence_rationale": {"type": "string"}
+                }
+              },
+              "pubinfo": {
+                "type": "object",
+                "required": ["title", "authors", "year", "doi", "version", "source_hash"]
+              }
+            }
+          }
+        },
+        "quality_audit": {
+          "type": "object",
+          "required": ["flagged_compound_splits", "deduplicated_pairs", "contradictions", "missing_provenance_flags"]
+        },
+        "jsonld_path": {"type": "string"}
+      }
+    },
+    "evidence": {"type": "array"},
+    "uncertainties": {"type": "array"}
+  }
+}

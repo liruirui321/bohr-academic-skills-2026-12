@@ -1,0 +1,160 @@
+{
+  "_example_notice": "100% synthetic non-spoiler example for schema illustration only.",
+  "case_id": "SYN-KG-001",
+  "status": "success",
+  "status_reason": "Built provenance-bound knowledge graph across 2 synthetic independent documents with 3 executed queries.",
+  "result": {
+    "documents": [
+      {
+        "source_id": "paper_1",
+        "doi": "10.0000/syn.paper1",
+        "title": "Synthetic Polymer Thermal Stability Study",
+        "authors": ["Alice Example"],
+        "license": "CC-BY-4.0",
+        "has_pdf_pages": false,
+        "paragraph_count": 2
+      },
+      {
+        "source_id": "paper_2",
+        "doi": "10.0000/syn.paper2",
+        "title": "Synthetic Catalyst Thermal Characterization",
+        "authors": ["Bob Example"],
+        "license": "CC-BY-4.0",
+        "has_pdf_pages": false,
+        "paragraph_count": 2
+      }
+    ],
+    "nodes": [
+      {
+        "node_id": "N1",
+        "canonical_name": "paper_1: Synthetic Polymer Thermal Stability Study",
+        "entity_type": "Sample",
+        "aliases": ["paper_1"],
+        "source_ids": ["paper_1"],
+        "scope": "paper_scoped_instance",
+        "provenance": [
+          {
+            "source_id": "paper_1",
+            "paragraph_id": "p1-1",
+            "section": "Methods",
+            "page": null,
+            "verbatim_excerpt": "Polymer batch PB-01 was evaluated using Differential Scanning Calorimetry (DSC) at 10 K/min."
+          }
+        ]
+      },
+      {
+        "node_id": "N2",
+        "canonical_name": "Differential Scanning Calorimetry (DSC)",
+        "entity_type": "Concept",
+        "aliases": ["Differential Scanning Calorimetry", "DSC"],
+        "source_ids": ["paper_1", "paper_2"],
+        "scope": "cross_paper_concept",
+        "provenance": [
+          {
+            "source_id": "paper_1",
+            "paragraph_id": "p1-1",
+            "section": "Methods",
+            "page": null,
+            "verbatim_excerpt": "Polymer batch PB-01 was evaluated using Differential Scanning Calorimetry (DSC) at 10 K/min."
+          },
+          {
+            "source_id": "paper_2",
+            "paragraph_id": "p2-1",
+            "section": "Experimental",
+            "page": null,
+            "verbatim_excerpt": "Catalyst Cat-X was measured by Differential Scanning Calorimetry (DSC) under argon."
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "edge_id": "E1",
+        "source_node": "N1",
+        "relation_type": "USES",
+        "target_node": "N2",
+        "source_id": "paper_1",
+        "conditions": "heating rate 10 K/min, batch PB-01",
+        "assertion_origin": "author_direct",
+        "evidence_strength": "strong_direct",
+        "provenance": [
+          {
+            "source_id": "paper_1",
+            "paragraph_id": "p1-1",
+            "section": "Methods",
+            "page": null,
+            "verbatim_excerpt": "Polymer batch PB-01 was evaluated using Differential Scanning Calorimetry (DSC) at 10 K/min."
+          }
+        ]
+      }
+    ],
+    "merge_decisions": [
+      {
+        "merged_node_id": "N2",
+        "variants": ["Differential Scanning Calorimetry", "DSC"],
+        "source_ids": ["paper_1", "paper_2"],
+        "merge_basis": "Identical analytical technique expansion and acronym in both papers; merged only as abstract method concept.",
+        "evidence_refs": [
+          {"source_id": "paper_1", "paragraph_id": "p1-1"},
+          {"source_id": "paper_2", "paragraph_id": "p2-1"}
+        ]
+      }
+    ],
+    "non_merge_conflicts": [
+      {
+        "conflict_id": "NMC-SAMPLE-01",
+        "candidate_term": "DSC test samples & conditions",
+        "source_ids": ["paper_1", "paper_2"],
+        "reason": "paper_1 tests polymer batch PB-01 at 10 K/min whereas paper_2 tests catalyst Cat-X under argon; samples and numerical results must remain strictly separated.",
+        "kept_separate_entities": ["PB-01 (paper_1)", "Cat-X (paper_2)"]
+      }
+    ],
+    "queries": [
+      {
+        "query_id": "Q1",
+        "query_text": "Which characterization method does paper_1 apply to PB-01?",
+        "subgraph_node_ids": ["N1", "N2"],
+        "subgraph_edge_ids": ["E1"],
+        "answer_summary": "paper_1 evaluates PB-01 using Differential Scanning Calorimetry (DSC) at 10 K/min.",
+        "evidence_refs": [{"source_id": "paper_1", "paragraph_id": "p1-1"}],
+        "unconfirmed_or_missing": []
+      },
+      {
+        "query_id": "Q2",
+        "query_text": "Which concepts span both papers without merging experimental conditions?",
+        "subgraph_node_ids": ["N2"],
+        "subgraph_edge_ids": [],
+        "answer_summary": "DSC is aligned as an abstract concept; PB-01 and Cat-X remain unmerged.",
+        "evidence_refs": [
+          {"source_id": "paper_1", "paragraph_id": "p1-1"},
+          {"source_id": "paper_2", "paragraph_id": "p2-1"}
+        ],
+        "unconfirmed_or_missing": []
+      },
+      {
+        "query_id": "Q3",
+        "query_text": "Can raw DSC thermogram curves be compared directly from these excerpts?",
+        "subgraph_node_ids": ["N2"],
+        "subgraph_edge_ids": [],
+        "answer_summary": "Cannot be determined because raw thermogram curves and supplementary tables are not supplied.",
+        "evidence_refs": [],
+        "unconfirmed_or_missing": ["Raw thermogram curves and figure pixels are absent from text-only input."]
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "element_id": "N1",
+      "source_id": "paper_1",
+      "paragraph_id": "p1-1",
+      "section": "Methods",
+      "verbatim_excerpt": "Polymer batch PB-01 was evaluated using Differential Scanning Calorimetry (DSC) at 10 K/min."
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "pagination_boundary",
+      "description": "Paragraph IDs used without synthetic PDF page numbers."
+    }
+  ]
+}

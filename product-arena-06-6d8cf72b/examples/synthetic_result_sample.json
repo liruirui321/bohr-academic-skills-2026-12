@@ -1,0 +1,103 @@
+{
+  "_example_notice": "100% synthetic non-spoiler example for schema illustration only.",
+  "case_id": "SYN-NOTES-001",
+  "status": "success",
+  "status_reason": "Generated 2 section-aligned summaries and 2 knowledge items.",
+  "result": {
+    "paper_card": {
+      "title": "Synthetic Membrane Filtration Study",
+      "authors": ["Alice Example"],
+      "doi": "10.0000/syn.notes1",
+      "research_question": "Does Membrane M-2 improve salt rejection under 2.0 MPa cross-flow?",
+      "data_and_corpus": "Source synthetic_paper (4 parsed blocks).",
+      "method_and_conditions": "Tested at 25 °C under 2.0 MPa cross-flow with 2000 ppm NaCl feed.",
+      "key_findings": ["Membrane M-2 achieved 98.4% NaCl rejection at 2.0 MPa."],
+      "limitations_and_boundaries": ["Long-term fouling beyond 72 h was not reported."],
+      "not_reported": ["Raw permeate flux time-series table"]
+    },
+    "section_summaries": [
+      {
+        "section_id": "SEC-1",
+        "heading": "1. Introduction",
+        "heading_level": 1,
+        "order_index": 1,
+        "purpose": "Establish need for high-rejection reverse osmosis membranes.",
+        "method_or_approach": "Literature framing.",
+        "key_results": "Defines salt rejection target.",
+        "conclusions": "Motivated M-2 synthesis.",
+        "conditions_and_prerequisites": "Applies to brackish NaCl feed.",
+        "transition_from_prev": "Opening section establishing study scope.",
+        "provenance_anchor": {
+          "source_id": "synthetic_paper",
+          "section": "1. Introduction",
+          "paragraph_id": "synthetic_paper-p1",
+          "page": null,
+          "verbatim_excerpt": "Membrane M-2 was designed for Reverse Osmosis (RO) desalination."
+        }
+      },
+      {
+        "section_id": "SEC-2",
+        "heading": "2. Results",
+        "heading_level": 1,
+        "order_index": 2,
+        "purpose": "Evaluate rejection performance.",
+        "method_or_approach": "Cross-flow cell at 25 °C and 2.0 MPa with 2000 ppm NaCl.",
+        "key_results": "Membrane M-2 achieved 98.4% NaCl rejection.",
+        "conclusions": "Stable over 24 h; fouling beyond 72 h unreported.",
+        "conditions_and_prerequisites": "25 °C, 2.0 MPa, 2000 ppm NaCl.",
+        "transition_from_prev": "Follows from 1. Introduction by testing M-2 experimentally.",
+        "provenance_anchor": {
+          "source_id": "synthetic_paper",
+          "section": "2. Results",
+          "paragraph_id": "synthetic_paper-p2",
+          "page": null,
+          "verbatim_excerpt": "At 25 °C and 2.0 MPa, Membrane M-2 achieved 98.4% NaCl rejection."
+        }
+      }
+    ],
+    "knowledge_items": [
+      {
+        "item_id": "KI-1",
+        "item_type": "Finding",
+        "canonical_term": "Membrane M-2 salt rejection",
+        "aliases": ["RO rejection"],
+        "summary": "Membrane M-2 achieved 98.4% NaCl rejection.",
+        "conditions": "25 °C, 2.0 MPa, 2000 ppm NaCl.",
+        "verification_mode": "machine_verifiable",
+        "provenance_anchor": {
+          "source_id": "synthetic_paper",
+          "section": "2. Results",
+          "paragraph_id": "synthetic_paper-p2",
+          "page": null,
+          "verbatim_excerpt": "At 25 °C and 2.0 MPa, Membrane M-2 achieved 98.4% NaCl rejection."
+        }
+      }
+    ],
+    "terminology_map": [
+      {
+        "canonical_term": "Reverse Osmosis",
+        "aliases": ["RO"],
+        "definition": "Reverse Osmosis (RO)",
+        "source_id": "synthetic_paper",
+        "paragraph_id": "synthetic_paper-p1"
+      }
+    ],
+    "notes_markdown_path": "notes.md"
+  },
+  "evidence": [
+    {
+      "element_id": "SEC-2",
+      "source_id": "synthetic_paper",
+      "section": "2. Results",
+      "paragraph_id": "synthetic_paper-p2",
+      "page": null,
+      "verbatim_excerpt": "At 25 °C and 2.0 MPa, Membrane M-2 achieved 98.4% NaCl rejection."
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "pagination_boundary",
+      "description": "Non-PDF input uses paragraph_id anchors."
+    }
+  ]
+}

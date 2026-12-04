@@ -1,0 +1,72 @@
+{
+  "_example_notice": "100% synthetic non-spoiler example for schema illustration only.",
+  "case_id": "SYN-MATH-001",
+  "status": "success",
+  "status_reason": "Parsed 1 MathML equation, mapped 3 explicit variables, and verified 1 numerical substitution.",
+  "result": {
+    "missing_math_branch": false,
+    "formulas": [
+      {
+        "formula_id": "eq-1",
+        "source_id": "source-formulas",
+        "kind": "disp-formula",
+        "latex": "\\eta = \\frac{{P}_{out}}{{P}_{in}}",
+        "brace_balanced": true,
+        "locator": "source-formulas.xml#eq-1"
+      }
+    ],
+    "variable_table": [
+      {
+        "symbol": "\\eta",
+        "meaning": "Energy conversion efficiency",
+        "unit": "dimensionless",
+        "domain_or_range": "(0, 1]",
+        "definition_source": "text_explicit",
+        "locator": "p1",
+        "verbatim_excerpt": "where eta is the energy conversion efficiency defined as P_out / P_in."
+      },
+      {
+        "symbol": "P_out",
+        "meaning": "Output power",
+        "unit": "W",
+        "domain_or_range": "> 0",
+        "definition_source": "text_explicit",
+        "locator": "p1",
+        "verbatim_excerpt": "Output power P_out = 42.0 W for input power P_in = 50.0 W gives eta = 0.84."
+      }
+    ],
+    "derivation_steps": [
+      {
+        "step_id": "S1",
+        "from_formula_id": "eq-1",
+        "transformation": "Direct substitution of steady-state P_out and P_in.",
+        "assumptions_and_approximations": ["Steady-state operation with negligible stray capacitance loss"],
+        "boundary_conditions": "P_in > 0"
+      }
+    ],
+    "numerical_checks": [
+      {
+        "check_id": "NC-1",
+        "formula_id": "eq-1",
+        "python_expr": "P_out / P_in",
+        "variable_bindings": {"P_out": 42.0, "P_in": 50.0},
+        "reported_value": 0.84,
+        "computed_value": 0.84,
+        "abs_error": 0.0,
+        "rel_error": 0.0,
+        "order_of_magnitude_match": true,
+        "verification_status": "verified_match"
+      }
+    ],
+    "reported_metrics_verified": []
+  },
+  "evidence": [
+    {
+      "element_id": "eq-1",
+      "source_id": "source-formulas",
+      "locator": "source-formulas.xml#eq-1",
+      "verbatim_excerpt": "\\eta = \\frac{{P}_{out}}{{P}_{in}}"
+    }
+  ],
+  "uncertainties": []
+}

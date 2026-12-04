@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Structured Literature Notes Output Contract (Reading 10)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "unreadable", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["paper_card", "section_summaries", "knowledge_items", "terminology_map"],
+      "properties": {
+        "paper_card": {
+          "type": "object",
+          "required": [
+            "title", "research_question", "data_and_corpus",
+            "method_and_conditions", "key_findings",
+            "limitations_and_boundaries", "not_reported"
+          ],
+          "properties": {
+            "title": {"type": "string"},
+            "authors": {"type": "array", "items": {"type": "string"}},
+            "doi": {"type": ["string", "null"]},
+            "research_question": {"type": "string"},
+            "data_and_corpus": {"type": "string"},
+            "method_and_conditions": {"type": "string"},
+            "key_findings": {"type": "array", "items": {"type": "string"}},
+            "limitations_and_boundaries": {"type": "array", "items": {"type": "string"}},
+            "not_reported": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "section_summaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "section_id", "heading", "heading_level", "order_index",
+              "purpose", "method_or_approach", "key_results", "conclusions",
+              "conditions_and_prerequisites", "transition_from_prev", "provenance_anchor"
+            ]
+          }
+        },
+        "knowledge_items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "item_id", "item_type", "canonical_term", "aliases",
+              "summary", "conditions", "verification_mode", "provenance_anchor"
+            ],
+            "properties": {
+              "item_id": {"type": "string"},
+              "item_type": {"type": "string", "enum": ["Concept", "Variable", "Method", "Finding", "Limitation"]},
+              "canonical_term": {"type": "string"},
+              "aliases": {"type": "array", "items": {"type": "string"}},
+              "summary": {"type": "string"},
+              "conditions": {"type": "string"},
+              "verification_mode": {"type": "string", "enum": ["machine_verifiable", "human_review_required"]},
+              "provenance_anchor": {
+                "type": "object",
+                "required": ["source_id", "section", "paragraph_id", "verbatim_excerpt"]
+              }
+            }
+          }
+        },
+        "terminology_map": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["canonical_term", "aliases", "definition", "source_id", "paragraph_id"]
+          }
+        },
+        "notes_markdown_path": {"type": ["string", "null"]}
+      }
+    },
+    "evidence": {"type": "array"},
+    "uncertainties": {"type": "array"}
+  }
+}
