@@ -1,0 +1,144 @@
+{
+  "case_id": "SYN-CIT-01",
+  "result": {
+    "summary": {
+      "overall_assessment": "Synthetic demo: detected 1 over-claim citation mismatch, 1 cross-section sample-size contradiction, and 1 unprovided external reference marked pending_review.",
+      "counts_by_category": {
+        "factual_error": 1,
+        "insufficient_evidence": 2,
+        "compliance_issue": 0,
+        "advisory": 0,
+        "passed": 1
+      }
+    },
+    "findings": [
+      {
+        "finding_id": "F01",
+        "facet": "citation_support",
+        "category": "insufficient_evidence",
+        "severity": "major",
+        "severity_rationale": "Claim extends an in-vitro finding to clinical human efficacy without supporting evidence.",
+        "citation_support_verdict": "partial_support",
+        "verification_status": "verified_defect",
+        "location": {
+          "file": "manuscript.txt",
+          "section": "Introduction",
+          "page": null,
+          "paragraph": 1,
+          "locator_string": "manuscript.txt#P-:Sec:Introduction:paragraph1"
+        },
+        "source_quote": "Compound X cures hypertension in elderly patients [1].",
+        "claim_or_target": "Clinical cure claim attributed to [1]",
+        "judgment_basis": "Provided excerpt in sources.txt for [1] reports only in-vitro ACE inhibition in cell culture, not elderly clinical outcomes.",
+        "recommendation": "Revise the sentence in Introduction paragraph 1 to state that [1] demonstrated in-vitro ACE inhibition rather than clinical cure in elderly patients.",
+        "evidence_ids": ["E01", "E02"]
+      },
+      {
+        "finding_id": "F02",
+        "facet": "factual_verification",
+        "category": "factual_error",
+        "severity": "critical",
+        "severity_rationale": "Primary cohort sample size contradicts between Abstract and Methods.",
+        "citation_support_verdict": "not_applicable",
+        "verification_status": "verified_defect",
+        "location": {
+          "file": "manuscript.txt",
+          "section": "Methods",
+          "page": null,
+          "paragraph": 1,
+          "locator_string": "manuscript.txt#P-:Sec:Methods:paragraph1"
+        },
+        "source_quote": "We enrolled n = 80 participants in total.",
+        "claim_or_target": "Sample size mismatch vs Abstract (N = 120)",
+        "judgment_basis": "Abstract states N = 120 participants whereas Methods paragraph 1 states n = 80 participants with no attrition explanation.",
+        "recommendation": "Reconcile the sample size between Abstract and Methods (report screening N vs final analytic n explicitly).",
+        "evidence_ids": ["E03"]
+      },
+      {
+        "finding_id": "F03",
+        "facet": "citation_support",
+        "category": "insufficient_evidence",
+        "severity": "minor",
+        "severity_rationale": "External citation [2] full text is not included in the review bundle.",
+        "citation_support_verdict": "unable_to_determine",
+        "verification_status": "pending_review",
+        "location": {
+          "file": "manuscript.txt",
+          "section": "Discussion",
+          "page": null,
+          "paragraph": 1,
+          "locator_string": "manuscript.txt#P-:Sec:Discussion:paragraph1"
+        },
+        "source_quote": "This aligns with prior baseline drift estimates [2].",
+        "claim_or_target": "Alignment claim citing [2]",
+        "judgment_basis": "Full text of reference [2] is absent from /input/ materials; marked pending_review without guessing.",
+        "recommendation": "Supply the full text or verified excerpt of reference [2] to confirm baseline drift alignment.",
+        "evidence_ids": ["E04"]
+      }
+    ],
+    "facet_coverage": {
+      "factual_verification": "issue_found",
+      "citation_support": "issue_found",
+      "method_design": "checked",
+      "statistical_reporting": "checked",
+      "argument_chain": "issue_found",
+      "academic_norms": "checked"
+    },
+    "passed_items": [
+      {
+        "facet": "academic_norms",
+        "locator": "manuscript.txt#P-:Sec:Data Availability:paragraph1",
+        "note": "Ethics and Data Availability statements present."
+      }
+    ],
+    "pending_review_items": [
+      {
+        "finding_id": "F03",
+        "reason": "Full text of reference [2] not provided in input bundle."
+      }
+    ],
+    "unchecked_items": []
+  },
+  "evidence": [
+    {
+      "evidence_id": "E01",
+      "finding_id": "F01",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Introduction:paragraph1",
+      "verbatim_excerpt": "Compound X cures hypertension in elderly patients [1].",
+      "source_status": "verified_in_input"
+    },
+    {
+      "evidence_id": "E02",
+      "finding_id": "F01",
+      "source_file": "sources.txt",
+      "locator": "sources.txt#P-:Sec:Document:paragraph1",
+      "verbatim_excerpt": "[1] Doe et al. (2023): Compound X inhibited ACE activity in vitro by 42%.",
+      "source_status": "verified_in_input"
+    },
+    {
+      "evidence_id": "E03",
+      "finding_id": "F02",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Methods:paragraph1",
+      "verbatim_excerpt": "We enrolled n = 80 participants in total.",
+      "source_status": "verified_in_input"
+    },
+    {
+      "evidence_id": "E04",
+      "finding_id": "F03",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Discussion:paragraph1",
+      "verbatim_excerpt": "This aligns with prior baseline drift estimates [2].",
+      "source_status": "external_fulltext_missing"
+    }
+  ],
+  "status": {
+    "code": "partial",
+    "reason": "Completed review of provided files; reference [2] full text unavailable offline and marked pending_review."
+  },
+  "uncertainties": [
+    "Full text of reference [2] was not provided in /input/, so semantic alignment of F03 cannot be verified offline."
+  ],
+  "changes": []
+}

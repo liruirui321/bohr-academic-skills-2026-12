@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0.0",
+  "view_types": [
+    {
+      "code": "original_body",
+      "counts_as_full_body": true,
+      "description": "Primary full-text publication in its original language."
+    },
+    {
+      "code": "publisher_full_translation",
+      "counts_as_full_body": true,
+      "description": "Publisher-authorized full-text translation of an existing primary work."
+    },
+    {
+      "code": "english_abstract_only",
+      "counts_as_full_body": false,
+      "description": "Record providing only an English title/abstract while full body is unavailable or in another language."
+    },
+    {
+      "code": "bilingual_edition",
+      "counts_as_full_body": true,
+      "description": "Single publication containing parallel full text in two languages."
+    },
+    {
+      "code": "exact_duplicate",
+      "counts_as_full_body": false,
+      "description": "Identical copy of an existing view across exports or indexes; excluded from unique work count."
+    },
+    {
+      "code": "unknown_view",
+      "counts_as_full_body": false,
+      "description": "Insufficient metadata or body access to verify view type; requires uncertainty entry."
+    }
+  ],
+  "alignment_statuses": [
+    "verified_in_corpus",
+    "variant_matched",
+    "unmatched_in_local_corpus",
+    "mistranslation_risk_flagged"
+  ],
+  "language_codes": ["en", "pt", "zh", "ja", "de", "es", "fr", "unknown"]
+}

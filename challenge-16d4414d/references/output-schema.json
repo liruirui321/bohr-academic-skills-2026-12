@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PaperLogicArgumentAuditResult",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "uncertainties", "changes"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["summary", "findings", "facet_coverage", "passed_items", "pending_review_items", "unchecked_items"],
+      "properties": {
+        "summary": {"type": "object"},
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "finding_id",
+              "facet",
+              "logic_dimension",
+              "claim_attribution",
+              "category",
+              "severity",
+              "severity_rationale",
+              "location",
+              "source_quote",
+              "claim_or_target",
+              "judgment_basis",
+              "recommendation",
+              "verification_status"
+            ],
+            "properties": {
+              "finding_id": {"type": "string"},
+              "facet": {
+                "type": "string",
+                "enum": [
+                  "factual_verification",
+                  "citation_support",
+                  "method_design",
+                  "statistical_reporting",
+                  "argument_chain",
+                  "academic_norms"
+                ]
+              },
+              "logic_dimension": {
+                "type": "string",
+                "enum": [
+                  "claim_extraction",
+                  "evidence_support",
+                  "inference_chain",
+                  "section_coherence",
+                  "severity_and_revision"
+                ]
+              },
+              "claim_attribution": {
+                "type": "string",
+                "enum": [
+                  "author_claim",
+                  "attributed_viewpoint",
+                  "hypothetical_or_control",
+                  "cross_section_comparison"
+                ]
+              },
+              "category": {
+                "type": "string",
+                "enum": ["factual_error", "insufficient_evidence", "compliance_issue", "advisory", "passed"]
+              },
+              "severity": {"type": "string", "enum": ["critical", "major", "minor", "info"]},
+              "verification_status": {
+                "type": "string",
+                "enum": ["verified_defect", "pending_review", "passed", "not_applicable"]
+              },
+              "location": {
+                "type": "object",
+                "required": ["file", "section", "sentence", "locator_string"],
+                "properties": {
+                  "file": {"type": "string"},
+                  "section": {"type": "string"},
+                  "page": {"type": ["integer", "null"]},
+                  "paragraph": {"type": ["integer", "string", "null"]},
+                  "sentence": {"type": ["integer", "string"]},
+                  "locator_string": {"type": "string"}
+                }
+              },
+              "source_quote": {"type": "string", "minLength": 1},
+              "claim_or_target": {"type": "string"},
+              "judgment_basis": {"type": "string", "minLength": 5},
+              "severity_rationale": {"type": "string", "minLength": 4},
+              "recommendation": {"type": "string", "minLength": 10},
+              "evidence_ids": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "facet_coverage": {"type": "object"},
+        "passed_items": {"type": "array"},
+        "pending_review_items": {"type": "array"},
+        "unchecked_items": {"type": "array"}
+      }
+    },
+    "evidence": {"type": "array"},
+    "status": {"type": "object", "required": ["code", "reason"]},
+    "uncertainties": {"type": "array", "items": {"type": "string"}},
+    "changes": {"type": "array"}
+  }
+}

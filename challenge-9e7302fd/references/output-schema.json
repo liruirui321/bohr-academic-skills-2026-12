@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MethodologyStatsReviewResult",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "uncertainties", "changes"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["summary", "findings", "facet_coverage", "passed_items", "pending_review_items", "unchecked_items"],
+      "properties": {
+        "summary": {"type": "object"},
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "finding_id",
+              "facet",
+              "method_dimension",
+              "category",
+              "reporting_gap_type",
+              "severity",
+              "severity_rationale",
+              "location",
+              "source_quote",
+              "claim_or_target",
+              "judgment_basis",
+              "recommendation",
+              "verification_status"
+            ],
+            "properties": {
+              "finding_id": {"type": "string"},
+              "facet": {
+                "type": "string",
+                "enum": [
+                  "factual_verification",
+                  "citation_support",
+                  "method_design",
+                  "statistical_reporting",
+                  "argument_chain",
+                  "academic_norms"
+                ]
+              },
+              "method_dimension": {
+                "type": "string",
+                "enum": [
+                  "study_design",
+                  "variable_definition",
+                  "statistical_methods",
+                  "sample_size_power",
+                  "result_reporting",
+                  "cross_cutting"
+                ]
+              },
+              "category": {
+                "type": "string",
+                "enum": ["factual_error", "insufficient_evidence", "compliance_issue", "advisory", "passed"]
+              },
+              "reporting_gap_type": {
+                "type": "string",
+                "enum": [
+                  "not_reported",
+                  "methodological_error",
+                  "reporting_contradiction",
+                  "acceptable_with_caveat",
+                  "compliant"
+                ]
+              },
+              "severity": {"type": "string", "enum": ["critical", "major", "minor", "info"]},
+              "verification_status": {
+                "type": "string",
+                "enum": ["verified_defect", "pending_review", "passed", "not_applicable"]
+              },
+              "location": {
+                "type": "object",
+                "required": ["file", "section", "locator_string"],
+                "properties": {
+                  "file": {"type": "string"},
+                  "section": {"type": "string"},
+                  "page": {"type": ["integer", "null"]},
+                  "paragraph": {"type": ["integer", "string", "null"]},
+                  "locator_string": {"type": "string"}
+                }
+              },
+              "source_quote": {"type": "string", "minLength": 1},
+              "claim_or_target": {"type": "string"},
+              "judgment_basis": {"type": "string", "minLength": 5},
+              "severity_rationale": {"type": "string", "minLength": 4},
+              "recommendation": {"type": "string", "minLength": 8},
+              "evidence_ids": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "facet_coverage": {"type": "object"},
+        "passed_items": {"type": "array"},
+        "pending_review_items": {"type": "array"},
+        "unchecked_items": {"type": "array"}
+      }
+    },
+    "evidence": {"type": "array"},
+    "status": {"type": "object", "required": ["code", "reason"]},
+    "uncertainties": {"type": "array", "items": {"type": "string"}},
+    "changes": {"type": "array"}
+  }
+}

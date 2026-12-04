@@ -1,0 +1,27 @@
+{
+  "case_id": "SYN-CIT-01",
+  "status": "partial",
+  "status_reason": "Consolidated 4 raw nodes into 3 canonical works around seed S1 across backward and forward edges; R1 flagged retracted.",
+  "result": {
+    "graph_summary": {"seed_count": 1, "raw_node_count": 4, "canonical_node_count": 3, "edge_count": 4},
+    "canonical_nodes": [
+      {"canonical_node_id": "S1", "title": "Synthetic Seed Proton Model", "network_role": "seed", "hop_distance": 0, "retracted_or_corrected": false},
+      {"canonical_node_id": "F1", "title": "Synthetic Foundational Solver", "network_role": "foundational_origin", "hop_distance": 1, "retracted_or_corrected": false},
+      {"canonical_node_id": "C1", "title": "Synthetic Followup Benchmark", "network_role": "retracted_or_corrected", "hop_distance": 1, "retracted_or_corrected": true}
+    ],
+    "citation_edges": [
+      {"source_node_id": "S1", "target_node_id": "F1", "edge_type": "cites_backward", "source_db": "crossref_local"},
+      {"source_node_id": "F1", "target_node_id": "S1", "edge_type": "cited_by_forward", "source_db": "crossref_local"},
+      {"source_node_id": "C1", "target_node_id": "S1", "edge_type": "cites_backward", "source_db": "europepmc_local"},
+      {"source_node_id": "S1", "target_node_id": "C1", "edge_type": "cited_by_forward", "source_db": "europepmc_local"}
+    ],
+    "citation_paths": [
+      {"seed_id": "S1", "target_id": "F1", "hop_count": 1, "hops": [{"from": "S1", "to": "F1", "edge_type": "cites_backward", "source_db": "crossref_local"}]}
+    ],
+    "related_work_signals": [],
+    "stopping_criteria": {"max_hops": 3, "reason": "local_retained_graph_exhausted"},
+    "boundary_declaration": {"live_remote_coverage": "not_checked_offline", "global_novelty_claim": false}
+  },
+  "evidence": [{"element_id": "EV-01", "source_document_id": "case.json", "locator": "nodes[0]", "verbatim_excerpt": "Synthetic Seed Proton Model"}],
+  "uncertainties": [{"issue_type": "retracted_or_corrected_node", "description": "C1 is marked retracted in source metadata.", "manual_review_target": "node:C1"}]
+}

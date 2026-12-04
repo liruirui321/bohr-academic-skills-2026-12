@@ -1,0 +1,27 @@
+{
+  "case_id": "SYN-MDB-01",
+  "status": "partial",
+  "status_reason": "Merged 3 unique records from 4 raw multi-database hits; pubmed_local degraded (rate_limited) and CAN-001 year conflict logged.",
+  "result": {
+    "merge_summary": {"raw_total_records": 4, "duplicates_merged_count": 1, "merged_unique_records": 3},
+    "source_execution_log": [
+      {"source_db": "crossref_local", "query_string": "membrane", "degradation_status": "offline_snapshot_only", "raw_hit_count": 2},
+      {"source_db": "europepmc_local", "query_string": "membrane", "degradation_status": "offline_snapshot_only", "raw_hit_count": 2},
+      {"source_db": "pubmed_local", "query_string": "membrane", "degradation_status": "rate_limited", "raw_hit_count": 0}
+    ],
+    "source_coverage_summary": [
+      {"source_db": "crossref_local", "raw_hits": 2, "unique_only_hits": 1, "shared_hits": 1},
+      {"source_db": "europepmc_local", "raw_hits": 2, "unique_only_hits": 1, "shared_hits": 1},
+      {"source_db": "pubmed_local", "raw_hits": 0, "unique_only_hits": 0, "shared_hits": 0}
+    ],
+    "merged_records": [
+      {"canonical_id": "CAN-001", "source_dbs": ["crossref_local", "europepmc_local"], "field_provenance": {"title": "crossref_local", "doi": "crossref_local", "year": "crossref_local"}, "field_status": {"title": "present", "doi": "present", "year": "present"}},
+      {"canonical_id": "CAN-002", "source_dbs": ["crossref_local"], "field_provenance": {"title": "crossref_local", "doi": "crossref_local"}, "field_status": {"title": "present", "doi": "present"}},
+      {"canonical_id": "CAN-003", "source_dbs": ["europepmc_local"], "field_provenance": {"title": "europepmc_local"}, "field_status": {"title": "present"}}
+    ],
+    "field_conflicts": [{"canonical_id": "CAN-001", "field": "year", "values": {"crossref_local": 2022, "europepmc_local": 2023}, "winning_source": "crossref_local"}],
+    "boundary_declaration": {"live_remote_coverage": "not_checked_offline", "global_novelty_claim": false}
+  },
+  "evidence": [{"element_id": "EV-01", "source_document_id": "case.json", "locator": "database_responses[0].records[0]", "verbatim_excerpt": "Synthetic Membrane Transport Kinetics"}],
+  "uncertainties": [{"issue_type": "source_degradation", "description": "pubmed_local rate_limited; 0 hits retrieved.", "manual_review_target": "source:pubmed_local"}]
+}

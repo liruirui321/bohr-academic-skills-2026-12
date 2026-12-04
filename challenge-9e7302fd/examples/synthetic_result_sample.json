@@ -1,0 +1,137 @@
+{
+  "case_id": "SYN-METH-01",
+  "result": {
+    "summary": {
+      "overall_assessment": "Synthetic demo: identified 1 CI/p-value reporting contradiction, 1 unpaired-vs-paired statistical test misuse, and 1 omitted a priori sample-size calculation properly classified as not_reported.",
+      "counts_by_category": {
+        "factual_error": 2,
+        "insufficient_evidence": 1,
+        "compliance_issue": 0,
+        "advisory": 0,
+        "passed": 1
+      }
+    },
+    "findings": [
+      {
+        "finding_id": "M01",
+        "facet": "statistical_reporting",
+        "method_dimension": "result_reporting",
+        "category": "factual_error",
+        "reporting_gap_type": "reporting_contradiction",
+        "severity": "critical",
+        "severity_rationale": "Primary endpoint OR confidence interval crosses 1.0 yet claims p = 0.003, directly contradicting statistical inference.",
+        "verification_status": "verified_defect",
+        "location": {
+          "file": "manuscript.txt",
+          "section": "Results",
+          "page": null,
+          "paragraph": 1,
+          "locator_string": "manuscript.txt#P-:Sec:Results:paragraph1"
+        },
+        "source_quote": "Treatment yielded OR = 1.42 (95% CI: 0.91-2.18), p = 0.003.",
+        "claim_or_target": "Primary endpoint OR and p-value consistency",
+        "judgment_basis": "A two-sided 95% CI [0.91, 2.18] includes the null value 1.0, which is mathematically incompatible with p = 0.003 under standard Wald/log-OR inference.",
+        "recommendation": "Re-verify the regression output in Results paragraph 1 and correct either the 95% CI bounds or the p-value with exact model diagnostics.",
+        "evidence_ids": ["E01"]
+      },
+      {
+        "finding_id": "M02",
+        "facet": "method_design",
+        "method_dimension": "statistical_methods",
+        "category": "factual_error",
+        "reporting_gap_type": "methodological_error",
+        "severity": "major",
+        "severity_rationale": "Independent-samples t-test violates independence for paired pre-post measurements on the same subjects.",
+        "verification_status": "verified_defect",
+        "location": {
+          "file": "manuscript.txt",
+          "section": "Methods",
+          "page": null,
+          "paragraph": 2,
+          "locator_string": "manuscript.txt#P-:Sec:Methods:paragraph2"
+        },
+        "source_quote": "Pre- and post-treatment scores from the same 40 patients were compared using an independent-samples t-test.",
+        "claim_or_target": "Within-subject pre-post comparison test choice",
+        "judgment_basis": "Measurements come from the same 40 patients before and after treatment, requiring a paired test or repeated-measures/mixed model.",
+        "recommendation": "Replace the independent-samples t-test in Methods paragraph 2 with a paired t-test (or Wilcoxon signed-rank test if non-normal) and recompute test statistics.",
+        "evidence_ids": ["E02"]
+      },
+      {
+        "finding_id": "M03",
+        "facet": "method_design",
+        "method_dimension": "sample_size_power",
+        "category": "insufficient_evidence",
+        "reporting_gap_type": "not_reported",
+        "severity": "minor",
+        "severity_rationale": "A priori power calculation parameters are omitted, affecting reproducibility without proving arithmetic error.",
+        "verification_status": "verified_defect",
+        "location": {
+          "file": "manuscript.txt",
+          "section": "Methods",
+          "page": null,
+          "paragraph": 1,
+          "locator_string": "manuscript.txt#P-:Sec:Methods:paragraph1"
+        },
+        "source_quote": "Forty patients were recruited at Clinic A between January and March.",
+        "claim_or_target": "Sample size justification and power assumptions",
+        "judgment_basis": "Methods paragraph 1 states n = 40 recruitment without reporting expected effect size, alpha, or target statistical power.",
+        "recommendation": "Add the a priori sample-size formula inputs (assumed effect size, two-sided alpha, and target power) to Methods paragraph 1 or state if sample size was convenience-based.",
+        "evidence_ids": ["E03"]
+      }
+    ],
+    "facet_coverage": {
+      "factual_verification": "issue_found",
+      "citation_support": "checked",
+      "method_design": "issue_found",
+      "statistical_reporting": "issue_found",
+      "argument_chain": "checked",
+      "academic_norms": "checked",
+      "study_design": "checked",
+      "variable_definition": "checked",
+      "statistical_methods": "issue_found",
+      "sample_size_power": "issue_found",
+      "result_reporting": "issue_found"
+    },
+    "passed_items": [
+      {
+        "facet": "study_design",
+        "locator": "manuscript.txt#P-:Sec:Methods:paragraph1",
+        "note": "Inclusion criteria and recruitment window explicitly stated."
+      }
+    ],
+    "pending_review_items": [],
+    "unchecked_items": []
+  },
+  "evidence": [
+    {
+      "evidence_id": "E01",
+      "finding_id": "M01",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Results:paragraph1",
+      "verbatim_excerpt": "Treatment yielded OR = 1.42 (95% CI: 0.91-2.18), p = 0.003.",
+      "source_status": "verified_in_input"
+    },
+    {
+      "evidence_id": "E02",
+      "finding_id": "M02",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Methods:paragraph2",
+      "verbatim_excerpt": "Pre- and post-treatment scores from the same 40 patients were compared using an independent-samples t-test.",
+      "source_status": "verified_in_input"
+    },
+    {
+      "evidence_id": "E03",
+      "finding_id": "M03",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Methods:paragraph1",
+      "verbatim_excerpt": "Forty patients were recruited at Clinic A between January and March.",
+      "source_status": "verified_in_input"
+    }
+  ],
+  "status": {
+    "code": "success",
+    "reason": "All 5 methodological dimensions and 6 general facets audited against full source text."
+  },
+  "uncertainties": [],
+  "changes": []
+}

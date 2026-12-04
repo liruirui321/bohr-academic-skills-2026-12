@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cross-Language Analyzer Config Schema (challenge-802a7115)",
+  "type": "object",
+  "properties": {
+    "title_similarity_threshold": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 1.0,
+      "default": 0.85
+    },
+    "declared_languages": {
+      "type": "array",
+      "items": {"type": "string"},
+      "default": ["en", "pt", "zh"]
+    },
+    "enable_back_translation_check": {
+      "type": "boolean",
+      "default": true
+    },
+    "strict_abstract_only_boundary": {
+      "type": "boolean",
+      "default": true
+    },
+    "allow_live_remote_queries": {
+      "type": "boolean",
+      "default": false
+    }
+  }
+}

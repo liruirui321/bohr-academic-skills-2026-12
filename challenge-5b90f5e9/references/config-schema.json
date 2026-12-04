@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Systematic Screening Auditor Config Schema (challenge-5b90f5e9)",
+  "type": "object",
+  "properties": {
+    "title_dedup_threshold": {"type": "number", "minimum": 0.6, "maximum": 1.0, "default": 0.88},
+    "id_collision_title_floor": {"type": "number", "minimum": 0.2, "maximum": 0.9, "default": 0.55},
+    "require_verbatim_excerpt_per_decision": {"type": "boolean", "default": true},
+    "escalate_missing_abstract_to_human": {"type": "boolean", "default": true},
+    "allow_live_database_claim": {"type": "boolean", "default": false}
+  }
+}

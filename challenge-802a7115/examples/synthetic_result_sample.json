@@ -1,0 +1,66 @@
+{
+  "case_id": "SYN-XLING-01",
+  "status": "partial",
+  "status_reason": "Aligned 3 canonical works across 6 views (1 Portuguese original, 1 publisher English translation, 1 English-abstract-only record, 2 exact duplicates); live remote coverage not checked offline.",
+  "result": {
+    "corpus_summary": {
+      "raw_view_count": 6,
+      "unique_work_count": 3,
+      "exact_duplicate_count": 2,
+      "english_abstract_only_count": 1
+    },
+    "term_alignment_table": [
+      {
+        "source_term": "inflamassoma",
+        "source_language": "pt",
+        "target_language": "en",
+        "controlled_term": "inflammasome activation",
+        "back_translation": "ativacao do inflamassoma",
+        "false_friend_risk": "low",
+        "alignment_status": "verified_in_corpus"
+      }
+    ],
+    "cross_language_queries": [
+      {"query_id": "XQ-PT", "language": "pt", "query_string": "inflamassoma AND estresse oxidativo"},
+      {"query_id": "XQ-EN", "language": "en", "query_string": "\"inflammasome activation\" AND \"oxidative stress\""}
+    ],
+    "view_inventory": [
+      {"view_id": "V1", "canonical_work_id": "W1", "source": "scielo_local", "doi": "10.9999/syn.w1", "view_type": "original_body", "body_language": "pt", "attribution": "Silva, A.", "full_body_accessible": true},
+      {"view_id": "V2", "canonical_work_id": "W1", "source": "publisher_local", "doi": "10.9999/syn.w1.en", "view_type": "publisher_full_translation", "body_language": "en", "attribution": "Silva, A.", "full_body_accessible": true},
+      {"view_id": "V3", "canonical_work_id": "W2", "source": "europepmc_local", "doi": "10.9999/syn.w2", "view_type": "original_body", "body_language": "en", "attribution": "Oliveira, M.", "full_body_accessible": true},
+      {"view_id": "V4", "canonical_work_id": "W2", "source": "crossref_local", "doi": "10.9999/syn.w2", "view_type": "exact_duplicate", "body_language": "en", "attribution": "Oliveira, M.", "full_body_accessible": false},
+      {"view_id": "V5", "canonical_work_id": "W3", "source": "lilacs_local", "doi": "10.9999/syn.w3", "view_type": "english_abstract_only", "body_language": "pt", "attribution": "Costa, R.", "full_body_accessible": false},
+      {"view_id": "V6", "canonical_work_id": "W3", "source": "crossref_local", "doi": "10.9999/syn.w3", "view_type": "exact_duplicate", "body_language": "pt", "attribution": "Costa, R.", "full_body_accessible": false}
+    ],
+    "canonical_works": [
+      {"canonical_work_id": "W1", "view_ids": ["V1", "V2"]},
+      {"canonical_work_id": "W2", "view_ids": ["V3", "V4"]},
+      {"canonical_work_id": "W3", "view_ids": ["V5", "V6"]}
+    ],
+    "question_alignments": [
+      {"question_id": "Q1", "matched_work_ids": ["W1", "W2"], "abstract_only_work_ids": ["W3"]}
+    ],
+    "boundary_declaration": {
+      "live_remote_coverage": "not_checked_offline",
+      "unseen_language_claim": false,
+      "new_study_claim": false
+    }
+  },
+  "evidence": [
+    {
+      "element_id": "EV-01",
+      "view_id": "V1",
+      "evidence_scope": "full_body",
+      "source_document_id": "case.json",
+      "locator": "views[0]",
+      "verbatim_excerpt": "Analise sintetica de ativacao do inflamassoma em modelo experimental."
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "abstract_only_boundary",
+      "description": "View V5 provides English abstract only; Portuguese full body was not available in local snapshot.",
+      "manual_review_target": "view:V5"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Question-Driven Search Config Schema (challenge-e7598a44)",
+  "type": "object",
+  "properties": {
+    "max_diminishing_rounds": {"type": "integer", "minimum": 1, "default": 2},
+    "title_similarity_threshold": {"type": "number", "minimum": 0.5, "maximum": 1.0, "default": 0.85},
+    "allow_live_database_claim": {"type": "boolean", "default": false},
+    "require_all_subquestions_accounted": {"type": "boolean", "default": true}
+  }
+}

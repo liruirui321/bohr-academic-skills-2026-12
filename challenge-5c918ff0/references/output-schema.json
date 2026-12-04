@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Multi-Database Search Output Contract (challenge-5c918ff0)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "merge_summary",
+        "source_execution_log",
+        "source_coverage_summary",
+        "merged_records",
+        "field_conflicts",
+        "boundary_declaration"
+      ],
+      "properties": {
+        "merge_summary": {
+          "type": "object",
+          "required": ["raw_total_records", "duplicates_merged_count", "merged_unique_records"]
+        },
+        "source_execution_log": {"type": "array"},
+        "source_coverage_summary": {"type": "array"},
+        "merged_records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["canonical_id", "source_dbs", "field_provenance", "field_status"]
+          }
+        },
+        "field_conflicts": {"type": "array"},
+        "boundary_declaration": {
+          "type": "object",
+          "required": ["live_remote_coverage", "global_novelty_claim"]
+        }
+      }
+    },
+    "evidence": {"type": "array"},
+    "uncertainties": {"type": "array"}
+  }
+}

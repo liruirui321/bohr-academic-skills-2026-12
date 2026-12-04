@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MethodologyStatsReviewerConfig",
+  "type": "object",
+  "properties": {
+    "strict_verbatim_grounding": {"type": "boolean", "default": true},
+    "separate_not_reported_from_error": {"type": "boolean", "const": true},
+    "required_general_facets": {
+      "type": "array",
+      "items": {"type": "string"},
+      "const": [
+        "factual_verification",
+        "citation_support",
+        "method_design",
+        "statistical_reporting",
+        "argument_chain",
+        "academic_norms"
+      ]
+    },
+    "required_method_dimensions": {
+      "type": "array",
+      "items": {"type": "string"},
+      "const": [
+        "study_design",
+        "variable_definition",
+        "statistical_methods",
+        "sample_size_power",
+        "result_reporting"
+      ]
+    },
+    "percentage_tolerance_pp": {"type": "number", "default": 1.5}
+  },
+  "required": [
+    "strict_verbatim_grounding",
+    "separate_not_reported_from_error",
+    "required_general_facets",
+    "required_method_dimensions"
+  ]
+}

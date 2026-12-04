@@ -1,0 +1,117 @@
+{
+  "case_id": "SYN-LOGIC-01",
+  "result": {
+    "summary": {
+      "overall_assessment": "Synthetic demo: detected 1 correlation-to-causation inference leap and 1 unfulfilled Introduction promise, while correctly preserving an attributed prior claim and an explicit negative control.",
+      "counts_by_category": {
+        "factual_error": 0,
+        "insufficient_evidence": 2,
+        "compliance_issue": 0,
+        "advisory": 0,
+        "passed": 1
+      }
+    },
+    "findings": [
+      {
+        "finding_id": "L01",
+        "facet": "argument_chain",
+        "logic_dimension": "inference_chain",
+        "claim_attribution": "author_claim",
+        "category": "insufficient_evidence",
+        "severity": "critical",
+        "severity_rationale": "Main Discussion conclusion upgrades a cross-sectional association into a direct causal mechanism without temporal or experimental control.",
+        "verification_status": "verified_defect",
+        "location": {
+          "file": "manuscript.txt",
+          "section": "Discussion",
+          "page": null,
+          "paragraph": 1,
+          "sentence": 1,
+          "locator_string": "manuscript.txt#P-:Sec:Discussion:paragraph1:Sent1"
+        },
+        "source_quote": "Our findings prove that daily screen exposure causes cognitive decline in adults.",
+        "claim_or_target": "Causal claim from observational cross-sectional design",
+        "judgment_basis": "Methods paragraph 1 states this is a single-timepoint cross-sectional survey (n = 300), which cannot establish causal direction or exclude reverse causation and confounding.",
+        "recommendation": "Revise Discussion paragraph 1 sentence 1 from 'prove that daily screen exposure causes' to 'suggest that higher daily screen exposure is cross-sectionally associated with' and discuss reverse causation.",
+        "evidence_ids": ["E01", "E02"]
+      },
+      {
+        "finding_id": "L02",
+        "facet": "factual_verification",
+        "logic_dimension": "section_coherence",
+        "claim_attribution": "cross_section_comparison",
+        "category": "insufficient_evidence",
+        "severity": "major",
+        "severity_rationale": "Introduction explicitly promises a longitudinal 12-month subgroup follow-up that is absent from Methods and Results.",
+        "verification_status": "verified_defect",
+        "location": {
+          "file": "manuscript.txt",
+          "section": "Introduction",
+          "page": null,
+          "paragraph": 1,
+          "sentence": 2,
+          "locator_string": "manuscript.txt#P-:Sec:Introduction:paragraph1:Sent2"
+        },
+        "source_quote": "We also evaluate longitudinal 12-month trajectories across age strata.",
+        "claim_or_target": "Promised 12-month longitudinal analysis missing in Results",
+        "judgment_basis": "Introduction paragraph 1 sentence 2 promises a 12-month longitudinal evaluation, but Results reports only baseline cross-sectional comparisons.",
+        "recommendation": "Either report the 12-month longitudinal subgroup results in Results or remove the promised longitudinal evaluation from Introduction paragraph 1 sentence 2.",
+        "evidence_ids": ["E03"]
+      }
+    ],
+    "facet_coverage": {
+      "factual_verification": "issue_found",
+      "citation_support": "checked",
+      "method_design": "issue_found",
+      "statistical_reporting": "checked",
+      "argument_chain": "issue_found",
+      "academic_norms": "checked",
+      "claim_extraction": "checked",
+      "evidence_support": "issue_found",
+      "inference_chain": "issue_found",
+      "section_coherence": "issue_found",
+      "severity_and_revision": "checked"
+    },
+    "passed_items": [
+      {
+        "facet": "argument_chain",
+        "locator": "manuscript.txt#P-:Sec:Introduction:paragraph1:Sent1",
+        "note": "Attributed viewpoint ('According to Miller et al., ...') correctly separated from author claims."
+      }
+    ],
+    "pending_review_items": [],
+    "unchecked_items": []
+  },
+  "evidence": [
+    {
+      "evidence_id": "E01",
+      "finding_id": "L01",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Discussion:paragraph1:Sent1",
+      "verbatim_excerpt": "Our findings prove that daily screen exposure causes cognitive decline in adults.",
+      "source_status": "verified_in_input"
+    },
+    {
+      "evidence_id": "E02",
+      "finding_id": "L01",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Methods:paragraph1:Sent1",
+      "verbatim_excerpt": "This cross-sectional survey enrolled n = 300 adults at a single visit.",
+      "source_status": "verified_in_input"
+    },
+    {
+      "evidence_id": "E03",
+      "finding_id": "L02",
+      "source_file": "manuscript.txt",
+      "locator": "manuscript.txt#P-:Sec:Introduction:paragraph1:Sent2",
+      "verbatim_excerpt": "We also evaluate longitudinal 12-month trajectories across age strata.",
+      "source_status": "verified_in_input"
+    }
+  ],
+  "status": {
+    "code": "success",
+    "reason": "Full manuscript indexed without truncation; all 5 logic dimensions and 6 general facets audited."
+  },
+  "uncertainties": [],
+  "changes": []
+}

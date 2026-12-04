@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CitationFactVerifierConfig",
+  "type": "object",
+  "properties": {
+    "strict_verbatim_grounding": {
+      "type": "boolean",
+      "default": true,
+      "description": "Require every source_quote to match extracted source text."
+    },
+    "allow_fabricated_external_citations": {
+      "type": "boolean",
+      "const": false,
+      "description": "Never extrapolate unprovided external reference texts; mark unable_to_determine as pending_review."
+    },
+    "required_facets": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "factual_verification",
+          "citation_support",
+          "method_design",
+          "statistical_reporting",
+          "argument_chain",
+          "academic_norms"
+        ]
+      },
+      "minItems": 6
+    },
+    "scanned_pdf_char_threshold_per_page": {
+      "type": "integer",
+      "minimum": 10,
+      "default": 30
+    }
+  },
+  "required": [
+    "strict_verbatim_grounding",
+    "allow_fabricated_external_citations",
+    "required_facets"
+  ]
+}

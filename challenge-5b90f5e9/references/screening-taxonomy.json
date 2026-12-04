@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0.0",
+  "decisions": ["include", "exclude", "uncertain_needs_human_review"],
+  "reason_codes": [
+    {"code": "INC_MEETS_ALL_CRITERIA", "applicable_decisions": ["include"], "description": "Title/abstract satisfies all active PICO/PECOS, study design, window, and language criteria."},
+    {"code": "EXC_WRONG_POPULATION", "applicable_decisions": ["exclude"], "description": "Study population or material system falls outside inclusion criteria."},
+    {"code": "EXC_WRONG_INTERVENTION", "applicable_decisions": ["exclude"], "description": "Intervention, exposure, or method does not match protocol scope."},
+    {"code": "EXC_WRONG_OUTCOME", "applicable_decisions": ["exclude"], "description": "Measured endpoints/outcomes are outside review scope."},
+    {"code": "EXC_WRONG_STUDY_DESIGN", "applicable_decisions": ["exclude"], "description": "Publication type/design excluded (e.g., editorial, narrative commentary, non-empirical note)."},
+    {"code": "EXC_WRONG_LANGUAGE", "applicable_decisions": ["exclude"], "description": "Language outside protocol eligibility."},
+    {"code": "EXC_OUT_OF_TIME_WINDOW", "applicable_decisions": ["exclude"], "description": "Publication year outside protocol date window."},
+    {"code": "EXC_OUT_OF_TOPIC_SCOPE", "applicable_decisions": ["exclude"], "description": "Explicitly addresses an unrelated domain/phenomenon verified in title/abstract."},
+    {"code": "UNC_INSUFFICIENT_ABSTRACT_NEEDS_FULLTEXT", "applicable_decisions": ["uncertain_needs_human_review"], "description": "Abstract missing or too brief to verify eligibility; requires full-text/human review."},
+    {"code": "UNC_BORDERLINE_HUMAN_REVIEW", "applicable_decisions": ["uncertain_needs_human_review"], "description": "Partial overlap or reviewer disagreement requiring researcher confirmation."}
+  ],
+  "conflict_types": [
+    "none",
+    "inclusion_vs_exclusion",
+    "reason_code_mismatch",
+    "criteria_interpretation_drift",
+    "missing_abstract_ambiguity"
+  ]
+}

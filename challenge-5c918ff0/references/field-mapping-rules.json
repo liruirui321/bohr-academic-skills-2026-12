@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.0.0",
+  "source_precedence": [
+    "publisher_local",
+    "crossref_local",
+    "europepmc_local",
+    "pubmed_local",
+    "openalex_local",
+    "organizer_local_import",
+    "csv_export",
+    "unspecified"
+  ],
+  "canonical_field_mappings": {
+    "doi": ["doi", "DOI"],
+    "pmid": ["pmid", "PMID"],
+    "pmcid": ["pmcid", "PMCID"],
+    "arxiv_id": ["arxiv_id", "arxiv"],
+    "title": ["title", "paper_title", "TI"],
+    "authors": ["authors", "author", "authorString", "AU"],
+    "journal": ["journal", "container-title", "journalTitle", "venue", "JO"],
+    "year": ["year", "pub_year", "pubYear", "published_year", "PY"],
+    "publication_type": ["publication_type", "type", "pubType"],
+    "abstract": ["abstract", "abstractText", "AB"]
+  },
+  "missing_semantics": {
+    "missing_in_source": "Field absent or explicitly empty in the raw source payload.",
+    "unknown_unparsed": "Field present in raw payload but unparseable or structurally invalid."
+  },
+  "degradation_statuses": [
+    "ok",
+    "rate_limited",
+    "unavailable",
+    "schema_changed",
+    "partial_timeout",
+    "offline_snapshot_only"
+  ]
+}

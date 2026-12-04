@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PaperLogicAuditorConfig",
+  "type": "object",
+  "properties": {
+    "require_sentence_level_locators": {"type": "boolean", "const": true},
+    "enforce_attribution_guard": {"type": "boolean", "const": true},
+    "reject_silent_truncation": {"type": "boolean", "const": true},
+    "required_general_facets": {
+      "type": "array",
+      "items": {"type": "string"},
+      "const": [
+        "factual_verification",
+        "citation_support",
+        "method_design",
+        "statistical_reporting",
+        "argument_chain",
+        "academic_norms"
+      ]
+    },
+    "required_logic_dimensions": {
+      "type": "array",
+      "items": {"type": "string"},
+      "const": [
+        "claim_extraction",
+        "evidence_support",
+        "inference_chain",
+        "section_coherence",
+        "severity_and_revision"
+      ]
+    }
+  },
+  "required": [
+    "require_sentence_level_locators",
+    "enforce_attribution_guard",
+    "reject_silent_truncation",
+    "required_general_facets",
+    "required_logic_dimensions"
+  ]
+}

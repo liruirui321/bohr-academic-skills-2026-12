@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CitationFactVerificationResult",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "uncertainties", "changes"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["summary", "findings", "facet_coverage", "passed_items", "pending_review_items", "unchecked_items"],
+      "properties": {
+        "summary": {"type": "object"},
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "finding_id",
+              "facet",
+              "category",
+              "severity",
+              "severity_rationale",
+              "location",
+              "source_quote",
+              "claim_or_target",
+              "judgment_basis",
+              "recommendation",
+              "verification_status"
+            ],
+            "properties": {
+              "finding_id": {"type": "string"},
+              "facet": {
+                "type": "string",
+                "enum": [
+                  "factual_verification",
+                  "citation_support",
+                  "method_design",
+                  "statistical_reporting",
+                  "argument_chain",
+                  "academic_norms"
+                ]
+              },
+              "category": {
+                "type": "string",
+                "enum": ["factual_error", "insufficient_evidence", "compliance_issue", "advisory", "passed"]
+              },
+              "severity": {
+                "type": "string",
+                "enum": ["critical", "major", "minor", "info"]
+              },
+              "citation_support_verdict": {
+                "type": ["string", "null"],
+                "enum": ["full_support", "partial_support", "unsupported", "unable_to_determine", "not_applicable", null]
+              },
+              "verification_status": {
+                "type": "string",
+                "enum": ["verified_defect", "pending_review", "passed", "not_applicable"]
+              },
+              "location": {
+                "type": "object",
+                "required": ["file", "section", "locator_string"],
+                "properties": {
+                  "file": {"type": "string"},
+                  "section": {"type": "string"},
+                  "page": {"type": ["integer", "null"]},
+                  "paragraph": {"type": ["integer", "string", "null"]},
+                  "locator_string": {"type": "string"}
+                }
+              },
+              "source_quote": {"type": "string", "minLength": 1},
+              "claim_or_target": {"type": "string"},
+              "judgment_basis": {"type": "string", "minLength": 5},
+              "severity_rationale": {"type": "string", "minLength": 4},
+              "recommendation": {"type": "string", "minLength": 8},
+              "evidence_ids": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "facet_coverage": {"type": "object"},
+        "passed_items": {"type": "array"},
+        "pending_review_items": {"type": "array"},
+        "unchecked_items": {"type": "array"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["evidence_id", "source_file", "locator", "verbatim_excerpt"],
+        "properties": {
+          "evidence_id": {"type": "string"},
+          "finding_id": {"type": ["string", "null"]},
+          "source_file": {"type": "string"},
+          "locator": {"type": "string"},
+          "verbatim_excerpt": {"type": "string"},
+          "source_status": {"type": "string"}
+        }
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": ["code", "reason"],
+      "properties": {
+        "code": {"type": "string", "enum": ["success", "partial", "unable_to_determine", "refused", "failed"]},
+        "reason": {"type": "string"}
+      }
+    },
+    "uncertainties": {"type": "array", "items": {"type": "string"}},
+    "changes": {"type": "array"}
+  }
+}

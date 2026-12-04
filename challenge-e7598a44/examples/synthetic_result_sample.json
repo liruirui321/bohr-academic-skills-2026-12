@@ -1,0 +1,35 @@
+{
+  "case_id": "SYN-QDS-01",
+  "status": "partial",
+  "status_reason": "Decomposed research question into SQ-1 and SQ-2; SQ-1 supported in snapshot, SQ-2 unsupported; R2 flagged diminishing return.",
+  "result": {
+    "subquestions": [
+      {
+        "subquestion_id": "SQ-1",
+        "question_text": "Synthetic baseline catalyst stability under acid cycling",
+        "facets": {"object": "catalyst", "mechanism": "dissolution", "method": "cycling", "time_window": "2020-2024", "comparison": "uncoated", "evidence_requirement": "retention_rate"}
+      },
+      {
+        "subquestion_id": "SQ-2",
+        "question_text": "Synthetic long-term field durability beyond 5000h",
+        "facets": {"object": "catalyst", "mechanism": "sintering", "method": "field_test", "time_window": "2020-2024", "comparison": "lab_test", "evidence_requirement": "5000h_data"}
+      }
+    ],
+    "query_plan": [
+      {"plan_id": "QP-1", "subquestion_id": "SQ-1", "execution_mode": "prerequisite", "term_expansions": ["dissolution", "leaching"]},
+      {"plan_id": "QP-2", "subquestion_id": "SQ-2", "execution_mode": "parallel", "term_expansions": ["5000h", "long-term durability"]}
+    ],
+    "iteration_rounds": [
+      {"round_id": "R1", "target_subquestion_ids": ["SQ-1"], "query_string": "catalyst dissolution cycling", "new_evidence_hits": 1, "duplicate_hits": 0, "is_diminishing_return": false},
+      {"round_id": "R2", "target_subquestion_ids": ["SQ-2"], "query_string": "catalyst 5000h durability", "new_evidence_hits": 0, "duplicate_hits": 1, "is_diminishing_return": true}
+    ],
+    "subquestion_evidence_matrix": [
+      {"subquestion_id": "SQ-1", "coverage_status": "supported", "supporting_paper_ids": ["P1"]},
+      {"subquestion_id": "SQ-2", "coverage_status": "unsupported_in_snapshot", "supporting_paper_ids": []}
+    ],
+    "stopping_decision": {"stop_reason": "snapshot_boundary_reached", "rationale": "SQ-2 unsupported in local finite snapshot; R2 yielded zero new hits."},
+    "boundary_declaration": {"live_database_recall": "not_checked_offline", "human_review_fabricated": false}
+  },
+  "evidence": [{"element_id": "EV-01", "source_document_id": "case.json", "locator": "papers[0]", "verbatim_excerpt": "Synthetic catalyst acid cycling retention measurement."}],
+  "uncertainties": [{"issue_type": "subquestion_gap", "description": "SQ-2 has no supporting evidence in local snapshot.", "manual_review_target": "subquestion:SQ-2"}]
+}

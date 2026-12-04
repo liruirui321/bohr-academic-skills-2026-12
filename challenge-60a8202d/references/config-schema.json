@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Citation Tracer Config Schema (challenge-60a8202d)",
+  "type": "object",
+  "properties": {
+    "max_hops": {"type": "integer", "minimum": 1, "maximum": 5, "default": 3},
+    "title_similarity_threshold": {"type": "number", "minimum": 0.5, "maximum": 1.0, "default": 0.86},
+    "min_coupling_overlap": {"type": "integer", "minimum": 1, "default": 1},
+    "allow_live_remote_claims": {"type": "boolean", "default": false}
+  }
+}

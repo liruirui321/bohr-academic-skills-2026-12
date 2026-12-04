@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Systematic Screening Output Contract (challenge-5b90f5e9)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "protocol_summary",
+        "prisma_flow",
+        "deduplication_log",
+        "screening_decisions",
+        "conflict_arbitration_log",
+        "human_confirmation_queue",
+        "boundary_declaration"
+      ],
+      "properties": {
+        "protocol_summary": {
+          "type": "object",
+          "required": ["criteria_version", "databases", "search_queries"]
+        },
+        "prisma_flow": {
+          "type": "object",
+          "required": ["raw_record_count", "duplicate_removed_count", "deduplicated_count", "included_count", "excluded_count", "uncertain_count"]
+        },
+        "deduplication_log": {"type": "array"},
+        "screening_decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["record_id", "criteria_version", "decision", "reason_code", "supporting_excerpt"]
+          }
+        },
+        "conflict_arbitration_log": {"type": "array"},
+        "human_confirmation_queue": {"type": "array"},
+        "boundary_declaration": {
+          "type": "object",
+          "required": ["live_database_recall", "human_review_fabricated"]
+        }
+      }
+    },
+    "evidence": {"type": "array"},
+    "uncertainties": {"type": "array"}
+  }
+}

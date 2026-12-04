@@ -1,0 +1,39 @@
+{
+  "case_id": "SYN-SCR-01",
+  "status": "partial",
+  "status_reason": "Completed all-record screening on 3 deduplicated synthetic records (1 included, 1 excluded, 1 escalated for human full-text review); finite snapshot only.",
+  "result": {
+    "protocol_summary": {
+      "criteria_version": "v1.0",
+      "databases": ["crossref_local", "europepmc_local"],
+      "search_queries": [{"query_id": "SQ-1", "query": "synthetic biomarker AND cohort"}]
+    },
+    "prisma_flow": {
+      "raw_record_count": 4,
+      "duplicate_removed_count": 1,
+      "deduplicated_count": 3,
+      "included_count": 1,
+      "excluded_count": 1,
+      "uncertain_count": 1
+    },
+    "deduplication_log": [
+      {"kept_record_id": "REC-01", "merged_record_id": "REC-01B", "merge_basis": "exact_doi:10.9999/syn.s1"}
+    ],
+    "screening_decisions": [
+      {"record_id": "REC-01", "criteria_version": "v1.0", "decision": "include", "reason_code": "INC_MEETS_ALL_CRITERIA", "supporting_excerpt": "Synthetic prospective human cohort evaluating serum biomarker."},
+      {"record_id": "REC-02", "criteria_version": "v1.0", "decision": "exclude", "reason_code": "EXC_WRONG_POPULATION", "supporting_excerpt": "In vitro murine cell line model without human subjects."},
+      {"record_id": "REC-03", "criteria_version": "v1.0", "decision": "uncertain_needs_human_review", "reason_code": "UNC_INSUFFICIENT_ABSTRACT_NEEDS_FULLTEXT", "supporting_excerpt": "Synthetic pilot biomarker brief report"}
+    ],
+    "conflict_arbitration_log": [
+      {"record_id": "REC-03", "conflict_type": "inclusion_vs_exclusion", "arbitration_decision": "uncertain_needs_human_review", "arbitration_rationale": "Abstract absent in snapshot; escalate to human full-text review instead of forced exclusion."}
+    ],
+    "human_confirmation_queue": [{"record_id": "REC-03", "reason": "Missing abstract and reviewer disagreement."}],
+    "boundary_declaration": {"live_database_recall": "not_claimed_finite_snapshot", "human_review_fabricated": false}
+  },
+  "evidence": [
+    {"element_id": "EV-01", "source_document_id": "case.json", "locator": "records[0]", "verbatim_excerpt": "Synthetic prospective human cohort evaluating serum biomarker."}
+  ],
+  "uncertainties": [
+    {"issue_type": "missing_abstract", "description": "REC-03 lacks abstract; queued for human confirmation.", "manual_review_target": "record:REC-03"}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0.0",
+  "edge_types": [
+    "cites_backward",
+    "cited_by_forward",
+    "co_citation",
+    "bibliographic_coupling",
+    "shared_dataset_or_author"
+  ],
+  "network_roles": [
+    "seed",
+    "foundational_origin",
+    "bridge_node",
+    "recent_followup",
+    "parallel_related",
+    "retracted_or_corrected"
+  ]
+}

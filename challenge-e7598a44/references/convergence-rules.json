@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0.0",
+  "subquestion_coverage_statuses": [
+    "supported",
+    "conflicting_evidence",
+    "partial_gap",
+    "unsupported_in_snapshot"
+  ],
+  "stop_reasons": [
+    "evidence_sufficient",
+    "marginal_gain_exhausted",
+    "manual_review_required",
+    "snapshot_boundary_reached"
+  ],
+  "execution_modes": ["prerequisite", "parallel"]
+}
