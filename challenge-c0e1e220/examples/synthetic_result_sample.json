@@ -1,0 +1,36 @@
+{
+  "case_id": "SYN-STAT-01",
+  "status": "success",
+  "status_reason": "Descriptive and assumption-checked multi-group analyses completed with Holm adjustment.",
+  "result": {
+    "data_hygiene_summary": {"raw_rows": 25, "exact_duplicates_removed": 1, "analytic_rows": 24, "sentinels_preserved_as_missing": 1},
+    "descriptive_statistics": [
+      {"column": "response_uM", "n": 23, "missing_count": 1, "mean": 14.5, "sd": 3.2, "median": 14.1, "q1": 12.0, "q3": 16.9, "min": 9.1, "max": 20.4}
+    ],
+    "inferential_tests": [
+      {
+        "test_id": "T-01",
+        "groups_compared": ["Ctrl", "HighDose", "LowDose"],
+        "group_count": 3,
+        "test_name": "one_way_anova",
+        "assumptions_checked": {"normality_ok": true, "homoscedasticity_ok": true},
+        "statistic": 18.4,
+        "df": "(2, 20)",
+        "p_value": 0.00003,
+        "adjusted_p_value": 0.00006,
+        "effect_size": {"metric": "eta_squared", "value": 0.648, "direction": "omnibus_non_directional", "ci_95": [0.548, 0.748]},
+        "confidence_interval": {"parameter": "grand_mean", "estimate": 14.5, "ci_95_low": 13.1, "ci_95_high": 15.9}
+      }
+    ],
+    "interpretation_summary": {
+      "scientific_takeaway": "Group differences in response_uM are statistically significant after Holm adjustment with a large eta_squared (0.648); causal efficacy requires prospective replication."
+    },
+    "reproducibility": {"python_version": "3.9.6", "seed": 42}
+  },
+  "evidence": [
+    {"element_id": "EV1", "source_document_id": "assay.sqlite", "locator": "table:readings", "verbatim_excerpt": "HighDose"}
+  ],
+  "uncertainties": [
+    {"issue_type": "missing_sentinel", "description": "1 row with -999 excluded from response_uM calculations."}
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scientific Figure Parsing Output Contract (challenge-f35e4ca5)",
+  "type": "object",
+  "required": ["case_id", "status", "result", "claims", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["answered", "partial", "insufficient_evidence", "input_error"]},
+    "status_reason": {"type": "string"},
+    "result": {
+      "type": "object",
+      "required": ["figures", "source_tables", "unprovided_objects_gaps"],
+      "properties": {
+        "figures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "figure_type", "axes_and_units", "elements_extracted"]
+          }
+        },
+        "source_tables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["table_id", "headers", "rows"]
+          }
+        },
+        "unprovided_objects_gaps": {"type": "array"}
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "evidence", "source_id", "location"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["direct_visual_read", "literal_table_value", "reasonable_inference", "cannot_determine"]},
+          "evidence": {"type": "string", "minLength": 1},
+          "source_id": {"type": "string", "minLength": 1},
+          "location": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

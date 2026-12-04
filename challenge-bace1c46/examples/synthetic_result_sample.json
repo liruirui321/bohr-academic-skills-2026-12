@@ -1,0 +1,33 @@
+{
+  "case_id": "SYN-QA-01",
+  "status": "partial",
+  "status_reason": "DOC-SYN-1 fully appraised across 4 dimensions; DOC-SYN-2 is abstract_only and abstained on full-text checkpoints.",
+  "result": {
+    "corpus_screening_summary": {"total_documents": 2, "full_text_evaluated": 1, "abstained_missing_fulltext": 1},
+    "source_provenance_boundary": {
+      "live_remote_coverage": "not_checked_offline",
+      "incremental_imports_separated": true
+    },
+    "appraisals": [
+      {
+        "doc_id": "DOC-SYN-1",
+        "text_availability": "full_text",
+        "study_design_detected": "rct",
+        "dimensions": [
+          {"dimension_group": "study_design", "checkpoint": "randomization", "judgment": "adequate", "rob_status": "no_indication", "evidence_locator": "Methods p.2", "rationale": "Computer-generated block randomization documented."},
+          {"dimension_group": "evidence_sufficiency", "checkpoint": "sample_size", "judgment": "adequate", "rob_status": "no_indication", "evidence_locator": "Methods p.3", "rationale": "Power calculation reports n=120 per arm."},
+          {"dimension_group": "risk_of_bias", "checkpoint": "attrition_itt", "judgment": "adequate", "rob_status": "no_indication", "evidence_locator": "Results p.4", "rationale": "98% retention analyzed via ITT."},
+          {"dimension_group": "reporting_completeness", "checkpoint": "conflicts", "judgment": "adequate", "rob_status": "no_indication", "evidence_locator": "Declarations p.6", "rationale": "Funding and COI explicitly declared."}
+        ],
+        "overall_grade": "high",
+        "grade_rationale": "All 4 dimension groups verified in full text with 0 definitely_present bias domains."
+      }
+    ]
+  },
+  "evidence": [
+    {"element_id": "EV1", "source_document_id": "DOC-SYN-1", "locator": "Methods p.2", "verbatim_excerpt": "Computer-generated block randomization"}
+  ],
+  "uncertainties": [
+    {"issue_type": "abstract_only_abstention", "description": "DOC-SYN-2 lacks full text; RoB and reporting completeness marked insufficient_evidence.", "manual_review_target": "DOC-SYN-2"}
+  ]
+}

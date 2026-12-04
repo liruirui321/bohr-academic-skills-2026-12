@@ -1,0 +1,36 @@
+{
+  "case_id": "SYN-FIG-01",
+  "status": "answered",
+  "status_reason": "All supplied-scope images and literal tables parsed; unprovided Fig. 2 listed explicitly as gap.",
+  "result": {
+    "figures": [
+      {
+        "file": "artifacts/syn-fig1.png",
+        "figure_type": "photo_or_schematic",
+        "axes_and_units": {"applicable": false, "reason": "Experimental fixture diagram without quantitative axes"},
+        "elements_extracted": ["Nozzle assembly", "Feedstock channel"]
+      }
+    ],
+    "source_tables": [
+      {
+        "table_id": "SYN-P005",
+        "headers": ["Sample", "Modulus (MPa)"],
+        "rows": [["Baseline", "1420"], ["Reinforced", "1890"]]
+      }
+    ],
+    "unprovided_objects_gaps": [
+      {"figure_label": "Fig. 2", "reason": "Caption mentioned in material.json text; no image pixels provided in scope."}
+    ]
+  },
+  "claims": [
+    {
+      "kind": "literal_table_value",
+      "evidence": "1890",
+      "source_id": "SYN-P005",
+      "location": "material.json#SYN-P005 row 2"
+    }
+  ],
+  "uncertainties": [
+    {"issue_type": "unprovided_figure_pixels", "description": "Fig. 2 pixels not supplied; numeric curve extraction omitted."}
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "required_dimension_groups": [
+    "study_design",
+    "evidence_sufficiency",
+    "risk_of_bias",
+    "reporting_completeness"
+  ],
+  "rob_states": [
+    "definitely_present",
+    "probably_present",
+    "no_indication",
+    "insufficient_evidence"
+  ],
+  "overall_grades": [
+    "high",
+    "moderate",
+    "low",
+    "critical_flaw",
+    "cannot_determine"
+  ],
+  "design_frameworks": {
+    "rct": {
+      "framework": "RoB 2 + CONSORT",
+      "fulltext_required_dimensions": ["evidence_sufficiency", "risk_of_bias", "reporting_completeness"],
+      "checkpoints": ["randomization_sequence", "allocation_concealment", "blinding", "attrition_itt", "selective_reporting"]
+    },
+    "observational_cohort": {
+      "framework": "Newcastle-Ottawa / ROBINS-I",
+      "fulltext_required_dimensions": ["evidence_sufficiency", "risk_of_bias", "reporting_completeness"],
+      "checkpoints": ["cohort_selection", "confounding_control", "outcome_ascertainment", "follow_up_adequacy"]
+    },
+    "cross_sectional": {
+      "framework": "AXIS / JBI Cross-Sectional",
+      "fulltext_required_dimensions": ["evidence_sufficiency", "risk_of_bias", "reporting_completeness"],
+      "checkpoints": ["sampling_frame", "response_rate", "validated_measurement", "statistical_precision"]
+    },
+    "systematic_review": {
+      "framework": "AMSTAR 2 + PRISMA",
+      "fulltext_required_dimensions": ["study_design", "evidence_sufficiency", "risk_of_bias", "reporting_completeness"],
+      "checkpoints": ["protocol_registration", "comprehensive_search", "duplicate_extraction", "rob_assessment_included"]
+    },
+    "preclinical_or_computational": {
+      "framework": "ARRIVE / Source-Fidelity Benchmark Checklist",
+      "fulltext_required_dimensions": ["evidence_sufficiency", "risk_of_bias", "reporting_completeness"],
+      "checkpoints": ["baseline_equivalence", "replication_n", "leakage_or_data_split_guard", "ablation_and_uncertainty"]
+    }
+  }
+}

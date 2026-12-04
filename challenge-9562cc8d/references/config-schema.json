@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Visualizer Skill Config Schema (challenge-9562cc8d)",
+  "type": "object",
+  "properties": {
+    "min_dpi": {"type": "integer", "minimum": 300, "default": 300},
+    "preferred_palette": {"type": "string", "enum": ["npg_nature_clean", "okabe_ito_cvd_safe"], "default": "npg_nature_clean"},
+    "small_n_show_points_threshold": {"type": "integer", "minimum": 3, "default": 15},
+    "max_categories_single_panel": {"type": "integer", "minimum": 4, "default": 10},
+    "numeric_parity_rel_tol": {"type": "number", "minimum": 0.0, "default": 0.01},
+    "require_vector_plus_raster": {"type": "boolean", "default": true},
+    "allow_truncated_bar_baseline": {"type": "boolean", "default": false}
+  }
+}

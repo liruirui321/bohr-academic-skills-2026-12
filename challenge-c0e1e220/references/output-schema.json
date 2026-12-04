@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Statistical Analysis Output Contract (challenge-c0e1e220)",
+  "type": "object",
+  "required": ["case_id", "status", "status_reason", "result", "evidence", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["data_hygiene_summary", "descriptive_statistics", "inferential_tests", "interpretation_summary", "reproducibility"],
+      "properties": {
+        "data_hygiene_summary": {"type": "object"},
+        "descriptive_statistics": {"type": "array"},
+        "inferential_tests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["test_id", "groups_compared", "group_count", "test_name", "assumptions_checked", "statistic", "p_value", "effect_size", "confidence_interval"]
+          }
+        },
+        "interpretation_summary": {"type": "object"},
+        "reproducibility": {"type": "object"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

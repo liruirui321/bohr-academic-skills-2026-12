@@ -1,0 +1,45 @@
+{
+  "case_id": "SYN-CLN-01",
+  "status": "success",
+  "status_reason": "Cleaned raw_assay.csv per workorder without unauthorized imputation; quality report reconciled 100%.",
+  "result": {
+    "raw_snapshot_manifest": [
+      {"source": "raw_assay.csv", "sha256": "synthetic_sha256", "encoding_detected": "utf-8-sig", "had_bom": true}
+    ],
+    "cleaning_rules_applied": {
+      "imputation_performed": false,
+      "primary_key": ["sample_id"],
+      "unit_targets": {"conc": "mg/L"}
+    },
+    "unit_conversion_map": [
+      {"column": "conc", "from_unit": "ug/L", "to_unit": "mg/L", "factor": 0.001}
+    ],
+    "data_quality_report": {
+      "raw_rows": 5,
+      "duplicates_removed": 1,
+      "excluded_invalid_rows": 0,
+      "cleaned_rows": 4,
+      "field_profiles": {
+        "conc": {
+          "valid_count": 2,
+          "missing_count": 1,
+          "below_lod_count": 1,
+          "invalid_fault_count": 0,
+          "true_zero_count": 1,
+          "unit_converted_count": 1,
+          "qc_out_of_bounds_count": 0
+        }
+      }
+    },
+    "cleaned_artifacts": [
+      {"path": "cleaned_raw_assay.csv", "format": "csv"}
+    ],
+    "reproducibility": {"script": "profile_and_clean.py", "imputation_performed": false}
+  },
+  "evidence": [
+    {"element_id": "EV1", "source_document_id": "raw_assay.csv", "locator": "row 1", "verbatim_excerpt": "S-01"}
+  ],
+  "uncertainties": [
+    {"issue_type": "below_lod_preserved", "description": "1 cell marked <LOD preserved as non-numeric flag without substitution."}
+  ]
+}

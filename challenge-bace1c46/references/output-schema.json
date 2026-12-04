@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Quality Appraisal & Source Audit Output Schema (challenge-bace1c46)",
+  "type": "object",
+  "required": ["case_id", "status", "status_reason", "result", "evidence", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["corpus_screening_summary", "source_provenance_boundary", "appraisals"],
+      "properties": {
+        "corpus_screening_summary": {"type": "object"},
+        "source_provenance_boundary": {
+          "type": "object",
+          "required": ["live_remote_coverage", "incremental_imports_separated"]
+        },
+        "appraisals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["doc_id", "text_availability", "study_design_detected", "dimensions", "overall_grade", "grade_rationale"],
+            "properties": {
+              "doc_id": {"type": "string"},
+              "text_availability": {"type": "string", "enum": ["full_text", "abstract_only", "metadata_only", "unreadable"]},
+              "study_design_detected": {"type": "string"},
+              "dimensions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["dimension_group", "checkpoint", "judgment", "rob_status", "rationale"]
+                }
+              },
+              "overall_grade": {"type": "string", "enum": ["high", "moderate", "low", "critical_flaw", "cannot_determine"]},
+              "grade_rationale": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

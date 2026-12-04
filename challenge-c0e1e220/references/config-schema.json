@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Statistical Analysis Config Schema (challenge-c0e1e220)",
+  "type": "object",
+  "properties": {
+    "alpha": {"type": "number", "minimum": 0.001, "maximum": 0.2, "default": 0.05},
+    "multiple_testing_correction": {"type": "string", "enum": ["holm_bonferroni", "benjamini_hochberg_fdr"], "default": "holm_bonferroni"},
+    "min_group_n_for_test": {"type": "integer", "minimum": 3, "default": 3},
+    "seed": {"type": "integer", "default": 42}
+  }
+}

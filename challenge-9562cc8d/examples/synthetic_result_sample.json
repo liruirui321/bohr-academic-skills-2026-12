@@ -1,0 +1,57 @@
+{
+  "case_id": "SYN-VIZ-01",
+  "status": "success",
+  "status_reason": "All synthetic SQLite series profiled, plotted at 300 dpi + SVG, and verified for numerical parity.",
+  "result": {
+    "dataset_summary": {
+      "source": "alloy_measurements.sqlite::measurements",
+      "row_count": 30,
+      "groups": ["Ctrl", "TreatA", "TreatB"]
+    },
+    "cleaning_and_rules": {
+      "missing_handling": "0 missing rows; no imputation performed",
+      "outlier_handling": "All 30 observations retained after IQR audit"
+    },
+    "chart_selection": {
+      "recommended_chart": "bar_with_jittered_points_and_sd",
+      "rationale": "Small sample size (n=10/group) requires individual replicates alongside summary mean and SD.",
+      "rejected_alternatives": [
+        {"chart": "naked_bar_chart", "reason": "Conceals distribution shape and spread for small n."},
+        {"chart": "pie_chart", "reason": "Inappropriate angle encoding for continuous strength measurements."}
+      ]
+    },
+    "visual_encoding": {
+      "x_axis": "Treatment group (categorical)",
+      "y_axis": "Compressive yield (MPa), linear scale starting at 0",
+      "baseline_zero_respected": true,
+      "palette_name": "npg_nature_clean",
+      "cvd_safe": true
+    },
+    "plotted_statistics": [
+      {"group_or_series": "Ctrl", "n": 10, "summary_metric": "mean", "summary_value": 41.2, "error_bar_type": "SD", "error_value": 2.1},
+      {"group_or_series": "TreatA", "n": 10, "summary_metric": "mean", "summary_value": 52.8, "error_bar_type": "SD", "error_value": 2.6}
+    ],
+    "annotations_and_caption": {
+      "figure_caption": "Synthetic compressive yield across alloy treatments (mean +/- SD, n=10 per group; illustrative example only).",
+      "units": "MPa",
+      "sample_size_note": "n=10 replicates per treatment"
+    },
+    "figure_artifacts": [
+      {"path": "figure1.png", "format": "png", "dpi": 300},
+      {"path": "figure1.svg", "format": "svg"}
+    ],
+    "reproducibility": {
+      "script_path": "plot_figure.py",
+      "seed": 42
+    }
+  },
+  "evidence": [
+    {
+      "element_id": "EV-01",
+      "source_document_id": "alloy_measurements.sqlite",
+      "locator": "table:measurements",
+      "verbatim_excerpt": "Ctrl"
+    }
+  ],
+  "uncertainties": []
+}

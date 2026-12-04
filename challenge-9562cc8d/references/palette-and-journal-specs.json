@@ -1,0 +1,41 @@
+{
+  "palettes": {
+    "npg_nature_clean": {
+      "description": "Nature Publishing Group crisp light palette with muted slate control baseline",
+      "primary_series": ["#3C5488", "#E64B35", "#00A087", "#4DBBD5", "#F39B7F", "#8491B4", "#91D1C2", "#B09C85"],
+      "control_muted": "#94A3B8",
+      "tick_and_axis": "#1E293B",
+      "gridline_subtle": "#E2E8F0"
+    },
+    "okabe_ito_cvd_safe": {
+      "description": "Colorblind-safe categorical palette distinguishable in deuteranopia, protanopia, tritanopia, and grayscale",
+      "primary_series": ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#F0E442", "#000000"],
+      "control_muted": "#64748B",
+      "tick_and_axis": "#1E293B"
+    },
+    "diverging_safe": ["#3C5488", "#91B2D2", "#F8FAFC", "#F2A68D", "#D95F4E"],
+    "sequential_safe": ["#F1F5F9", "#CBD5E1", "#64A8C8", "#2B6CB0", "#1E3A5F"]
+  },
+  "journal_specs": {
+    "single_column_mm": 89,
+    "one_half_column_mm": 120,
+    "double_column_mm": 183,
+    "min_dpi_raster": 300,
+    "min_dpi_lineart": 600,
+    "min_font_pt": 6.5,
+    "recommended_font_pt": 8.0,
+    "axis_line_width_pt": 0.75,
+    "data_line_width_pt": 1.25,
+    "max_outer_whitespace_ratio": 0.12,
+    "max_categories_without_facet": 10
+  },
+  "forbidden_anti_patterns": [
+    "pie_chart_for_unordered_multigroup_comparison",
+    "3d_chart_distortion",
+    "rainbow_jet_colormap",
+    "bar_chart_truncated_nonzero_baseline",
+    "unlabeled_error_bars",
+    "dual_y_axis_unlinked_trends",
+    "hidden_distribution_bar_only_small_n"
+  ]
+}

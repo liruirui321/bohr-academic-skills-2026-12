@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Quality Appraisal Config Schema (challenge-bace1c46)",
+  "type": "object",
+  "properties": {
+    "min_fulltext_chars": {"type": "integer", "minimum": 500, "default": 2500},
+    "enforce_abstention_on_abstract_only": {"type": "boolean", "default": true},
+    "require_all_four_dimension_groups": {"type": "boolean", "default": true},
+    "allow_live_remote_claims": {"type": "boolean", "default": false}
+  }
+}

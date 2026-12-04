@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Figure Parsing Config Schema (challenge-f35e4ca5)",
+  "type": "object",
+  "properties": {
+    "verify_sha256": {"type": "boolean", "default": true},
+    "require_literal_table_preservation": {"type": "boolean", "default": true},
+    "mark_pixel_readings_approximate": {"type": "boolean", "default": true},
+    "treat_missing_unit_as_dimensionless": {"type": "boolean", "default": false}
+  }
+}

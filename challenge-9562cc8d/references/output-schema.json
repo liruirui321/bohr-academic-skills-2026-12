@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scientific Data Visualization Output Contract (challenge-9562cc8d)",
+  "type": "object",
+  "required": ["case_id", "status", "status_reason", "result", "evidence", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "dataset_summary",
+        "cleaning_and_rules",
+        "chart_selection",
+        "visual_encoding",
+        "plotted_statistics",
+        "annotations_and_caption",
+        "figure_artifacts",
+        "reproducibility"
+      ],
+      "properties": {
+        "dataset_summary": {"type": "object"},
+        "cleaning_and_rules": {"type": "object"},
+        "chart_selection": {
+          "type": "object",
+          "required": ["recommended_chart", "rationale", "rejected_alternatives"]
+        },
+        "visual_encoding": {
+          "type": "object",
+          "required": ["x_axis", "y_axis", "baseline_zero_respected", "palette_name", "cvd_safe"]
+        },
+        "plotted_statistics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["group_or_series", "n", "summary_metric", "summary_value", "error_bar_type"]
+          }
+        },
+        "annotations_and_caption": {
+          "type": "object",
+          "required": ["figure_caption", "units", "sample_size_note"]
+        },
+        "figure_artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "format"]
+          }
+        },
+        "reproducibility": {
+          "type": "object",
+          "required": ["script_path", "seed"]
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

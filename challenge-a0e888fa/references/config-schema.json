@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Data Cleaning Config Schema (challenge-a0e888fa)",
+  "type": "object",
+  "properties": {
+    "allow_imputation": {"type": "boolean", "default": false},
+    "encoding_fallback_order": {
+      "type": "array",
+      "items": {"type": "string"},
+      "default": ["utf-8-sig", "utf-8", "gb18030", "latin-1"]
+    },
+    "preserve_raw_snapshot": {"type": "boolean", "default": true},
+    "date_target_format": {"type": "string", "default": "YYYY-MM-DD"}
+  }
+}
