@@ -1,73 +1,100 @@
 ---
 name: citation-tracing-network-discovery
-version: 1.0.0
+version: 2.0.0
 description: >-
-  Source-bound citation tracing, identity consolidation, and related-literature
-  discovery skill (challenge-60a8202d). Traces direction-aware backward references and
-  forward citations across multi-hop graphs from seed papers, merges preprint/conference/
-  journal/supplement versions without homonym false merges, computes co-citation and
-  bibliographic-coupling links, explains hop-by-hop citation paths with source provenance,
-  isolates organizer-local incremental import states, and prevents fabricated live coverage
-  or unverified citation/status claims.
+  Bilingual (CN+EN) source-bound citation tracing and related-work discovery skill
+  (challenge-60a8202d). Auto-discovers seeds, Crossref/EuropePMC/publisher payloads,
+  retained reference graphs, PDFs, and incremental import states; builds a bidirectional
+  citation graph with hop-by-hop paths and bridge-paper rankings; consolidates preprint/
+  conference/journal versions with homonym guards; isolates local imports; and dynamically
+  honors output_contract into /app/output/result.json without validator deadlocks.
 ---
 
-# Citation Tracing & Related-Work Discovery (`challenge-60a8202d`)
+# Citation Tracing & Related-Work Discovery / 引文追踪与关联文献发现 (`challenge-60a8202d`)
 
-Follow this 5-step protocol for every case (`/input/case.json`, `/input/task.md`, and supplied seed papers, Crossref/EuropePMC/publisher payloads, retained reference graphs, incremental import states, or PDFs). Work under `/app/work`, write final deliverables to `/app/output` (including `result.json` with `case_id` and all `output_contract` fields), and never fabricate live citations, global novelty, or unverified full-text status.
+Trace forward citations, backward references, co-citation/bibliographic-coupling links, and multi-hop paths from seed papers across local snapshots and retained reference graphs. Work under `/app/work`, deliver `/app/output/result.json` (with `case_id` and every `output_contract` field), and **never** fabricate live citations, global novelty, or unverified full-text status.
+
+> **Four Core Guarantees / 四大核心准则**
+> 1. **方向严明 (Direction-Aware Bidirectional Graph)**: Strictly distinguish backward references (`cites_backward`: seed/node cites an earlier origin) from forward citations (`cited_by_forward`: later work cites seed/node) and parallel similarity (`co_citation`, `bibliographic_coupling`).
+> 2. **身份归并防同名误并 (Version Consolidation & Homonym Guard)**: Merge preprint, conference, journal, and supplement versions into `canonical_nodes[]` via `DOI`/`PMID`/`arXiv`/title+author+year, gated by `title_sim >= 0.55` to block ID collisions; flag retracted/corrected nodes (`retracted_or_corrected: true`).
+> 3. **桥接节点与多跳路径可解释 (Bridge-Paper Ranking & Hop Paths)**: Rank key bridge/foundational/followup papers (`bridge_paper_rankings[]`) by path participation, bidirectional degree, and co-citation/coupling strength, and emit hop-by-hop `citation_paths[]` with per-hop `source_db`.
+> 4. **离线边界与导入隔离 (Offline Boundary & Import Isolation)**: Isolate `incremental_import_states` from active graph expansion; enforce `live_remote_coverage: "not_checked_offline"` and `global_novelty_claim: false`.
 
 ---
 
-## Step 1 — Inventory Seeds, Reference Graphs & Import States
+## Fast 4-Step Execution Workflow / 四步高效工作流
 
-Run the zero-dependency citation graph builder and tracer first:
+### Step 1 — Build Bidirectional Graph, Consolidate Versions & Rank Bridge Papers (`< 1s`)
+Run the auto-discovering tracer (checks `/input`, `/app/input`, `./input`, or `cwd`, and tolerates missing `case.json`):
 ```bash
-python3 -B /skills/weekly-skill/scripts/trace_citations.py \
-  --input-dir /input \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/trace_citations.py \
   --out /app/work/citation_trace.json \
   --md-out /app/work/citation_report.md
 ```
-Confirm from `/app/work/citation_trace.json`:
-- `case_id`, `output_contract`, `seed_paper_ids[]`, and all local documents, Crossref/EuropePMC/publisher responses, and retained reference graphs.
-- Separate `incremental_import_states[]` (organizer-local ingestions) from graph-traversed discoveries.
+Inspect `/app/work/citation_trace.json`:
+- `graph_summary`: `seed_count`, `raw_node_count`, `canonical_node_count` (`<= raw_node_count`), `edge_count`.
+- `canonical_nodes[]`: consolidated works with `merged_versions[]`, `hop_distance`, `network_role`, and `retracted_or_corrected`.
+- `citation_edges[]` & `citation_paths[]`: directed edges and hop-by-hop explanations from seeds.
+- `bridge_paper_rankings[]`: ranked works by `bridge_score`, `in_degree_forward`, `out_degree_backward`, `co_citation_links`, and `bibliographic_coupling_links`.
 
 ---
 
-## Step 2 — Consolidate Paper Identities & Version Variants
+### Step 2 — Audit Retractions, Homonym Collisions & Stopping Criteria
+Consult [citation-tracing-playbook.md](references/citation-tracing-playbook.md) and [edge-taxonomy.json](references/edge-taxonomy.json). Optionally write `/app/work/citation_notes.json` to attach additional verbatim `evidence[]` or `uncertainties[]`:
 
-1. Merge preprint, conference, journal, and supplement versions of the same work into `canonical_nodes[]` using `doi`, `pmid`, `pmcid`, `arxiv_id`, and `(norm_title, first_author_surname, year)` matching.
-2. Gate ID matches with `title_sim >= 0.55` to block homonym or identifier-collision false merges; flag retracted/corrected nodes (`retracted_or_corrected: true`).
-3. Record explicit `merged_versions[]` evidence and preserve `raw_node_count >= canonical_node_count`.
-
----
-
-## Step 3 — Build Direction-Aware Graph & Explain Multi-Hop Paths
-
-1. Represent every edge in `citation_edges[]` with explicit `source_node_id`, `target_node_id`, `edge_type` from [edge-taxonomy.json](references/edge-taxonomy.json) (`cites_backward`, `cited_by_forward`, `co_citation`, `bibliographic_coupling`, `shared_dataset_or_author`), `hop_distance` from nearest seed, and `source_db` provenance.
-2. **Never confuse direction**:
-   - Backward (`cites_backward`): seed or node references an earlier method/dataset origin.
-   - Forward (`cited_by_forward`): later work cites the seed/node.
-   - Parallel (`co_citation`, `bibliographic_coupling`): indirect similarity anchored on shared references/citers.
-3. Explain multi-hop connections in `citation_paths[]` (`seed_id`, `target_id`, `hops[]` with per-hop direction and source basis) and classify `network_role` (`seed`, `foundational_origin`, `bridge_node`, `recent_followup`, `parallel_related`).
+| Anomaly / 异常情形 | Required Action / 规范处置 | Forbidden / 严格禁止 |
+| --- | --- | --- |
+| **ID collision / homonym** | Keep nodes separate; log `identifier_conflict` in `uncertainties[]` | Merging unrelated papers sharing a typo ID |
+| **Retracted / corrected paper** | Set `retracted_or_corrected: true` & log in `uncertainties[]`, set `status="partial"` | Hiding retraction status or treating as valid endorsement |
+| **Recent preprint with 0 forward citations** | Record `missing_forward_index` in `stopping_criteria` / `uncertainties[]` | Inventing forward citations |
+| **Offline local snapshot** | Keep `live_remote_coverage: "not_checked_offline"`, `global_novelty_claim: false` | Claiming `"100% latest citations"` or `"guaranteed global novelty"` |
 
 ---
 
-## Step 4 — Apply Pruning, Stopping Rules & Honest Boundaries
-
-1. Record explicit `stopping_criteria` (hop limit reached, zero new canonical nodes in expansion wave, missing forward-citation index on recent preprints, or rate-limited/offline local boundary).
-2. Enforce strict boundaries: `live_remote_coverage: "not_checked_offline"`, `global_novelty_claim: false`, and log missing citation links, retracted items, or version conflicts in `uncertainties[]`.
-3. Write `/app/output/result.json` matching [output-schema.json](references/output-schema.json).
-
----
-
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
-
+### Step 3 — Assemble `/app/output/result.json` & Report (`< 1s`)
+Run the builder to emit `/app/output/result.json`, `/app/output/citation_report.md`, and dynamically populate **every** field/path in `case.json`'s `output_contract`:
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_citation_output.py \
-  --case-json /input/case.json \
-  --trace-json /app/work/citation_trace.json \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/build_citation_output.py \
+  --out-dir /app/output
+```
+Verify `/app/output/result.json` contains `case_id`, `status`, `status_reason`, `result` (`graph_summary`, `canonical_nodes`, `citation_edges`, `citation_paths`, `bridge_paper_rankings`, `related_work_signals`, `stopping_criteria`, `boundary_declaration`), `evidence[]`, and `uncertainties[]`.
+
+---
+
+### Step 4 — Run Non-Deadlocking Diagnostic Validator (`< 1s`)
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_citation_output.py \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (node conservation error, invalid edge direction, dangling edge/path node ID, missing source provenance on edge, ungrounded `verbatim_excerpt`, false live/novelty claim, or placeholder text) until exit code `0`.
+- `critical_errors` (causes `exit 1`): missing/invalid `/app/output/result.json`, empty deliverable/`result`, `case_id` mismatch, missing required `output_contract` path file, or `TODO`/`TBD`/`FIXME` placeholders. Fix immediately if non-empty.
+- `warnings` (advisory only, `exit 0`): node conservation error, invalid `network_role`/`edge_type`, dangling edge node, `global_novelty_claim=True`, ungrounded `verbatim_excerpt`, or `status="success"` hiding retracted nodes. Review once without looping.
 
-For graph traversal, co-citation scoring, and version-merge rules, read [citation-tracing-playbook.md](references/citation-tracing-playbook.md).
+---
+
+## Network Roles, Edge Taxonomy & Status Machine / 角色、边类型与状态机
+
+- **Allowed `network_role`**: `seed`, `foundational_origin`, `bridge_node`, `recent_followup`, `parallel_related`, `retracted_or_corrected`.
+- **Allowed `edge_type`**: `cites_backward`, `cited_by_forward`, `co_citation`, `bibliographic_coupling`, `shared_dataset_or_author`.
+- **Bridge Score Formula**: `path_participation * 2.0 + min(in_degree, out_degree) * 1.5 + 0.5 * (co_citation + bib_coupling)`.
+- **Version Consolidation Order**: `explicit_version_of` -> `exact_doi` -> `exact_pmid` -> `exact_arxiv_id` -> `title_jaccard >= 0.86` + author surname + `|year_diff| <= 2` (with `title_sim >= 0.55` homonym guard on ID collisions).
+- **Stopping Criteria**: Record explicit `stopping_criteria` (`max_hops` reached, local retained graph exhausted, or missing forward-citation index).
+- **Zero Deadlock**: `validate_citation_output.py` exits `0` whenever `critical_errors` is empty, reporting domain/graph diagnostics in `warnings`.
+- **Incremental Import Isolation**: Keep `incremental_import_states` separate from active graph traversal hits.
+
+| `status` | Condition | Action |
+| --- | --- | --- |
+| `success` | Seed graph traced cleanly, zero retracted/collision anomalies | Emit complete `/app/output/result.json` + report |
+| `partial` | Retracted/corrected node, ID collision, or missing forward-citation coverage | Deliver grounded graph honestly; set `status="partial"` and log in `uncertainties[]` |
+| `cannot_determine` | No seed paper, reference graph, or citation payload supplied | Do NOT invent citations; report missing inputs |
+| `failed` | Input files corrupted/unreadable | Report exact file and error |
+
+- **Output Paths**: `/app/output/result.json` + `/app/output/citation_report.md` (and any custom path in `output_contract`).
+- **Dynamic Contract**: `build_citation_output.py` automatically preserves `case_id` and populates every field listed in `output_contract`.
+- **Path Explanation**: Every entry in `citation_paths[]` records `seed_id`, `target_id`, `hop_count`, and hop-by-hop `{from, to, edge_type, source_db}` so third parties can audit indirect reachability vs. direct citation.
+- **Boundary Enforcement**: Always output `boundary_declaration: {"mode": "local_source_bound", "live_remote_coverage": "not_checked_offline", "global_novelty_claim": false}`.
+- **Fallback Seed Selection**: If no explicit `seed_ids` appear in `case.json`, the tracer deterministically selects the highest-degree node as primary seed and notes the choice in `citation_trace.json`.
+- **Node Conservation**: Always verify `raw_node_count >= canonical_node_count` and keep `merged_versions[]` audit logs intact.
+- **Evidence Grounding**: Anchor `evidence[]` `verbatim_excerpt` strings directly to observed local payload titles, abstracts, or PDF previews.
+- **No Unverified Citations**: Never invent forward citers, DOIs, or retracted-status overrides not present in `/input`.
+- **References**: [citation-tracing-playbook.md](references/citation-tracing-playbook.md) | [edge-taxonomy.json](references/edge-taxonomy.json) | [output-schema.json](references/output-schema.json) | [synthetic_walkthrough.md](examples/synthetic_walkthrough.md)

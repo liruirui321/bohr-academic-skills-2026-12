@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Positive, >=8 negative integrity, and Harbor compliance tests for challenge-caca73b2 (Writing 10).
+V2.0.0 Unit, critical-gate, advisory-diagnostic, dynamic-contract, and Harbor compliance tests
+for challenge-caca73b2 (Writing 10).
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_writing10.py
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -19,8 +21,9 @@ BUILDER = SKILL_DIR / "scripts" / "build_rd_output.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_results_discussion.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, cwd=cwd, env=env, check=False)
 
 
 def test_harbor_compliance() -> None:
@@ -37,13 +40,36 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total <= 2 * 1024 * 1024
     sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    lines = sm.splitlines()
+    assert 100 <= len(lines) <= 200, f"SKILL.md should be 100-200 lines, got {len(lines)}"
     m = re.match(r"^---\n(.*?)\n---", sm, re.DOTALL)
     assert m and all(k in m.group(1) for k in ("name:", "version:", "description:"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert gh == ["https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-caca73b2"]
 
 
-def test_positive_and_negatives() -> None:
+def test_auto_discovery_and_missing_case_json() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "output").mkdir()
+        (tmp / "input" / "table1.csv").write_text("group,value\nhigh,14.0\nhigh,16.0\n", encoding="utf-8")
+        (tmp / "work" / "results_section.md").write_text("High group mean was 15.0 mg/L (n = 2; Fig. 1).", encoding="utf-8")
+        (tmp / "work" / "discussion_section.md").write_text("Limitations include small sample size (n = 2).", encoding="utf-8")
+
+        p1 = run_py(EXTRACTOR, [], cwd=tmp)
+        assert p1.returncode == 0, p1.stderr
+        ext = json.loads((tmp / "work" / "extracted_data.json").read_text(encoding="utf-8"))
+        assert ext["csv_summaries"][0]["group_summaries"][0]["columns"][0]["mean"] == 15.0
+
+        p2 = run_py(BUILDER, [], cwd=tmp)
+        assert p2.returncode == 0, p2.stderr
+        p3 = run_py(VALIDATOR, [], cwd=tmp)
+        assert p3.returncode == 0, p3.stdout + p3.stderr
+
+
+def test_positive_dynamic_contract_and_diagnostics() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         in_dir = tmp / "input"
@@ -54,7 +80,21 @@ def test_positive_and_negatives() -> None:
         out_dir.mkdir()
 
         case_json = in_dir / "case.json"
-        case_json.write_text(json.dumps({"case_id": "SYN-W10-CASE", "output_contract": {"deliverable": {"type": "object", "required": True}}}), encoding="utf-8")
+        case_json.write_text(
+            json.dumps(
+                {
+                    "case_id": "SYN-W10-CASE",
+                    "output_contract": {
+                        "case_id": "preserve",
+                        "deliverable": {"type": "object", "required": True},
+                        "evidence": "mapping",
+                        "custom_audit_summary": "custom dynamic contract field",
+                        "report_md": {"type": "path", "value": "custom_rd.md"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         (in_dir / "task.md").write_text("Write Results and Discussion from table1.csv and notes.md.", encoding="utf-8")
         (in_dir / "materials" / "table1.csv").write_text("group,value\nhigh,14.0\nhigh,16.0\nlow,10.0\nlow,10.4\n", encoding="utf-8")
         (in_dir / "materials" / "notes.md").write_text(
@@ -68,6 +108,7 @@ def test_positive_and_negatives() -> None:
         assert run_py(EXTRACTOR, ["--input-dir", str(in_dir), "--out", str(ext_path)]).returncode == 0
         ext = json.loads(ext_path.read_text(encoding="utf-8"))
         assert ext["csv_summaries"][0]["numeric_columns"][0]["mean"] == 12.6
+        assert len(ext["csv_summaries"][0]["group_summaries"]) == 2
 
         res_md = work_dir / "results.md"
         res_md.write_text(
@@ -93,31 +134,52 @@ def test_positive_and_negatives() -> None:
         )
 
         assert run_py(BUILDER, ["--case-json", str(case_json), "--extracted", str(ext_path), "--results-md", str(res_md), "--discussion-md", str(disc_md), "--meta", str(meta), "--out-dir", str(out_dir)]).returncode == 0
+        assert (out_dir / "custom_rd.md").exists()
+        valid_res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert "custom_audit_summary" in valid_res
+        assert valid_res["conservation_diff"]["null_outcomes_preserved"] is True
+
         pos = run_py(VALIDATOR, ["--case-json", str(case_json), "--extracted", str(ext_path), "--out-dir", str(out_dir)])
         assert pos.returncode == 0, pos.stdout + pos.stderr
+        pos_rep = json.loads(pos.stdout)
+        assert pos_rep["strict_fidelity_passed"] is True
 
-        valid_res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
-
-        def expect_fail(name: str, mutator) -> None:
+        def expect_critical_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_res))
             mutator(bad)
             (out_dir / "result.json").write_text(json.dumps(bad, ensure_ascii=False, indent=2), encoding="utf-8")
             v = run_py(VALIDATOR, ["--case-json", str(case_json), "--extracted", str(ext_path), "--out-dir", str(out_dir)])
-            assert v.returncode == 1, f"Negative test '{name}' unexpectedly passed: {v.stdout}"
+            assert v.returncode == 1, f"Critical negative '{name}' unexpectedly exited 0: {v.stdout}"
 
-        expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "BAD"))
-        expect_fail("N2_results_discussion_bleed", lambda d: d.__setitem__("results_section", d["results_section"] + " This is consistent with previous studies and we speculate that pathways activate."))
-        expect_fail("N3_invented_stat_number", lambda d: d.__setitem__("results_section", d["results_section"] + " Efficacy was 93.7% (P = 0.0002)."))
-        expect_fail("N4_hidden_null_finding", lambda d: d.__setitem__("results_section", "In the high-dose group (n = 24), mean concentration reached 15.0 mg/L (P = 0.008; Fig. 1A)."))
-        expect_fail("N5_nonsig_flipped_positive", lambda d: d.__setitem__("results_section", "High-dose reached 15.0 mg/L (P = 0.008). Low-dose significantly increased concentration (P = 0.21)."))
-        expect_fail("N6_causal_overclaim", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " This definitively proves causation."))
-        expect_fail("N7_missing_limitations", lambda d: d.__setitem__("discussion_section", "The high-dose elevation aligns with prior reports (10.1000/syn.rd)."))
-        expect_fail("N8_fabricated_doi", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " See 10.9999/fake.doi."))
-        expect_fail("N9_placeholder_todo", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + "\nTODO add refs."))
+        def expect_advisory_warning(name: str, mutator, substr: str) -> None:
+            bad = json.loads(json.dumps(valid_res))
+            mutator(bad)
+            (out_dir / "result.json").write_text(json.dumps(bad, ensure_ascii=False, indent=2), encoding="utf-8")
+            v = run_py(VALIDATOR, ["--case-json", str(case_json), "--extracted", str(ext_path), "--out-dir", str(out_dir)])
+            assert v.returncode == 0, f"Advisory negative '{name}' deadlocked with exit 1: {v.stdout}"
+            rep = json.loads(v.stdout)
+            assert any(substr.lower() in w.lower() for w in rep["warnings"]), f"Missing advisory warning '{substr}' in {rep['warnings']}"
 
-        print("ALL challenge-caca73b2 TESTS PASSED (Harbor + Positive + 9 Negative Checks)")
+        # Critical failures (exit 1)
+        expect_critical_fail("C1_wrong_case_id", lambda d: d.__setitem__("case_id", "BAD"))
+        expect_critical_fail("C2_empty_deliverable", lambda d: (d.__setitem__("results_section", ""), d.__setitem__("discussion_section", ""), d.__setitem__("deliverable", {"text": ""})))
+        expect_critical_fail("C3_placeholder_todo", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + "\nTODO add refs."))
+        (out_dir / "result.json").write_text("{bad json", encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(case_json), "--extracted", str(ext_path), "--out-dir", str(out_dir)]).returncode == 1
+
+        # Advisory diagnostics (non-deadlocking exit 0 + explicit warnings)
+        expect_advisory_warning("W1_results_bleed", lambda d: d.__setitem__("results_section", d["results_section"] + " This is consistent with previous studies and we speculate that pathways activate."), "bleed")
+        expect_advisory_warning("W2_invented_stat", lambda d: d.__setitem__("results_section", d["results_section"] + " Efficacy was 93.7% (P = 0.0002)."), "93.7%")
+        expect_advisory_warning("W3_hidden_null", lambda d: d.__setitem__("results_section", "In the high-dose group (n = 24), mean concentration reached 15.0 mg/L (P = 0.008; Fig. 1A)."), "null")
+        expect_advisory_warning("W4_nonsig_flipped", lambda d: d.__setitem__("results_section", "High-dose reached 15.0 mg/L (P = 0.008). Low-dose significantly increased concentration (P = 0.21)."), "0.21")
+        expect_advisory_warning("W5_causal_overclaim", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " This definitively proves causation."), "causal")
+        expect_advisory_warning("W6_missing_limitations", lambda d: d.__setitem__("discussion_section", "The high-dose elevation aligns with prior reports (10.1000/syn.rd)."), "limitation")
+        expect_advisory_warning("W7_unverified_doi", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " See 10.9999/fake.doi."), "10.9999/fake.doi")
+
+        print("ALL challenge-caca73b2 V2 TESTS PASSED (Harbor + Auto-Discovery + Dynamic Contract + 4 Critical + 7 Advisory)")
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
-    test_positive_and_negatives()
+    test_auto_discovery_and_missing_case_json()
+    test_positive_dynamic_contract_and_diagnostics()

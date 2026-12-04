@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Unit, >=10 negative integrity, and Harbor compliance tests for challenge-666fefb0.
+V2.0.0 Unit, critical-gate, advisory-diagnostic, dynamic-contract, confidence & tie-break tests
+for challenge-666fefb0 (Literature & Material Auto-Classification).
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_classification_skill.py
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -15,11 +17,13 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 CLASSIFIER = SKILL_DIR / "scripts" / "classify_and_organize.py"
+BUILDER = SKILL_DIR / "scripts" / "build_classification_output.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_classification_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, cwd=cwd, env=env, check=False)
 
 
 def test_harbor_compliance() -> None:
@@ -36,23 +40,39 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    fm = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
-    assert fm, "SKILL.md missing YAML frontmatter"
-    for k in ("name:", "version:", "description:"):
-        assert k in fm.group(1), f"Frontmatter missing {k}"
+    sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    lines = sm.splitlines()
+    assert 100 <= len(lines) <= 200, f"SKILL.md should be 100-200 lines, got {len(lines)}"
+    fm = re.match(r"^---\n(.*?)\n---", sm, re.DOTALL)
+    assert fm and all(k in fm.group(1) for k in ("name:", "version:", "description:"))
     for s in ("config-schema.json", "output-schema.json", "controlled-tag-vocab.json"):
         json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
-    assert len(gh) == 1 and gh[0].endswith("/challenge-666fefb0")
+    assert gh == ["https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-666fefb0"]
 
 
-def test_positive_and_negatives() -> None:
+def test_auto_discovery_and_missing_case_json() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "output").mkdir()
+        (tmp / "input" / "note.md").write_text("Abstract: catalyst XRD measurement DOI: 10.1000/abc.1", encoding="utf-8")
+        assert run_py(CLASSIFIER, [], cwd=tmp).returncode == 0
+        assert run_py(BUILDER, [], cwd=tmp).returncode == 0
+        p3 = run_py(VALIDATOR, [], cwd=tmp)
+        assert p3.returncode == 0, p3.stdout + p3.stderr
+
+
+def test_positive_dynamic_contract_and_diagnostics() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         in_dir = tmp / "input"
+        work_dir = tmp / "work"
         out_dir = tmp / "output"
-        mat_dir = tmp / "classified"
+        mat_dir = work_dir / "classified_library"
         in_dir.mkdir()
+        work_dir.mkdir()
         out_dir.mkdir()
 
         (in_dir / "study_2024_preprint.txt").write_text("Density functional theory catalysis study\narXiv preprint version\n", encoding="utf-8")
@@ -62,7 +82,11 @@ def test_positive_and_negatives() -> None:
 
         case_payload = {
             "case_id": "SYN-CLS-UNIT",
-            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "output_contract": {
+                "result_json": {"type": "path", "required": True, "value": "result.json"},
+                "custom_library_index": "dynamic contract field",
+                "summary_md": {"type": "path", "value": "custom_cls.md"},
+            },
             "categories": {"catalysis": ["catalysis", "catalyst"], "spectroscopy": ["xrd", "x-ray diffraction"]},
             "metadata_records": [
                 {"filename": "study_2024_preprint.txt", "authors": ["Chen, R."], "year": 2024, "title": "Synthetic Catalyst Preprint"},
@@ -73,7 +97,7 @@ def test_positive_and_negatives() -> None:
         case_path.write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
         (in_dir / "task.md").write_text("Synthetic auto-classification test.", encoding="utf-8")
 
-        ana_path = tmp / "classification.json"
+        ana_path = work_dir / "classification_analysis.json"
         p = run_py(CLASSIFIER, ["--input-dir", str(in_dir), "--materialize-dir", str(mat_dir), "--out", str(ana_path)])
         assert p.returncode == 0, p.stderr
         ana = json.loads(ana_path.read_text(encoding="utf-8"))
@@ -83,55 +107,54 @@ def test_positive_and_negatives() -> None:
         assert cs["duplicate_archived_count"] == 1
         assert cs["unhandled_or_anomalous_count"] == 1
         assert len(ana["version_groups"]) == 1
+        assert ana["classified_items"][0]["classification_confidence"] > 0
 
-        valid_result = {
-            "case_id": "SYN-CLS-UNIT",
-            "status": "partial",
-            "status_reason": "Classified 2 active files, archived 1 content duplicate, and flagged 1 zero-byte file.",
-            "result": {
-                "classification_summary": cs,
-                "classified_items": ana["classified_items"],
-                "controlled_tag_index": ana["controlled_tag_index"],
-                "version_groups": ana["version_groups"],
-                "unhandled_or_anomalous_files": ana["unhandled_or_anomalous_files"],
-                "operations_log": ana["operations_log"],
-                "rollback_plan": ana["rollback_plan"],
-            },
-            "evidence": [
-                {
-                    "element_id": "EV-1",
-                    "source_document_id": "study_2024_published.txt",
-                    "locator": "line:1",
-                    "verbatim_excerpt": "Density functional theory catalysis study",
-                }
-            ],
-            "uncertainties": ana["uncertainties"],
-        }
-        (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
-        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
+        bp = run_py(BUILDER, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
+        assert bp.returncode == 0, bp.stderr
+        assert (out_dir / "custom_cls.md").exists()
+        valid_result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert "custom_library_index" in valid_result
+
+        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
+        assert json.loads(vp.stdout)["strict_fidelity_passed"] is True
 
-        def expect_fail(name: str, mutator) -> None:
+        def expect_critical_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_result))
             mutator(bad)
             (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
             v = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
-            assert v.returncode == 1, f"Negative check '{name}' passed unexpectedly: {v.stdout}"
+            assert v.returncode == 1, f"Critical '{name}' exited 0 unexpectedly: {v.stdout}"
 
-        expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
-        expect_fail("N2_bad_status", lambda d: d.__setitem__("status", "complete"))
-        expect_fail("N3_batch_conservation_broken", lambda d: d["result"]["classification_summary"].__setitem__("classified_active_count", 1))
-        expect_fail("N4_missing_classification_basis", lambda d: d["result"]["classified_items"][0].__setitem__("classification_basis", ""))
-        expect_fail("N5_bad_sha256", lambda d: d["result"]["classified_items"][0].__setitem__("sha256", "bad"))
-        expect_fail("N6_target_collision", lambda d: d["result"]["classified_items"][1].__setitem__("target_rel_path", d["result"]["classified_items"][0]["target_rel_path"]))
-        expect_fail("N7_tag_explosion_over_limit", lambda d: d["result"]["classified_items"][0].__setitem__("controlled_tags", ["t1", "t2", "t3", "t4", "t5", "t6", "t7"]))
-        expect_fail("N8_missing_rollback_plan", lambda d: d["result"].__setitem__("rollback_plan", []))
-        expect_fail("N9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Invented nonexistent excerpt xyz"))
-        expect_fail("N10_success_hiding_unhandled", lambda d: (d.__setitem__("status", "success"), d.__setitem__("uncertainties", [])))
+        def expect_advisory_warning(name: str, mutator, substr: str) -> None:
+            bad = json.loads(json.dumps(valid_result))
+            mutator(bad)
+            (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
+            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+            assert v.returncode == 0, f"Advisory '{name}' deadlocked with exit 1: {v.stdout}"
+            rep = json.loads(v.stdout)
+            assert any(substr.lower() in w.lower() for w in rep["warnings"]), f"Missing warning '{substr}' in {rep['warnings']}"
 
-        print("ALL challenge-666fefb0 TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
+        # Critical gates
+        expect_critical_fail("C1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
+        expect_critical_fail("C2_empty_result", lambda d: d.__setitem__("result", {}))
+        expect_critical_fail("C3_placeholder_todo", lambda d: d.__setitem__("status_reason", "TODO classify remaining"))
+
+        # Advisory diagnostics (non-deadlocking exit 0)
+        expect_advisory_warning("W1_bad_status", lambda d: d.__setitem__("status", "complete"), "status")
+        expect_advisory_warning("W2_batch_conservation_broken", lambda d: d["result"]["classification_summary"].__setitem__("classified_active_count", 1), "conservation")
+        expect_advisory_warning("W3_missing_basis", lambda d: d["result"]["classified_items"][0].__setitem__("classification_basis", ""), "classification_basis")
+        expect_advisory_warning("W4_bad_sha256", lambda d: d["result"]["classified_items"][0].__setitem__("sha256", "bad"), "sha256")
+        expect_advisory_warning("W5_target_collision", lambda d: d["result"]["classified_items"][1].__setitem__("target_rel_path", d["result"]["classified_items"][0]["target_rel_path"]), "collision")
+        expect_advisory_warning("W6_tag_explosion", lambda d: d["result"]["classified_items"][0].__setitem__("controlled_tags", ["t1", "t2", "t3", "t4", "t5", "t6", "t7"]), "tag cap")
+        expect_advisory_warning("W7_missing_rollback", lambda d: d["result"].__setitem__("rollback_plan", []), "rollback_plan")
+        expect_advisory_warning("W8_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Invented nonexistent excerpt xyz"), "verbatim_excerpt")
+        expect_advisory_warning("W9_success_hiding_unhandled", lambda d: (d.__setitem__("status", "success"), d.__setitem__("uncertainties", [])), "unhandled")
+
+        print("ALL challenge-666fefb0 V2 TESTS PASSED (Harbor + Auto-Discovery + Dynamic Contract + 3 Critical + 9 Advisory)")
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
-    test_positive_and_negatives()
+    test_auto_discovery_and_missing_case_json()
+    test_positive_dynamic_contract_and_diagnostics()

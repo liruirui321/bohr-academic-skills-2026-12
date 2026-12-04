@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Zero-dependency (Python 3.9+ stdlib) multi-round academic search planner,
-cross-database deduplicator, conflict auditor, and facet scorer for challenge-a2909a72.
+V2.0.0 Zero-dependency (Python 3.9+ stdlib) multi-round academic search planner,
+multi-facet Boolean + synonym/MeSH matrix generator, cross-database deduplicator,
+conflict auditor, and deterministic facet scorer for challenge-a2909a72.
 """
 
 from __future__ import annotations
@@ -12,15 +13,49 @@ import json
 import re
 import shutil
 import subprocess
+import zlib
 from pathlib import Path
 from typing import Any
 
+PLANNER_VERSION = "2.0.0"
 
 DOI_PREFIX_RE = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.I)
 ARXIV_VER_RE = re.compile(r"^(?:arxiv:)?(.+?)(v\d+)$", re.I)
 ARXIV_PREFIX_RE = re.compile(r"^arxiv:", re.I)
-NON_ALNUM_RE = re.compile(r"[^a-z0-9\s]+")
+NON_ALNUM_RE = re.compile(r"[^a-z0-9\u4e00-\u9fff\s]+")
 WS_RE = re.compile(r"\s+")
+
+BUILTIN_EXPANSIONS: dict[str, list[str]] = {
+    "solid electrolyte": ["solid-state electrolyte", "SSE", "inorganic solid electrolyte", "固态电解质"],
+    "garnet": ["LLZO", "Li7La3Zr2O12", "garnet-type", "石榴石型"],
+    "interfacial resistance": ["interface impedance", "interfacial impedance", "charge transfer resistance", "界面阻抗"],
+    "dendrite": ["lithium dendrite", "dendrite growth", "dendritic", "枝晶"],
+    "machine learning": ["deep learning", "neural network", "ML", "机器学习"],
+    "large language model": ["LLM", "foundation model", "transformer", "大语言模型"],
+    "retrieval": ["information retrieval", "literature search", "RAG", "文献检索"],
+    "electrochemical": ["electrochemistry", "cyclic voltammetry", "EIS", "电化学"],
+    "catalyst": ["electrocatalyst", "catalytic", "catalysis", "催化剂"],
+    "battery": ["lithium-ion battery", "Li-ion", "secondary battery", "电池"],
+}
+
+
+def resolve_input_dir(explicit: str | None) -> Path:
+    if explicit:
+        p = Path(explicit)
+        if p.exists():
+            return p
+    for cand in (Path("/input"), Path("/app/input"), Path.cwd() / "input"):
+        if cand.exists() and cand.is_dir() and any(cand.iterdir()):
+            return cand
+    if (Path.cwd() / "case.json").exists():
+        return Path.cwd()
+    return Path(explicit) if explicit else (Path.cwd() / "__no_input__")
+
+
+def resolve_default_out(subpath: str) -> Path:
+    if Path("/app").exists():
+        return Path("/app") / subpath
+    return Path.cwd() / subpath
 
 
 def norm_doi(val: Any) -> str:
@@ -63,10 +98,7 @@ def first_author_surname(authors: Any) -> str:
         return ""
     if isinstance(authors, list) and authors:
         first = authors[0]
-        if isinstance(first, dict):
-            name = str(first.get("family") or first.get("last") or first.get("name") or "")
-        else:
-            name = str(first)
+        name = str(first.get("family") or first.get("last") or first.get("name") or "") if isinstance(first, dict) else str(first)
     else:
         name = str(authors).split(";")[0].split(" and ")[0]
     name = name.strip()
@@ -90,17 +122,36 @@ def parse_year(val: Any) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def extract_pdf_snippet(pdf_path: Path, max_chars: int = 1200) -> dict[str, Any]:
+def extract_pdf_snippet(pdf_path: Path, max_chars: int = 1600) -> dict[str, Any]:
     pdftotext = shutil.which("pdftotext")
     text = ""
     method = "none"
     if pdftotext:
         try:
             proc = subprocess.run([pdftotext, str(pdf_path), "-"], capture_output=True, text=True, timeout=30, check=False)
-            if proc.returncode == 0:
+            if proc.returncode == 0 and proc.stdout.strip():
                 text = proc.stdout[:max_chars]
                 method = "pdftotext"
         except (OSError, subprocess.TimeoutExpired):
+            pass
+    if not text:
+        try:
+            raw = pdf_path.read_bytes()
+            streams = re.findall(rb"stream\r?\n(.*?)\r?\nendstream", raw, re.DOTALL)
+            parts: list[str] = []
+            for st in streams:
+                data = st
+                try:
+                    data = zlib.decompress(st)
+                except zlib.error:
+                    pass
+                lits = re.findall(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)", data)
+                if lits:
+                    parts.append(" ".join(x.decode("latin-1", errors="replace") for x in lits))
+            if parts:
+                text = "\n".join(parts)[:max_chars]
+                method = "stdlib_fallback"
+        except OSError:
             pass
     return {"path": str(pdf_path), "size_bytes": pdf_path.stat().st_size, "method": method, "snippet": text}
 
@@ -125,6 +176,8 @@ def extract_records_from_payload(payload: Any) -> tuple[list[dict[str, Any]], li
         for key in ("records", "items", "results", "entries", "articles", "papers"):
             if isinstance(payload.get(key), list):
                 records.extend(x for x in payload[key] if isinstance(x, dict))
+        if not records and any(k in payload for k in ("title", "doi", "DOI", "pmid", "PMID")):
+            records.append(payload)
     return records, errors
 
 
@@ -136,10 +189,7 @@ def normalize_hit(raw: dict[str, Any], idx: int, source_db: str, round_id: str, 
         title = str(title_raw).strip()
     abstract = str(raw.get("abstract") or raw.get("abstractText") or raw.get("summary") or "").strip()
     keywords_raw = raw.get("keywords") or []
-    if isinstance(keywords_raw, list):
-        kw_str = " ".join(str(x) for x in keywords_raw)
-    else:
-        kw_str = str(keywords_raw)
+    kw_str = " ".join(str(x) for x in keywords_raw) if isinstance(keywords_raw, list) else str(keywords_raw)
 
     doi = norm_doi(raw.get("doi") or raw.get("DOI"))
     pmid = norm_id(raw.get("pmid") or raw.get("PMID"))
@@ -205,7 +255,7 @@ def match_candidates(a: dict[str, Any], b: dict[str, Any], thresh: float = 0.88)
     return ""
 
 
-def parse_facets(case_data: dict[str, Any]) -> list[dict[str, Any]]:
+def parse_facets(case_data: dict[str, Any], task_text: str = "") -> list[dict[str, Any]]:
     raw_facets = case_data.get("research_facets") or case_data.get("facets") or []
     facets: list[dict[str, Any]] = []
     if isinstance(raw_facets, list):
@@ -224,24 +274,91 @@ def parse_facets(case_data: dict[str, Any]) -> list[dict[str, Any]]:
                 facets.append({"facet_id": f"F{idx+1}", "label": str(k), "terms": terms})
 
     if not facets:
-        q = str(case_data.get("research_question") or case_data.get("query") or case_data.get("topic") or "")
-        tokens = [w for w in re.findall(r"[A-Za-z0-9\u4e00-\u9fff-]{3,}", q) if w.lower() not in {"and", "the", "for", "with", "from", "into", "about", "that", "this"}]
+        q = str(case_data.get("research_question") or case_data.get("query") or case_data.get("topic") or task_text[:200] or "")
+        tokens = [w for w in re.findall(r"[A-Za-z0-9\u4e00-\u9fff-]{3,}", q) if w.lower() not in {"and", "the", "for", "with", "from", "into", "about", "that", "this", "search", "literature"}]
         if tokens:
             for idx, tok in enumerate(tokens[:4]):
                 facets.append({"facet_id": f"F{idx+1}", "label": tok, "terms": [tok]})
     return facets
 
 
+def build_facet_synonym_matrix(facets: list[dict[str, Any]]) -> dict[str, Any]:
+    matrix: list[dict[str, Any]] = []
+    general_clauses: list[str] = []
+    pubmed_clauses: list[str] = []
+    epmc_clauses: list[str] = []
+
+    for f in facets:
+        core = list(f["terms"])
+        expanded: list[str] = []
+        for t in core:
+            tl = t.lower()
+            if tl in BUILTIN_EXPANSIONS:
+                for syn in BUILTIN_EXPANSIONS[tl]:
+                    if syn not in core and syn not in expanded:
+                        expanded.append(syn)
+            if " " in t and "-" not in t:
+                hyph = t.replace(" ", "-")
+                if hyph not in core and hyph not in expanded:
+                    expanded.append(hyph)
+            elif "-" in t:
+                spaced = t.replace("-", " ")
+                if spaced not in core and spaced not in expanded:
+                    expanded.append(spaced)
+        all_terms = core + expanded
+        gen_c = "(" + " OR ".join(f'"{x}"' for x in all_terms) + ")"
+        pub_c = "(" + " OR ".join(f'"{x}"[Title/Abstract]' for x in all_terms) + ")"
+        epmc_c = "(" + " OR ".join(f'(TITLE:"{x}" OR ABSTRACT:"{x}")' for x in all_terms) + ")"
+        general_clauses.append(gen_c)
+        pubmed_clauses.append(pub_c)
+        epmc_clauses.append(epmc_c)
+        matrix.append({
+            "facet_id": f["facet_id"],
+            "label": f["label"],
+            "core_terms": core,
+            "expanded_synonyms": expanded,
+            "all_terms": all_terms,
+            "boolean_clause": gen_c,
+        })
+
+    return {
+        "facet_synonym_matrix": matrix,
+        "recommended_boolean_query": " AND ".join(general_clauses),
+        "multi_db_boolean_queries": {
+            "general_boolean": " AND ".join(general_clauses),
+            "pubmed_mesh_tiab": " AND ".join(pubmed_clauses),
+            "europepmc_title_abs": " AND ".join(epmc_clauses),
+        },
+    }
+
+
 def analyze_directory(input_dir: Path) -> dict[str, Any]:
+    if not input_dir.exists():
+        return {"planner_version": PLANNER_VERSION, "case_id": "", "dedup_summary": {"raw_hits_count": 0, "unique_candidates_count": 0, "duplicates_merged_count": 0}, "ranked_candidates": [], "uncertainties": [{"issue_type": "missing_input_dir", "description": f"Input dir missing: {input_dir}"}]}
+
     case_path = input_dir / "case.json"
-    case_data = json.loads(case_path.read_text(encoding="utf-8")) if case_path.exists() else {}
-    case_id = str(case_data.get("case_id") or "UNKNOWN_CASE")
-    facets = parse_facets(case_data)
+    case_data: dict[str, Any] = {}
+    if case_path.exists():
+        try:
+            loaded = json.loads(case_path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(loaded, dict):
+                case_data = loaded
+        except json.JSONDecodeError:
+            case_data = {}
+    task_path = input_dir / "task.md"
+    task_text = task_path.read_text(encoding="utf-8", errors="replace") if task_path.exists() else ""
+
+    case_id = str(case_data.get("case_id") or "")
+    facets = parse_facets(case_data, task_text)
+    matrix_bundle = build_facet_synonym_matrix(facets)
 
     raw_hits: list[dict[str, Any]] = []
     query_gaps: list[dict[str, Any]] = []
     uncertainties: list[dict[str, Any]] = []
     executed_rounds: list[dict[str, Any]] = []
+
+    if not case_path.exists():
+        uncertainties.append({"issue_type": "missing_case_json", "description": "case.json absent; operated via flexible input discovery.", "manual_review_target": "input_dir"})
 
     rounds = case_data.get("search_rounds") or case_data.get("query_rounds") or []
     for r_idx, rnd in enumerate(rounds):
@@ -276,7 +393,7 @@ def analyze_directory(input_dir: Path) -> dict[str, Any]:
                 if isinstance(item, dict):
                     raw_hits.append(normalize_hit(item, len(raw_hits) + 1, sdb, imp_id, "organizer_local_import", f"incremental_import_states[{i_idx}].records[{h_idx}]"))
 
-    for k in ("candidates", "records", "results"):
+    for k in ("candidates", "records", "results", "documents", "papers"):
         val = case_data.get(k)
         if isinstance(val, list):
             for h_idx, item in enumerate(val):
@@ -347,7 +464,6 @@ def analyze_directory(input_dir: Path) -> dict[str, Any]:
                 matched_cluster["abstract"] = hit["abstract"]
             if not matched_cluster["doi"] and hit["doi"]:
                 matched_cluster["doi"] = hit["doi"]
-            # Check metadata conflicts
             if matched_cluster["year"] and hit["year"] and matched_cluster["year"] != hit["year"]:
                 metadata_conflicts.append({
                     "canonical_key": matched_cluster["canonical_key"],
@@ -378,12 +494,14 @@ def analyze_directory(input_dir: Path) -> dict[str, Any]:
                 })
 
     ranked: list[dict[str, Any]] = []
+    facet_syn_map = {m["facet_id"]: m["all_terms"] for m in matrix_bundle["facet_synonym_matrix"]}
     for cl in clusters:
         haystack = f"{cl['title']} {cl['abstract']} {cl['keywords']}".lower()
         matched_f: list[str] = []
         missing_f: list[str] = []
         for f in facets:
-            if any(t.lower() in haystack for t in f["terms"]):
+            terms_to_check = facet_syn_map.get(f["facet_id"], f["terms"])
+            if any(t.lower() in haystack for t in terms_to_check):
                 matched_f.append(f["facet_id"])
             else:
                 missing_f.append(f["facet_id"])
@@ -415,16 +533,17 @@ def analyze_directory(input_dir: Path) -> dict[str, Any]:
     for idx, item in enumerate(ranked, 1):
         item["rank"] = idx
 
-    bool_parts = ["(" + " OR ".join(f'"{t}"' for t in f["terms"]) + ")" for f in facets]
-    recommended_bool = " AND ".join(bool_parts)
-
     return {
+        "planner_version": PLANNER_VERSION,
+        "input_dir": str(input_dir),
         "case_id": case_id,
         "output_contract": case_data.get("output_contract", {}),
         "query_plan": {
             "research_facets": facets,
+            "facet_synonym_matrix": matrix_bundle["facet_synonym_matrix"],
             "executed_rounds": executed_rounds,
-            "recommended_boolean_query": recommended_bool,
+            "recommended_boolean_query": matrix_bundle["recommended_boolean_query"],
+            "multi_db_boolean_queries": matrix_bundle["multi_db_boolean_queries"],
         },
         "dedup_summary": {
             "raw_hits_count": len(raw_hits),
@@ -446,14 +565,17 @@ def analyze_directory(input_dir: Path) -> dict[str, Any]:
 def render_markdown(data: dict[str, Any]) -> str:
     ds = data["dedup_summary"]
     lines = [
-        f"# Academic Literature Search Report (`{data['case_id']}`)",
+        f"# Academic Literature Search Report (`{data['case_id'] or 'AUTO'}`)",
         "",
         f"- **Recommended Boolean Query**: `{data['query_plan']['recommended_boolean_query']}`",
         f"- **Hits**: raw={ds['raw_hits_count']}, unique={ds['unique_candidates_count']}, duplicates_merged={ds['duplicates_merged_count']}",
         f"- **Conflicts**: {len(data['metadata_conflicts'])} | **Query Gaps**: {len(data['query_gaps'])}",
         "",
-        "## Top Ranked Candidates",
+        "## Facet Synonym Matrix",
     ]
+    for m in data["query_plan"].get("facet_synonym_matrix", []):
+        lines.append(f"- `{m['facet_id']}` ({m['label']}): `{m['boolean_clause']}`")
+    lines.extend(["", "## Top Ranked Candidates"])
     for c in data["ranked_candidates"][:20]:
         lines.append(f"{c['rank']}. `{c['canonical_key']}` (score={c['facet_coverage_score']}) — {c['title']}")
     return "\n".join(lines) + "\n"
@@ -461,20 +583,22 @@ def render_markdown(data: dict[str, Any]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Plan queries, deduplicate, and rank academic literature.")
-    parser.add_argument("--input-dir", required=True)
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--input-dir", default="")
+    parser.add_argument("--out", default="")
     parser.add_argument("--md-out", default="")
     args = parser.parse_args()
 
-    res = analyze_directory(Path(args.input_dir))
-    out_p = Path(args.out)
+    in_dir = resolve_input_dir(args.input_dir or None)
+    out_p = Path(args.out) if args.out else resolve_default_out("work/search_analysis.json")
+
+    res = analyze_directory(in_dir)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.md_out:
         md_p = Path(args.md_out)
         md_p.parent.mkdir(parents=True, exist_ok=True)
         md_p.write_text(render_markdown(res), encoding="utf-8")
-    print(f"Wrote search analysis to {out_p}")
+    print(f"Wrote search analysis (unique={res['dedup_summary']['unique_candidates_count']}) -> {out_p}")
     return 0
 
 

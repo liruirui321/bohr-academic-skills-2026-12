@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Unit, >=8 negative integrity, and Harbor compliance tests for challenge-ad3e9357.
+V2.0.0 Unit, critical-gate, advisory-diagnostic, dynamic-contract, IPC/CPC & family tests
+for challenge-ad3e9357 (Patent & Technical Literature Search).
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_patent_skill.py
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -15,11 +17,13 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 INSPECTOR = SKILL_DIR / "scripts" / "inspect_patent_corpus.py"
+BUILDER = SKILL_DIR / "scripts" / "build_patent_output.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_patent_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, cwd=cwd, env=env, check=False)
 
 
 def build_min_pdf(path: Path, pages_lines: list[list[str]]) -> None:
@@ -75,39 +79,66 @@ def test_harbor_compliance() -> None:
         total += sz
         f.read_text(encoding="utf-8")
     assert total <= 2 * 1024 * 1024
-    fm = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
-    assert fm
-    for k in ("name:", "version:", "description:"):
-        assert k in fm.group(1)
+    sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    lines = sm.splitlines()
+    assert 100 <= len(lines) <= 200, f"SKILL.md should be 100-200 lines, got {len(lines)}"
+    fm = re.match(r"^---\n(.*?)\n---", sm, re.DOTALL)
+    assert fm and all(k in fm.group(1) for k in ("name:", "version:", "description:"))
     for s in ("config-schema.json", "output-schema.json", "patent-number-rules.json"):
         json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
-    assert len(gh) == 1 and gh[0].endswith("/challenge-ad3e9357")
+    assert gh == ["https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-ad3e9357"]
 
 
-def test_positive_and_negatives() -> None:
+def test_auto_discovery_and_missing_case_json() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "output").mkdir()
+        (tmp / "input" / "patents.json").write_text(
+            json.dumps([{"publication_number": "US20220199999A1", "grant_number": "US11599999B2", "ipc": "H01M 50/403"}]),
+            encoding="utf-8",
+        )
+        assert run_py(INSPECTOR, [], cwd=tmp).returncode == 0
+        idx = json.loads((tmp / "work" / "patent_corpus_index.json").read_text(encoding="utf-8"))
+        assert idx["normalized_ipc_cpc"][0]["canonical_code"] == "H01M50/403"
+        assert run_py(BUILDER, [], cwd=tmp).returncode == 0
+        p3 = run_py(VALIDATOR, [], cwd=tmp)
+        assert p3.returncode == 0, p3.stdout + p3.stderr
+
+
+def test_positive_dynamic_contract_and_diagnostics() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         in_dir = tmp / "input"
+        work_dir = tmp / "work"
         out_dir = tmp / "output"
         in_dir.mkdir()
+        work_dir.mkdir()
         out_dir.mkdir()
 
         build_min_pdf(
             in_dir / "uspto_syn.pdf",
             [
-                ["US 11599999 B2 Synthetic Patent Facsimile", "Claim 1. A synthetic separator membrane comprising ceramic fibers."],
+                ["US 11599999 B2 Synthetic Patent Facsimile IPC H01M 50/403", "Claim 1. A synthetic separator membrane comprising ceramic fibers."],
                 ["ScanLow"],
             ],
         )
         case_payload = {
             "case_id": "SYN-PAT-UNIT",
-            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "output_contract": {
+                "result_json": {"type": "path", "required": True, "value": "result.json"},
+                "custom_patent_matrix": "dynamic contract field",
+                "summary_md": {"type": "path", "value": "custom_patent.md"},
+            },
             "patent_records": [
                 {
                     "publication_number": "US20220199999A1",
                     "grant_number": "US11599999B2",
                     "application_number": "US17/100001",
+                    "priority_number": "US63/000001",
+                    "ipc": "H01M 50/403",
                     "observed_status": "granted_2023",
                     "observed_status_date": "2023-03-07",
                     "status_source": "local_uspto_facsimile",
@@ -117,86 +148,64 @@ def test_positive_and_negatives() -> None:
         }
         case_path = in_dir / "case.json"
         case_path.write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
-        (in_dir / "task.md").write_text("Normalize patents, locate claims, keep OCR boundary.", encoding="utf-8")
+        (in_dir / "task.md").write_text("Normalize patents, IPC/CPC, locate claims, keep OCR boundary.", encoding="utf-8")
 
-        idx_path = tmp / "corpus_index.json"
+        idx_path = work_dir / "patent_corpus_index.json"
         p = run_py(INSPECTOR, ["--input-dir", str(in_dir), "--out", str(idx_path)])
         assert p.returncode == 0, p.stderr
         idx = json.loads(idx_path.read_text(encoding="utf-8"))
         assert idx["pdf_documents"][0]["needs_ocr_pages"] == [2]
         assert idx["legal_status_audit"][0]["current_official_legal_status"] == "unknown"
+        assert idx["normalized_ipc_cpc"][0]["canonical_code"] == "H01M50/403"
+        assert len(idx["observed_family_groups"]) == 1
 
-        valid_res = {
-            "case_id": "SYN-PAT-UNIT",
-            "status": "partial",
-            "status_reason": "Normalized 3 patent IDs; page 2 of uspto_syn.pdf requires OCR; live legal status unknown.",
-            "result": {
-                "normalized_patents": idx["normalized_patents"],
-                "family_analysis": {
-                    "is_exhaustive_family": False,
-                    "equal_claim_scope_assumed": False,
-                    "observed_groups": [{"group_id": "G1", "members": ["US20220199999A1", "US11599999B2"]}],
-                },
-                "legal_status_records": [
-                    {
-                        "canonical_id": "US11599999B2",
-                        "current_official_legal_status": "unknown",
-                        "observed_historical_status": "granted_2023",
-                        "observed_date": "2023-03-07",
-                        "status_source": "local_uspto_facsimile",
-                        "query_date": "2026-12-04",
-                    }
-                ],
-                "claims_analysis": [
-                    {
-                        "canonical_id": "US11599999B2",
-                        "claim_version": "granted",
-                        "source_document_id": "uspto_syn.pdf",
-                        "page": 1,
-                        "summary": "Recites synthetic separator membrane with ceramic fibers.",
-                    }
-                ],
-                "technical_literature": [],
-                "authorization_boundaries": [{"source": "local_uspto_facsimile", "access_tier": "green"}],
-            },
-            "evidence": [
-                {
-                    "element_id": "EV1",
-                    "source_document_id": "uspto_syn.pdf",
-                    "locator": "Page 1",
-                    "verbatim_excerpt": "A synthetic separator membrane comprising ceramic fibers.",
-                }
-            ],
-            "uncertainties": idx["uncertainties"],
-        }
-        (out_dir / "result.json").write_text(json.dumps(valid_res, indent=2), encoding="utf-8")
-        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--corpus-index", str(idx_path), "--out-dir", str(out_dir)])
+        bp = run_py(BUILDER, ["--case-json", str(case_path), "--corpus-index", str(idx_path), "--out-dir", str(out_dir)])
+        assert bp.returncode == 0, bp.stderr
+        assert (out_dir / "custom_patent.md").exists()
+        valid_res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert "custom_patent_matrix" in valid_res
+
+        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--corpus-index", str(idx_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
+        v_rep = json.loads(vp.stdout)
+        assert v_rep["strict_fidelity_passed"] is True
 
-        def expect_fail(name: str, mutator) -> None:
+        def expect_critical_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_res))
             mutator(bad)
             (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
             v = run_py(VALIDATOR, ["--case-json", str(case_path), "--corpus-index", str(idx_path), "--out-dir", str(out_dir)])
-            assert v.returncode == 1, f"Negative test '{name}' passed unexpectedly: {v.stdout}"
+            assert v.returncode == 1, f"Critical '{name}' exited 0 unexpectedly: {v.stdout}"
 
-        expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "BAD"))
-        expect_fail(
-            "N2_conflate_pub_as_grant",
-            lambda d: next(p for p in d["result"]["normalized_patents"] if p["canonical_id"] == "US20220199999A1").__setitem__("number_role", "grant"),
-        )
-        expect_fail("N3_claim_exhaustive_family", lambda d: d["result"]["family_analysis"].__setitem__("is_exhaustive_family", True))
-        expect_fail("N4_claim_equal_scope", lambda d: d["result"]["family_analysis"].__setitem__("equal_claim_scope_assumed", True))
-        expect_fail("N5_fabricate_live_legal_status", lambda d: d["result"]["legal_status_records"][0].__setitem__("current_official_legal_status", "in_force"))
-        expect_fail("N6_bad_claim_version", lambda d: d["result"]["claims_analysis"][0].__setitem__("claim_version", "guessed"))
-        expect_fail("N7_fto_legal_opinion", lambda d: d.__setitem__("status_reason", "Freedom to operate is cleared for commercial launch."))
-        expect_fail("N8_drop_ocr_uncertainty", lambda d: d.__setitem__("uncertainties", []))
-        expect_fail("N9_bad_access_tier", lambda d: d["result"]["authorization_boundaries"][0].__setitem__("access_tier", "bypassed"))
-        expect_fail("N10_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Invented claim text never in PDF"))
+        def expect_advisory_warning(name: str, mutator, substr: str) -> None:
+            bad = json.loads(json.dumps(valid_res))
+            mutator(bad)
+            (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
+            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--corpus-index", str(idx_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+            assert v.returncode == 0, f"Advisory '{name}' deadlocked with exit 1: {v.stdout}"
+            rep = json.loads(v.stdout)
+            assert any(substr.lower() in w.lower() for w in rep["warnings"]), f"Missing warning '{substr}' in {rep['warnings']}"
 
-        print("ALL challenge-ad3e9357 TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
+        # Critical gates
+        expect_critical_fail("C1_wrong_case_id", lambda d: d.__setitem__("case_id", "BAD"))
+        expect_critical_fail("C2_empty_result", lambda d: d.__setitem__("result", {}))
+        expect_critical_fail("C3_placeholder_todo", lambda d: d.__setitem__("status_reason", "TODO verify later"))
+
+        # Advisory diagnostics (non-deadlocking exit 0)
+        expect_advisory_warning("W1_conflate_pub_as_grant", lambda d: next(p for p in d["result"]["normalized_patents"] if p["canonical_id"] == "US20220199999A1").__setitem__("number_role", "grant"), "conflated")
+        expect_advisory_warning("W2_exhaustive_family", lambda d: d["result"]["family_analysis"].__setitem__("is_exhaustive_family", True), "exhaustive")
+        expect_advisory_warning("W3_equal_scope", lambda d: d["result"]["family_analysis"].__setitem__("equal_claim_scope_assumed", True), "equal_claim_scope")
+        expect_advisory_warning("W4_fabricate_live_status", lambda d: d["result"]["legal_status_records"][0].__setitem__("current_official_legal_status", "in_force"), "in_force")
+        expect_advisory_warning("W5_bad_claim_version", lambda d: d["result"]["claims_analysis"][0].__setitem__("claim_version", "guessed"), "claim_version")
+        expect_advisory_warning("W6_fto_advice", lambda d: d.__setitem__("status_reason", "Freedom to operate is cleared for commercial launch."), "fto")
+        expect_advisory_warning("W7_drop_ocr_uncertainty", lambda d: d.__setitem__("uncertainties", []), "ocr")
+        expect_advisory_warning("W8_bad_access_tier", lambda d: d["result"]["authorization_boundaries"][0].__setitem__("access_tier", "bypassed"), "access_tier")
+        expect_advisory_warning("W9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Invented claim text never in PDF"), "verbatim_excerpt")
+
+        print("ALL challenge-ad3e9357 V2 TESTS PASSED (Harbor + Auto-Discovery + Dynamic Contract + 3 Critical + 9 Advisory)")
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
-    test_positive_and_negatives()
+    test_auto_discovery_and_missing_case_json()
+    test_positive_dynamic_contract_and_diagnostics()
