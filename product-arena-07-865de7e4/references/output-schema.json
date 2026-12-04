@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LaTeX Writing & Compilation Output Contract (product-arena-07-865de7e4)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {
+      "type": "string",
+      "enum": ["success", "partial", "cannot_determine", "failed"]
+    },
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "project_inventory",
+        "compile_status",
+        "compile_diagnostics",
+        "cross_ref_and_bib_audit",
+        "editable_tex_files",
+        "reproducible_build_recipe",
+        "change_log"
+      ],
+      "properties": {
+        "project_inventory": {"type": "object"},
+        "compile_status": {
+          "type": "object",
+          "required": ["compiler_status", "compile_passed", "engine_used", "error_count", "warning_count"],
+          "properties": {
+            "compiler_status": {
+              "type": "string",
+              "enum": ["passed", "failed", "not_run", "compiler_unavailable"]
+            },
+            "compile_passed": {"type": "boolean"},
+            "engine_used": {"type": "string"},
+            "error_count": {"type": "integer", "minimum": 0},
+            "warning_count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "compile_diagnostics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["severity", "category", "file", "line", "message", "root_cause"]
+          }
+        },
+        "cross_ref_and_bib_audit": {"type": "object"},
+        "editable_tex_files": {"type": "array"},
+        "reproducible_build_recipe": {
+          "type": "object",
+          "required": ["engine", "passes", "commands", "required_packages"]
+        },
+        "change_log": {"type": "array"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Introduction & Related Work Writer Configuration",
+  "type": "object",
+  "properties": {
+    "ban_empty_cliche_openers": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Reject generic filler openers such as 'In recent years, X has attracted widespread attention' or '近年来受到广泛关注'."
+    },
+    "require_thematic_grouping": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Organize related work by problem formulation, method family, or evaluation regime rather than chronological paper-by-paper summaries."
+    },
+    "require_gap_to_ref_derivation": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Every research gap must link to explicit supporting_ref_ids limitations or be marked author_judgment."
+    },
+    "require_contribution_to_evidence_binding": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Every contribution claim must bind to an actual method, figure, table, or experimental metric anchor in source materials."
+    },
+    "forbid_hallucinated_citations": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Every cited reference key in the draft must exist in the supplied bibliography/corpus."
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,30 @@
+{
+  "gbt7714_2015_type_codes": {
+    "article": "[J]",
+    "inproceedings": "[C]",
+    "conference": "[C]",
+    "book": "[M]",
+    "incollection": "[M]//",
+    "phdthesis": "[D]",
+    "mastersthesis": "[D]",
+    "techreport": "[R]",
+    "patent": "[P]",
+    "misc": "[EB/OL]",
+    "online": "[EB/OL]",
+    "standard": "[S]"
+  },
+  "deduplication_tiers": [
+    "exact_doi",
+    "exact_arxiv_or_pmid",
+    "normalized_title_and_first_author",
+    "preprint_to_published_upgrade",
+    "bilingual_title_translation_pair"
+  ],
+  "support_statuses": [
+    "supported",
+    "weak_or_partial",
+    "mismatch",
+    "missing_fulltext",
+    "fabricated_or_unverified"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Methods & Experiments Writer Configuration",
+  "type": "object",
+  "properties": {
+    "strict_parameter_provenance": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Every numerical parameter in prose or tables must trace to a supplied config, log, code file, or explicit author confirmation item."
+    },
+    "separate_train_val_test": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Always document training, validation, and test conditions separately without mixing evaluation splits."
+    },
+    "flag_missing_reproducibility_fields": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Explicitly record missing seeds, repeat counts, dataset versions, hardware specs, or software versions in uncertainties."
+    },
+    "conflict_resolution_policy": {
+      "type": "string",
+      "enum": ["halt_and_flag_author", "prefer_log_with_conflict_flag"],
+      "default": "halt_and_flag_author",
+      "description": "When config/code/log/draft disagree on a value, never silently pick one without logging a conflict item."
+    },
+    "forbid_fabricated_values": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Never invent missing hyperparameters, split ratios, hardware specs, or baseline budgets to make prose read smoothly."
+    }
+  },
+  "additionalProperties": false
+}

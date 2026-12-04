@@ -1,0 +1,68 @@
+{
+  "case_id": "SYN-CITE-001",
+  "status": "success",
+  "status_reason": "Merged 1 preprint/journal duplicate by exact DOI, preserved distinct same-author work, and synchronized [1]-[2] in GB/T 7714-2015.",
+  "result": {
+    "library_summary": {
+      "raw_entry_count": 3,
+      "merged_duplicate_count": 1,
+      "canonical_entry_count": 2,
+      "cited_count": 2,
+      "uncited_count": 0,
+      "dangling_citation_count": 0
+    },
+    "deduplication_log": [
+      {
+        "kept_id": "zhang2023preprint",
+        "merged_from_ids": ["RIS-1"],
+        "match_tier": "exact_doi",
+        "merge_reason": "Exact DOI match (10.9999/syn.10); upgraded preprint venue to published journal."
+      }
+    ],
+    "numbering_sync_map": [
+      {"canonical_id": "zhang2023distinct", "new_number": 1, "cited_in_manuscript": true},
+      {"canonical_id": "zhang2023preprint", "new_number": 2, "cited_in_manuscript": true}
+    ],
+    "claim_citation_links": [
+      {
+        "claim_id": "C1",
+        "claim_text": "Membrane porosity governs baseline flux [1].",
+        "citation_keys": ["zhang2023distinct"],
+        "support_status": "supported",
+        "evidence_basis": "Matched local abstract in refs.bib (zhang2023distinct)."
+      },
+      {
+        "claim_id": "C2",
+        "claim_text": "Thermal annealing stabilizes the catalyst layer [2].",
+        "citation_keys": ["zhang2023preprint"],
+        "support_status": "supported",
+        "evidence_basis": "Matched local abstract in refs.ris (RIS-1)."
+      }
+    ],
+    "formatted_bibliography": [
+      {
+        "number": 1,
+        "canonical_id": "zhang2023distinct",
+        "cited": true,
+        "formatted": "[1] Zhang, W.. Synthetic Membrane Porosity Scaling[J]. Synthetic Materials, 2023, 12(2): 45-52. DOI: 10.9999/syn.20."
+      },
+      {
+        "number": 2,
+        "canonical_id": "zhang2023preprint",
+        "cited": true,
+        "formatted": "[2] Zhang, W.. Thermal Annealing of Synthetic Catalysts[J]. Journal of Synthetic Catalysts, 2024, 8(1): 10-19. DOI: 10.9999/syn.10."
+      }
+    ],
+    "updated_manuscript_text": "Membrane porosity governs baseline flux [1]. Thermal annealing stabilizes the catalyst layer [2].",
+    "anomalies_and_fabricated_checks": []
+  },
+  "evidence": [
+    {
+      "element_id": "EV-1",
+      "source_document_id": "refs.bib",
+      "locator": "zhang2023distinct",
+      "verbatim_excerpt": "Synthetic Membrane Porosity Scaling"
+    }
+  ],
+  "uncertainties": []
+}

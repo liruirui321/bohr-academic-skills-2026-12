@@ -1,0 +1,51 @@
+{
+  "six_core_elements": [
+    {
+      "id": "method_steps",
+      "zh_name": "方法步骤",
+      "required_fields": ["step_id", "operation", "inputs", "outputs", "stop_or_decision_condition", "source_locator"]
+    },
+    {
+      "id": "experimental_setup",
+      "zh_name": "实验设置",
+      "required_fields": ["split_role", "hardware", "software_env", "random_seeds", "repeat_count", "source_locator"]
+    },
+    {
+      "id": "parameters",
+      "zh_name": "参数与来源",
+      "required_fields": ["name", "value", "unit", "target_component", "source_file", "locator", "verification_status"]
+    },
+    {
+      "id": "datasets_and_splits",
+      "zh_name": "数据集与划分",
+      "required_fields": ["dataset_name", "version", "total_size", "preprocessing", "split_scheme", "subset_roles", "source_locator"]
+    },
+    {
+      "id": "baselines_and_controls",
+      "zh_name": "对照实验",
+      "required_fields": ["baseline_name", "version_or_impl", "equal_budget_status", "metrics", "statistical_test", "source_locator"]
+    },
+    {
+      "id": "reproducibility_and_limitations",
+      "zh_name": "可复现性与限制条件",
+      "required_fields": ["code_version", "env_spec", "run_commands", "data_access", "concrete_failure_scenarios"]
+    }
+  ],
+  "verification_statuses": [
+    "verified_from_source",
+    "conflict_detected",
+    "missing_in_source",
+    "needs_author_confirmation"
+  ],
+  "gap_categories": [
+    "missing_parameter_value",
+    "missing_dataset_version",
+    "missing_random_seed_or_repeats",
+    "missing_hardware_or_software_env",
+    "missing_baseline_budget_parity",
+    "cross_file_value_conflict",
+    "train_val_test_ambiguity",
+    "missing_preprocessing_detail",
+    "generic_or_ungrounded_limitation"
+  ]
+}

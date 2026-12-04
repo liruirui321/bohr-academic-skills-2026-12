@@ -1,0 +1,29 @@
+{
+  "error_categories": [
+    "missing_package_or_cls",
+    "undefined_control_sequence",
+    "brace_or_environment_mismatch",
+    "package_load_order_conflict",
+    "engine_compatibility_error",
+    "math_mode_error",
+    "float_or_overfull_box",
+    "undefined_reference_or_citation",
+    "bibliography_backend_error",
+    "missing_figure_or_include_file",
+    "font_not_found"
+  ],
+  "package_order_rules": [
+    {
+      "rule_id": "hyperref_late",
+      "description": "Load hyperref after most packages (natbib, amsmath, geometry, booktabs, algorithm), and always BEFORE cleveref."
+    },
+    {
+      "rule_id": "cleveref_after_hyperref",
+      "description": "cleveref must be loaded AFTER hyperref and amsmath."
+    },
+    {
+      "rule_id": "fontspec_requires_unicode_engine",
+      "description": "fontspec, xeCJK, and ctex with system fonts require xelatex or lualatex, not pdflatex."
+    }
+  ]
+}

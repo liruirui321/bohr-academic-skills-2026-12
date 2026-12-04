@@ -1,0 +1,64 @@
+{
+  "case_id": "SYN-INTRO-001",
+  "status": "success",
+  "status_reason": "Drafted cliché-free Introduction and thematically grouped Related Work with verified citation coverage and contribution anchors.",
+  "result": {
+    "draft_sections": {
+      "introduction_text": "Cross-graph entity alignment under noisy schema drift fails when node labels are sparse. Prior heuristic matchers (ref_a) rely on exact string overlap, whereas embedding methods (ref_b, ref_c) assume homophily across graphs. In Section 3.1, we introduce structural-residual propagation, improving Hits@1 by +4.2 points in Table 2.",
+      "related_work_text": "Existing alignment methods split into lexical-heuristic matchers and representation-learning approaches. Lexical matchers (ref_a) achieve zero-training deployment but break under cross-lingual aliases. Embedding models (ref_b, ref_c) capture multi-hop topology yet degrade when edge density diverges across graphs."
+    },
+    "research_background": {
+      "problem_statement": "Cross-graph entity alignment fails under sparse labels and schema drift.",
+      "technical_constraints": "Exact lexical overlap breaks under translation aliases; homophily assumptions fail under asymmetric degree distributions.",
+      "why_now": "Multi-modal knowledge graphs introduce heterogeneous degree regimes where neither pure lexical nor pure homophily models suffice."
+    },
+    "related_work_groups": [
+      {
+        "group_id": "G1",
+        "theme_label": "Lexical & Rule-Based Matchers",
+        "comparison_dimension": "training_requirement_and_alias_robustness",
+        "ref_ids": ["ref_a"],
+        "tradeoffs_and_limitations": "Zero training cost, but brittle whenever entity surface forms diverge."
+      },
+      {
+        "group_id": "G2",
+        "theme_label": "Graph Embedding Alignment",
+        "comparison_dimension": "structural_assumptions_and_density_sensitivity",
+        "ref_ids": ["ref_b", "ref_c"],
+        "tradeoffs_and_limitations": "Captures neighborhood context, but assumes degree homophily across source and target graphs."
+      }
+    ],
+    "research_gaps": [
+      {
+        "gap_id": "GAP-1",
+        "gap_statement": "Neither lexical matchers nor homophily-based embeddings preserve accuracy under asymmetric graph sparsity.",
+        "basis_type": "shared_limitation",
+        "supporting_ref_ids": ["ref_a", "ref_b", "ref_c"],
+        "how_this_work_addresses": "Structural-residual propagation (Section 3.1) decouples local neighborhood weights from global degree imbalance."
+      }
+    ],
+    "contributions": [
+      {
+        "contrib_id": "C1",
+        "claim": "Proposes structural-residual propagation for asymmetric schema alignment.",
+        "method_or_result_anchor": "Section 3.1, Table 2 (+4.2 Hits@1)",
+        "anchor_verified_in_source": true
+      }
+    ],
+    "citation_coverage_audit": {
+      "supplied_ref_count": 3,
+      "cited_ref_ids": ["ref_a", "ref_b", "ref_c"],
+      "uncited_key_refs": [],
+      "unverified_or_hallucinated_refs": []
+    }
+  },
+  "evidence": [
+    {
+      "element_id": "EV-1",
+      "source_document_id": "draft_notes.md",
+      "locator": "L2",
+      "verbatim_excerpt": "Section 3.1 and Table 2"
+    }
+  ],
+  "uncertainties": []
+}

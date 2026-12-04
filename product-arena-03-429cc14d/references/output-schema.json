@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Citation & Reference Management Output Contract (product-arena-03-429cc14d)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {
+      "type": "string",
+      "enum": ["success", "partial", "cannot_determine", "failed"]
+    },
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "library_summary",
+        "deduplication_log",
+        "numbering_sync_map",
+        "claim_citation_links",
+        "formatted_bibliography",
+        "updated_manuscript_text",
+        "anomalies_and_fabricated_checks"
+      ],
+      "properties": {
+        "library_summary": {
+          "type": "object",
+          "required": ["raw_entry_count", "merged_duplicate_count", "canonical_entry_count", "cited_count", "uncited_count", "dangling_citation_count"]
+        },
+        "deduplication_log": {"type": "array"},
+        "numbering_sync_map": {"type": "array"},
+        "claim_citation_links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["claim_id", "claim_text", "citation_keys", "support_status", "evidence_basis"]
+          }
+        },
+        "formatted_bibliography": {"type": "array"},
+        "updated_manuscript_text": {"type": "string"},
+        "anomalies_and_fabricated_checks": {"type": "array"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

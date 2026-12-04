@@ -1,0 +1,60 @@
+{
+  "case_id": "SYN-TEX-001",
+  "status": "partial",
+  "status_reason": "Fixed cleveref/hyperref order and undefined ref in main.tex; static syntax clean, compiler_unavailable in sandbox so live TeX compilation awaits environment with pdflatex.",
+  "result": {
+    "project_inventory": {
+      "main_tex": "main.tex",
+      "tex_files": ["main.tex"],
+      "bib_files": ["refs.bib"]
+    },
+    "compile_status": {
+      "compiler_status": "compiler_unavailable",
+      "compile_passed": false,
+      "engine_used": "pdflatex",
+      "error_count": 0,
+      "warning_count": 0
+    },
+    "compile_diagnostics": [
+      {
+        "severity": "error",
+        "category": "package_load_order_conflict",
+        "file": "main.tex",
+        "line": 4,
+        "message": "cleveref loaded before hyperref",
+        "root_cause": "Moved \\usepackage{cleveref} after \\usepackage{hyperref} in fixed main.tex."
+      }
+    ],
+    "cross_ref_and_bib_audit": {
+      "defined_labels_count": 1,
+      "defined_bib_keys_count": 1,
+      "undefined_refs": [],
+      "undefined_cites": []
+    },
+    "editable_tex_files": ["main.tex"],
+    "reproducible_build_recipe": {
+      "engine": "pdflatex",
+      "passes": ["pdflatex", "bibtex", "pdflatex", "pdflatex"],
+      "commands": ["pdflatex main.tex", "bibtex main", "pdflatex main.tex", "pdflatex main.tex"],
+      "required_packages": ["amsmath", "booktabs", "cleveref", "hyperref"]
+    },
+    "change_log": [
+      {"file": "main.tex", "change": "Reordered hyperref before cleveref and added missing \\label{eq:loss}."}
+    ]
+  },
+  "evidence": [
+    {
+      "element_id": "EV-1",
+      "source_document_id": "main.tex",
+      "locator": "L4",
+      "verbatim_excerpt": "\\usepackage{cleveref}"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "compiler_unavailable",
+      "description": "pdflatex binary was not present in the local test environment; static audit passed.",
+      "manual_review_target": "reproducible_build_recipe"
+    }
+  ]
+}

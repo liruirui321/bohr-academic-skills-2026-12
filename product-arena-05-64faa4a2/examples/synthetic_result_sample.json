@@ -1,0 +1,112 @@
+{
+  "case_id": "SYN-METH-001",
+  "status": "partial",
+  "status_reason": "Drafted 6-element Methods & Experiments section; batch_size conflict (16 vs 32) and missing dataset snapshot date require author confirmation.",
+  "result": {
+    "draft_section": {
+      "format": "markdown",
+      "text": "## Methods and Experimental Setup\n\n### 1. Method Steps\n1. Tokenize input sequences with max length 512 and filter empty records.\n2. Train the classifier with learning_rate=1e-4 for 50 epochs (batch_size requires author confirmation: 16 in config.yaml vs 32 in notes.md).\n\n### 2. Experimental Setup\n- Training: 3 repeated runs with seed=2025 on 1x NVIDIA A100 40GB (PyTorch 2.3.1).\n- Validation: Early stopping on validation macro-F1.\n- Test: Held-out test split evaluated once using the best validation checkpoint."
+    },
+    "method_steps": [
+      {
+        "step_id": "S1",
+        "operation": "Preprocess and split dataset into 70/15/15 train/val/test partitions",
+        "inputs": "Raw synthetic corpus",
+        "outputs": "Partitioned token tensors",
+        "stop_or_decision_condition": "Discard records with empty text fields",
+        "source_locator": "notes.md:L2"
+      }
+    ],
+    "experimental_setup": {
+      "train": "50 epochs, learning_rate=1e-4, batch_size=[CONFLICT: 16 vs 32]",
+      "validation": "Model selection by validation macro-F1 after each epoch",
+      "test": "Single-pass evaluation on held-out test split",
+      "environment": "1x NVIDIA A100 40GB, PyTorch 2.3.1",
+      "seeds_and_repeats": "seed=2025, repeat_count=3"
+    },
+    "parameters": [
+      {
+        "name": "learning_rate",
+        "value": "1e-4",
+        "unit": "dimensionless",
+        "target_component": "AdamW optimizer",
+        "source_file": "config.yaml",
+        "locator": "L1",
+        "verification_status": "verified_from_source"
+      },
+      {
+        "name": "batch_size",
+        "value": "16 (config.yaml) / 32 (notes.md)",
+        "unit": "samples",
+        "target_component": "Training DataLoader",
+        "source_file": "config.yaml",
+        "locator": "L2",
+        "verification_status": "conflict_detected"
+      }
+    ],
+    "datasets_and_splits": [
+      {
+        "dataset_name": "SynBench-Alpha",
+        "version": "UNSPECIFIED_IN_SOURCE",
+        "total_size": "10000",
+        "preprocessing": "Lowercasing and whitespace normalization",
+        "split_scheme": "70/15/15",
+        "subset_roles": "train/val/test",
+        "source_locator": "notes.md:L2"
+      }
+    ],
+    "baselines_and_controls": [
+      {
+        "baseline_name": "SynLinear-v1",
+        "version_or_impl": "v1.0",
+        "equal_budget_status": "same_train_split_and_3_repeats",
+        "metrics": ["macro-F1", "accuracy"],
+        "statistical_test": "paired bootstrap (1000 resamples)",
+        "source_locator": "notes.md:L5"
+      }
+    ],
+    "reproducibility_and_limitations": {
+      "reproducibility_checklist": {
+        "code_version": "UNSPECIFIED_IN_SOURCE",
+        "env_spec": "PyTorch 2.3.1, 1x NVIDIA A100 40GB",
+        "run_commands": "python train.py --config config.yaml",
+        "data_access": "Local synthetic manifest"
+      },
+      "limitations": [
+        {
+          "failure_scenario": "Performance degrades on documents exceeding 512 tokens due to hard truncation at step S1.",
+          "scope_boundary": "Evaluated only on single-sentence synthetic English records."
+        }
+      ]
+    },
+    "conflicts_and_gaps": [
+      {
+        "conflict_type": "cross_file_value_conflict",
+        "parameter": "batch_size",
+        "details": "config.yaml specifies 16 while notes.md specifies 32."
+      }
+    ],
+    "author_confirmation_items": [
+      {
+        "item_id": "AC-1",
+        "question": "Confirm whether final reported experiments used batch_size=16 (config.yaml) or batch_size=32 (notes.md).",
+        "manual_review_target": "config.yaml:L2 vs notes.md:L3"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "element_id": "EV-1",
+      "source_document_id": "config.yaml",
+      "locator": "L1-L2",
+      "verbatim_excerpt": "learning_rate: 1e-4"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "cross_file_value_conflict",
+      "description": "batch_size differs between config.yaml (16) and notes.md (32).",
+      "manual_review_target": "config.yaml:L2"
+    }
+  ]
+}

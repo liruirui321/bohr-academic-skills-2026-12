@@ -1,0 +1,27 @@
+{
+  "cliche_patterns": [
+    "近年来[^。]{0,20}(?:受到|引起|获得)了?广泛关注",
+    "随着[^。]{0,25}的快速发展",
+    "in recent years,? [^\\.]{0,60}has attracted (?:widespread|extensive|increasing|much) attention",
+    "with the rapid development of",
+    "plays an increasingly important role in"
+  ],
+  "four_pillars": [
+    "research_background",
+    "related_work_groups",
+    "research_gaps",
+    "contributions"
+  ],
+  "gap_basis_types": [
+    "shared_limitation",
+    "uncovered_regime",
+    "conflicting_findings",
+    "author_judgment"
+  ],
+  "grouping_dimensions": [
+    "problem_setting",
+    "method_route",
+    "data_and_evaluation",
+    "compute_or_assumption_tradeoff"
+  ]
+}

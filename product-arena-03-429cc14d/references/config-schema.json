@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Citation & Reference Manager Configuration",
+  "type": "object",
+  "properties": {
+    "citation_style": {
+      "type": "string",
+      "enum": ["gbt7714_2015_numeric", "apa_7th_author_year", "ieee_numeric", "bibtex"],
+      "default": "gbt7714_2015_numeric",
+      "description": "Target citation and bibliography formatting standard."
+    },
+    "dedup_title_similarity_threshold": {
+      "type": "number",
+      "minimum": 0.6,
+      "maximum": 1.0,
+      "default": 0.88,
+      "description": "Minimum normalized title token Jaccard similarity for duplicate merging when identifiers are absent."
+    },
+    "prevent_same_author_false_merge": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Block merging entries with different DOIs or divergent years/titles even when authors match."
+    },
+    "enforce_sequential_numbering": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "For numeric styles, enforce 1..N contiguous numbering ordered by first appearance in body + captions."
+    },
+    "allow_live_remote_verification_offline": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Never claim online DOI/Crossref/CNKI verification when running strictly against local frozen inputs."
+    }
+  },
+  "additionalProperties": false
+}
