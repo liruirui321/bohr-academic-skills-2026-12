@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Literature Discovery & Tracking Output Contract (challenge-1e85736f)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "subscription_summary",
+        "delta_counts",
+        "tracked_items",
+        "alerts",
+        "retry_ledger",
+        "boundary_disclosure"
+      ],
+      "properties": {
+        "subscription_summary": {"type": "object"},
+        "delta_counts": {
+          "type": "object",
+          "required": [
+            "raw_current_records",
+            "unique_canonical_items",
+            "new_discovery",
+            "version_update",
+            "retraction_or_erratum",
+            "delayed_ingest_backfill",
+            "old_literature_noise",
+            "duplicate_suppressed",
+            "unclassified_or_error"
+          ]
+        },
+        "tracked_items": {"type": "array"},
+        "alerts": {"type": "array"},
+        "retry_ledger": {"type": "array"},
+        "boundary_disclosure": {"type": "object"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

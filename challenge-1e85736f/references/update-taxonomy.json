@@ -1,0 +1,40 @@
+{
+  "version": "1.0.0",
+  "update_classes": {
+    "new_discovery": {
+      "alert_priority": "high",
+      "emit_alert": true,
+      "description": "Unseen canonical paper whose publication date falls inside the active tracking window."
+    },
+    "version_update": {
+      "alert_priority": "medium",
+      "emit_alert": true,
+      "description": "Existing canonical paper upgraded from preprint to published version, vN to vN+1, or materially updated."
+    },
+    "retraction_or_erratum": {
+      "alert_priority": "critical",
+      "emit_alert": true,
+      "description": "Paper flagged as retracted, withdrawn, erratum, or corrigendum."
+    },
+    "delayed_ingest_backfill": {
+      "alert_priority": "low",
+      "emit_alert": false,
+      "description": "Older paper (published_date < window_start) newly indexed inside the current window."
+    },
+    "old_literature_noise": {
+      "alert_priority": "none",
+      "emit_alert": false,
+      "description": "Stale record predating watermark on both publication and index dates, or out of window."
+    },
+    "duplicate_suppressed": {
+      "alert_priority": "none",
+      "emit_alert": false,
+      "description": "Already present in prior_snapshot with identical version/status or duplicate across feeds."
+    },
+    "unclassified_or_error": {
+      "alert_priority": "review",
+      "emit_alert": false,
+      "description": "Record with missing/corrupt dates, identifier conflict, or source fetch error requiring review."
+    }
+  }
+}

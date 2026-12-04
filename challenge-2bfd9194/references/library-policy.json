@@ -1,0 +1,18 @@
+{
+  "version": "1.0.0",
+  "directory_hierarchy": "{doc_type}/{year_or_undated}/{canonical_filename}",
+  "doc_type_buckets": {
+    "paper": [".pdf"],
+    "dataset_or_table": [".csv", ".tsv", ".xlsx", ".parquet"],
+    "notes_and_docs": [".md", ".txt", ".docx"],
+    "structured_metadata": [".json", ".xml", ".bib", ".ris"],
+    "other": []
+  },
+  "health_statuses": [
+    "ok",
+    "empty_zero_byte",
+    "unreadable_permission",
+    "corrupt_file",
+    "scanned_no_text_layer"
+  ]
+}

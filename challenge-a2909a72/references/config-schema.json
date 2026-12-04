@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Search Planner Config (challenge-a2909a72)",
+  "type": "object",
+  "properties": {
+    "title_fuzzy_threshold": {"type": "number", "minimum": 0.5, "maximum": 1.0, "default": 0.88},
+    "separate_incremental_imports": {"type": "boolean", "default": true},
+    "require_provenance_per_candidate": {"type": "boolean", "default": true}
+  }
+}

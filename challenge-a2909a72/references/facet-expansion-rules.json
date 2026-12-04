@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "facet_operators": {
+    "intra_facet_join": "OR",
+    "inter_facet_join": "AND",
+    "recommended_fields": ["title", "abstract", "keywords"],
+    "narrow_field_warnings": ["title_only", "author_only"]
+  },
+  "expansion_strategies": [
+    {"strategy": "acronym_pair", "description": "Include both full term and acronym."},
+    {"strategy": "spelling_variant", "description": "Include British/American and hyphenation variants."},
+    {"strategy": "cross_lingual", "description": "Pair English technical terms with Chinese equivalents when bilingual corpus exists."},
+    {"strategy": "hierarchical_broader_term", "description": "Include parent/sibling concept when narrow query returns zero hits."}
+  ]
+}

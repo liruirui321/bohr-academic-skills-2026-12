@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Literature Screening & Ranking Output Contract (challenge-2dd1f64c)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "screening_summary",
+        "ranked_unique_papers",
+        "duplicate_clusters",
+        "conflicting_opinions",
+        "all_record_audit",
+        "boundary_disclosure"
+      ],
+      "properties": {
+        "screening_summary": {
+          "type": "object",
+          "required": ["raw_candidate_count", "unique_paper_count", "duplicate_merged_count", "include_count", "maybe_count", "exclude_count"]
+        },
+        "ranked_unique_papers": {"type": "array"},
+        "duplicate_clusters": {"type": "array"},
+        "conflicting_opinions": {"type": "array"},
+        "all_record_audit": {"type": "array"},
+        "boundary_disclosure": {"type": "object"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"]
+      }
+    }
+  }
+}

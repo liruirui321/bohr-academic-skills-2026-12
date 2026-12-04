@@ -1,0 +1,58 @@
+{
+  "case_id": "SYN-TRK-01",
+  "status": "partial",
+  "status_reason": "Tracked 5 canonical items across local snapshot window 2025-03-01..2025-03-15 (1 new_discovery, 1 version_update, 1 retraction_or_erratum, 1 delayed_ingest_backfill, 1 duplicate_suppressed); live remote coverage not checked offline.",
+  "result": {
+    "subscription_summary": {
+      "subscription_id": "SUB-01",
+      "window_id": "W-2025-03-A",
+      "window_start": "2025-03-01",
+      "window_end": "2025-03-15",
+      "timezone": "UTC",
+      "prior_snapshot_count": 2
+    },
+    "delta_counts": {
+      "raw_current_records": 5,
+      "unique_canonical_items": 5,
+      "new_discovery": 1,
+      "version_update": 1,
+      "retraction_or_erratum": 1,
+      "delayed_ingest_backfill": 1,
+      "old_literature_noise": 0,
+      "duplicate_suppressed": 1,
+      "unclassified_or_error": 0
+    },
+    "tracked_items": [
+      {"canonical_key": "arxiv:2502.00001", "update_class": "version_update", "source_channel": "query_feed", "alert_emitted": true},
+      {"canonical_key": "doi:10.9999/syn.trk.2", "update_class": "duplicate_suppressed", "source_channel": "query_feed", "alert_emitted": false},
+      {"canonical_key": "doi:10.9999/syn.trk.3", "update_class": "new_discovery", "source_channel": "query_feed", "alert_emitted": true},
+      {"canonical_key": "doi:10.9999/syn.trk.4", "update_class": "delayed_ingest_backfill", "source_channel": "organizer_local_import", "alert_emitted": false},
+      {"canonical_key": "doi:10.9999/syn.trk.5", "update_class": "retraction_or_erratum", "source_channel": "query_feed", "alert_emitted": true}
+    ],
+    "alerts": [
+      {"canonical_key": "doi:10.9999/syn.trk.5", "update_class": "retraction_or_erratum", "priority": "critical", "idempotency_key": "8e4f91a2c3b4d5e6"},
+      {"canonical_key": "doi:10.9999/syn.trk.3", "update_class": "new_discovery", "priority": "high", "idempotency_key": "1a2b3c4d5e6f7a8b"},
+      {"canonical_key": "arxiv:2502.00001", "update_class": "version_update", "priority": "medium", "idempotency_key": "9c8d7e6f5a4b3c2d"}
+    ],
+    "retry_ledger": [],
+    "boundary_disclosure": {
+      "live_remote_coverage": "not_checked_offline",
+      "incremental_import_separated": true
+    }
+  },
+  "evidence": [
+    {
+      "element_id": "EV-01",
+      "source_document_id": "case.json",
+      "locator": "current_batch[2]",
+      "verbatim_excerpt": "Synthetic Catalyst Discovery 2025"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "retraction_alert",
+      "description": "TRK-05 carried a retraction notice in the current snapshot.",
+      "manual_review_target": "canonical:doi:10.9999/syn.trk.5"
+    }
+  ]
+}

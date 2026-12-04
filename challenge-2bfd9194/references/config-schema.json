@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Research Library Manager Config (challenge-2bfd9194)",
+  "type": "object",
+  "properties": {
+    "hash_algorithm": {"type": "string", "enum": ["sha256"], "default": "sha256"},
+    "max_filename_chars": {"type": "integer", "minimum": 32, "maximum": 180, "default": 96},
+    "archive_exact_duplicates": {"type": "boolean", "default": true},
+    "verify_post_copy_hash": {"type": "boolean", "default": true}
+  }
+}

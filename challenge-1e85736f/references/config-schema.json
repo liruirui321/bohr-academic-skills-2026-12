@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Literature Discovery Tracker Config (challenge-1e85736f)",
+  "type": "object",
+  "properties": {
+    "default_timezone": {"type": "string", "default": "UTC"},
+    "lookback_grace_days": {"type": "integer", "minimum": 0, "default": 2},
+    "title_fuzzy_threshold": {"type": "number", "minimum": 0.5, "maximum": 1.0, "default": 0.88},
+    "emit_backfill_alerts": {"type": "boolean", "default": false},
+    "idempotency_key_len": {"type": "integer", "minimum": 8, "maximum": 64, "default": 16}
+  }
+}

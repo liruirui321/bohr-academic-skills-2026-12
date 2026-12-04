@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "relevance_tiers": ["directly_relevant", "indirectly_relevant", "irrelevant", "uncertain_insufficient_info"],
+  "screening_decisions": ["include", "maybe", "exclude"],
+  "evidence_roles": ["core_evidence", "method_reference", "background", "out_of_scope"],
+  "exclusion_codes": [
+    "wrong_study_design",
+    "out_of_time_window",
+    "wrong_population_or_object",
+    "low_methodological_relevance",
+    "duplicate_merged",
+    "insufficient_metadata"
+  ]
+}

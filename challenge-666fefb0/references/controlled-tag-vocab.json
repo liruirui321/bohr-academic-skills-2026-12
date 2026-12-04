@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "max_tags_per_item": 6,
+  "doc_types": ["journal_article", "preprint", "conference_paper", "supplementary", "dataset", "notes", "other"],
+  "version_precedence": ["published", "revised", "preprint", "supplementary", "draft"],
+  "synonym_map": {
+    "x-ray diffraction": "xrd",
+    "scanning electron microscopy": "sem",
+    "transmission electron microscopy": "tem",
+    "density functional theory": "dft",
+    "machine learning": "machine_learning",
+    "neural network": "machine_learning"
+  }
+}

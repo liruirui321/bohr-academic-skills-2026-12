@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Auto Classifier Config (challenge-666fefb0)",
+  "type": "object",
+  "properties": {
+    "naming_template": {"type": "string", "default": "{FirstAuthor}-{Year}-{ShortTitle}"},
+    "max_tags_per_item": {"type": "integer", "minimum": 1, "maximum": 10, "default": 6},
+    "max_filename_chars": {"type": "integer", "minimum": 32, "maximum": 180, "default": 96},
+    "verify_post_copy_hash": {"type": "boolean", "default": true}
+  }
+}

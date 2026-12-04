@@ -1,0 +1,83 @@
+{
+  "case_id": "SYN-LIB-01",
+  "status": "partial",
+  "status_reason": "Indexed 3 readable files (2 active, 1 exact hash duplicate archived) and explicitly flagged 1 zero-byte file without silent skipping.",
+  "result": {
+    "library_summary": {
+      "total_input_files": 4,
+      "active_indexed_count": 2,
+      "duplicate_archived_count": 1,
+      "skipped_or_failed_count": 1
+    },
+    "file_manifest": [
+      {
+        "file_id": "F-001",
+        "source_rel_path": "draft_v1.txt",
+        "target_rel_path": "notes_and_docs/2024/draft_v1.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "hash_verified": true,
+        "disposition": "active_indexed",
+        "metadata": {"title": "Synthetic Draft V1", "year": 2024},
+        "metadata_provenance": {"title": "file_content", "year": "case.json:version_notes"}
+      },
+      {
+        "file_id": "F-002",
+        "source_rel_path": "final_v2.txt",
+        "target_rel_path": "notes_and_docs/2024/final_v2.txt",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "hash_verified": true,
+        "disposition": "active_indexed",
+        "metadata": {"title": "Synthetic Final V2", "year": 2024},
+        "metadata_provenance": {"title": "file_content", "year": "case.json:version_notes"}
+      }
+    ],
+    "exact_hash_duplicates": [
+      {
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "primary_rel_path": "final_v2.txt",
+        "duplicate_rel_paths": ["copy_alias.txt"],
+        "target_archive_path": "_duplicates_archive/bbbbbbbb_copy_alias.txt"
+      }
+    ],
+    "version_chains": [
+      {
+        "chain_id": "VC-001",
+        "active_file": "final_v2.txt",
+        "ordered_versions": ["draft_v1.txt", "final_v2.txt"]
+      }
+    ],
+    "skipped_or_anomalous_files": [
+      {
+        "source_rel_path": "corrupt_empty.txt",
+        "health_status": "empty_zero_byte",
+        "reason": "File size is 0 bytes."
+      }
+    ],
+    "operations_log": [
+      {"op": "copy_active", "src": "draft_v1.txt", "dst": "notes_and_docs/2024/draft_v1.txt", "hash_verified": true},
+      {"op": "copy_active", "src": "final_v2.txt", "dst": "notes_and_docs/2024/final_v2.txt", "hash_verified": true},
+      {"op": "archive_duplicate", "src": "copy_alias.txt", "dst": "_duplicates_archive/bbbbbbbb_copy_alias.txt", "hash_verified": true},
+      {"op": "flag_anomalous", "src": "corrupt_empty.txt", "dst": null, "hash_verified": false}
+    ],
+    "rollback_plan": [
+      {"action": "restore_or_remove_copy", "target": "notes_and_docs/2024/draft_v1.txt", "original_src": "draft_v1.txt"},
+      {"action": "restore_or_remove_copy", "target": "notes_and_docs/2024/final_v2.txt", "original_src": "final_v2.txt"},
+      {"action": "restore_or_remove_copy", "target": "_duplicates_archive/bbbbbbbb_copy_alias.txt", "original_src": "copy_alias.txt"}
+    ]
+  },
+  "evidence": [
+    {
+      "element_id": "EV-01",
+      "source_document_id": "case.json",
+      "locator": "version_notes[0]",
+      "verbatim_excerpt": "final_v2.txt supersedes draft_v1.txt"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "empty_zero_byte",
+      "description": "corrupt_empty.txt is 0 bytes and was flagged in skipped_or_anomalous_files.",
+      "manual_review_target": "file:corrupt_empty.txt"
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "case_id": "SYN-CLS-01",
+  "status": "partial",
+  "status_reason": "Classified 2 active files, archived 1 content duplicate, and flagged 1 zero-byte file without silent skipping.",
+  "result": {
+    "classification_summary": {
+      "total_input_files": 4,
+      "classified_active_count": 2,
+      "duplicate_archived_count": 1,
+      "unhandled_or_anomalous_count": 1
+    },
+    "classified_items": [
+      {
+        "file_id": "C-001",
+        "source_rel_path": "paper_preprint.txt",
+        "target_rel_path": "catalysis/preprint/2024/Chen-2024-Synthetic_Catalyst_Preprint.txt",
+        "canonical_filename": "Chen-2024-Synthetic_Catalyst_Preprint.txt",
+        "primary_category": "catalysis",
+        "secondary_categories": [],
+        "doc_type": "preprint",
+        "version_role": "preprint",
+        "controlled_tags": ["dft", "catalysis"],
+        "classification_basis": "Matched category keyword 'catalysis' and tag 'dft' in file text.",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "hash_verified": true,
+        "disposition": "classified_active"
+      },
+      {
+        "file_id": "C-002",
+        "source_rel_path": "paper_published.txt",
+        "target_rel_path": "catalysis/journal_article/2024/Chen-2024-Synthetic_Catalyst_Journal.txt",
+        "canonical_filename": "Chen-2024-Synthetic_Catalyst_Journal.txt",
+        "primary_category": "catalysis",
+        "secondary_categories": [],
+        "doc_type": "journal_article",
+        "version_role": "published",
+        "controlled_tags": ["dft", "catalysis"],
+        "classification_basis": "Matched category keyword 'catalysis' and DOI in file text.",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "hash_verified": true,
+        "disposition": "classified_active"
+      }
+    ],
+    "controlled_tag_index": {
+      "dft": ["C-001", "C-002"],
+      "catalysis": ["C-001", "C-002"]
+    },
+    "version_groups": [
+      {
+        "group_id": "VG-001",
+        "primary_keep": "paper_published.txt",
+        "archived_versions": ["paper_preprint.txt"]
+      }
+    ],
+    "unhandled_or_anomalous_files": [
+      {
+        "source_rel_path": "broken_empty.txt",
+        "health_status": "empty_zero_byte",
+        "reason": "File size is 0 bytes."
+      }
+    ],
+    "operations_log": [
+      {"op": "classify_copy", "src": "paper_preprint.txt", "dst": "catalysis/preprint/2024/Chen-2024-Synthetic_Catalyst_Preprint.txt", "hash_verified": true},
+      {"op": "classify_copy", "src": "paper_published.txt", "dst": "catalysis/journal_article/2024/Chen-2024-Synthetic_Catalyst_Journal.txt", "hash_verified": true},
+      {"op": "archive_duplicate", "src": "paper_alias.txt", "dst": "_duplicates_archive/bbbbbbbb_paper_alias.txt", "hash_verified": true}
+    ],
+    "rollback_plan": [
+      {"action": "remove_copy", "target": "catalysis/preprint/2024/Chen-2024-Synthetic_Catalyst_Preprint.txt", "original_src": "paper_preprint.txt"},
+      {"action": "remove_copy", "target": "catalysis/journal_article/2024/Chen-2024-Synthetic_Catalyst_Journal.txt", "original_src": "paper_published.txt"},
+      {"action": "remove_copy", "target": "_duplicates_archive/bbbbbbbb_paper_alias.txt", "original_src": "paper_alias.txt"}
+    ]
+  },
+  "evidence": [
+    {
+      "element_id": "EV-01",
+      "source_document_id": "paper_published.txt",
+      "locator": "line:1",
+      "verbatim_excerpt": "Density functional theory catalysis study"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "empty_zero_byte",
+      "description": "broken_empty.txt is 0 bytes and excluded from classification.",
+      "manual_review_target": "file:broken_empty.txt"
+    }
+  ]
+}

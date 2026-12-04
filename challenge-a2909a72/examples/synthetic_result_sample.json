@@ -1,0 +1,83 @@
+{
+  "case_id": "SYN-SCH-01",
+  "status": "partial",
+  "status_reason": "Deduplicated 4 raw hits into 3 unique candidates across local Crossref/EuropePMC/import snapshots; flagged 1 metadata year conflict; live remote coverage not checked offline.",
+  "result": {
+    "query_plan": {
+      "research_facets": [
+        {"facet_id": "F1", "terms": ["solid electrolyte", "garnet"]},
+        {"facet_id": "F2", "terms": ["interfacial resistance", "dendrite"]}
+      ],
+      "executed_rounds_count": 2,
+      "recommended_boolean_query": "(\"solid electrolyte\" OR \"garnet\") AND (\"interfacial resistance\" OR \"dendrite\")"
+    },
+    "dedup_summary": {
+      "raw_hits_count": 4,
+      "unique_candidates_count": 3,
+      "duplicates_merged_count": 1
+    },
+    "ranked_candidates": [
+      {
+        "rank": 1,
+        "canonical_key": "doi:10.9999/syn.sch.1",
+        "title": "Synthetic Garnet Solid Electrolyte Interfacial Resistance Control",
+        "facet_coverage_score": 1.0,
+        "matched_facets": ["F1", "F2"],
+        "relevance_basis": "Matched facets F1, F2 in title/abstract.",
+        "source_provenance": [
+          {"source_db": "crossref_local", "round_id": "R1", "source_channel": "query_round", "locator": "search_rounds[0].results[0]"},
+          {"source_db": "europepmc_local", "round_id": "R2", "source_channel": "query_round", "locator": "search_rounds[1].results[0]"}
+        ]
+      },
+      {
+        "rank": 2,
+        "canonical_key": "pmid:9998802",
+        "title": "Synthetic Dendrite Suppression Study",
+        "facet_coverage_score": 0.5,
+        "matched_facets": ["F2"],
+        "relevance_basis": "Matched facet F2 in title.",
+        "source_provenance": [
+          {"source_db": "organizer_local_import", "round_id": "IMP1", "source_channel": "organizer_local_import", "locator": "incremental_import_states[0].records[0]"}
+        ]
+      },
+      {
+        "rank": 3,
+        "canonical_key": "doi:10.9999/syn.sch.3",
+        "title": "Synthetic Polymer Characterization Note",
+        "facet_coverage_score": 0.0,
+        "matched_facets": [],
+        "relevance_basis": "Retrieved in R2 without direct facet term hit in title/abstract.",
+        "source_provenance": [
+          {"source_db": "europepmc_local", "round_id": "R2", "source_channel": "query_round", "locator": "search_rounds[1].results[1]"}
+        ]
+      }
+    ],
+    "metadata_conflicts": [
+      {
+        "canonical_key": "doi:10.9999/syn.sch.1",
+        "field": "year",
+        "values": [{"source_db": "crossref_local", "value": 2023}, {"source_db": "europepmc_local", "value": 2024}]
+      }
+    ],
+    "query_gaps": [],
+    "boundary_disclosure": {
+      "live_remote_coverage": "not_checked_offline",
+      "incremental_import_separated": true
+    }
+  },
+  "evidence": [
+    {
+      "element_id": "EV-01",
+      "source_document_id": "case.json",
+      "locator": "search_rounds[0].results[0]",
+      "verbatim_excerpt": "Synthetic Garnet Solid Electrolyte Interfacial Resistance Control"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "metadata_conflict",
+      "description": "Year mismatch (2023 vs 2024) for doi:10.9999/syn.sch.1 across Crossref and EuropePMC.",
+      "manual_review_target": "canonical:doi:10.9999/syn.sch.1"
+    }
+  ]
+}
