@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Search Coverage & Omission Analyzer Configuration",
+  "type": "object",
+  "properties": {
+    "title_similarity_threshold": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 1.0,
+      "default": 0.85,
+      "description": "Minimum normalized token Jaccard similarity for title-author-year fallback matching."
+    },
+    "allow_year_drift": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "default": 1,
+      "description": "Allowed publication year offset (e.g., online-first vs print) when flagging a soft match."
+    },
+    "flag_empty_spin_rounds": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Always mark supplementary rounds with zero new unique reference hits as is_empty_spin."
+    },
+    "separate_incremental_import_gains": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Track local incremental import gains separately from search query reformulation gains."
+    },
+    "allow_live_remote_claims_offline": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Never claim live remote coverage or latest-publication completeness from local snapshots."
+    }
+  },
+  "additionalProperties": false
+}

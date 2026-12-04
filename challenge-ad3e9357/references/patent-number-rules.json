@@ -1,0 +1,32 @@
+{
+  "rules_version": "1.0.0",
+  "kind_code_roles": {
+    "A": "publication",
+    "A1": "publication",
+    "A2": "publication",
+    "A3": "publication",
+    "A8": "publication",
+    "A9": "publication",
+    "B": "grant",
+    "B1": "grant",
+    "B2": "grant",
+    "C": "grant",
+    "C1": "grant",
+    "U": "grant",
+    "U1": "publication"
+  },
+  "patterns": [
+    {"country": "US", "role": "publication", "regex": "^US\\s*(\\d{4})/?(\\d{6,7})\\s*(A\\d)?$"},
+    {"country": "US", "role": "grant", "regex": "^US\\s*(\\d{6,8})\\s*(B\\d|E|S)?$"},
+    {"country": "WO", "role": "publication", "regex": "^WO\\s*(\\d{4})/?(\\d{6})\\s*(A\\d)?$"},
+    {"country": "EP", "role": "publication_or_grant", "regex": "^EP\\s*(\\d{6,8})\\s*([AB]\\d)?$"},
+    {"country": "CN", "role": "publication_or_grant", "regex": "^CN\\s*(\\d{9,13})\\s*([ABU]\\d?)?$"},
+    {"country": "JP", "role": "publication_or_grant", "regex": "^JP\\s*(\\d{4}-?\\d{6}|\\d{7})\\s*([AB]\\d?)?$"},
+    {"country": "KR", "role": "publication_or_grant", "regex": "^KR\\s*(\\d{4}-?\\d{7}|\\d{7,10})\\s*([AB]\\d?)?$"}
+  ],
+  "authorization_tiers": {
+    "green": "Open official registry or organizer-authorized local corpus; full metadata and verbatim excerpts allowed.",
+    "yellow": "Restricted display or partial metadata; summarize only allowed fields and note limits.",
+    "red": "Commercial/paywalled/confidential; never scrape, bypass auth, or output restricted full text."
+  }
+}

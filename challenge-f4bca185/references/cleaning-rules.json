@@ -1,0 +1,89 @@
+{
+  "rules_version": "1.0.0",
+  "field_aliases": {
+    "source_row_id": ["source_row_id", "row_id", "record_id", "id"],
+    "source_doc": ["source_doc", "source_document_id", "paper_id", "doc_id", "doi", "source"],
+    "page": ["page", "page_num", "pg"],
+    "table_id": ["table_id", "table", "locator"],
+    "entity": ["entity", "material", "sample", "catalyst", "compound", "adsorbent", "species"],
+    "metric": ["metric", "property", "parameter", "indicator", "quantity"],
+    "value": ["value", "raw_value", "val", "measurement", "result"],
+    "unit": ["unit", "raw_unit", "units"],
+    "temperature": ["temperature", "temp", "t_c", "t_k"],
+    "pressure": ["pressure", "p", "p_bar"],
+    "condition": ["condition", "conditions", "context", "experimental_condition"]
+  },
+  "missing_tokens": ["", "na", "n/a", "nr", "not reported", "none", "null", "-", "—", "nd", "n.d."],
+  "unit_conversions": {
+    "temperature": {
+      "canonical": "K",
+      "units": {
+        "k": {"scale": 1.0, "offset": 0.0, "formula": "K = value"},
+        "°c": {"scale": 1.0, "offset": 273.15, "formula": "K = value + 273.15"},
+        "c": {"scale": 1.0, "offset": 273.15, "formula": "K = value + 273.15"},
+        "degc": {"scale": 1.0, "offset": 273.15, "formula": "K = value + 273.15"},
+        "°f": {"scale": 0.5555555555555556, "offset": 255.3722222222222, "formula": "K = (value - 32) * 5/9 + 273.15"}
+      }
+    },
+    "pressure": {
+      "canonical": "kPa",
+      "units": {
+        "kpa": {"scale": 1.0, "offset": 0.0, "formula": "kPa = value"},
+        "pa": {"scale": 0.001, "offset": 0.0, "formula": "kPa = value * 1e-3"},
+        "mpa": {"scale": 1000.0, "offset": 0.0, "formula": "kPa = value * 1000"},
+        "bar": {"scale": 100.0, "offset": 0.0, "formula": "kPa = value * 100"},
+        "mbar": {"scale": 0.1, "offset": 0.0, "formula": "kPa = value * 0.1"},
+        "atm": {"scale": 101.325, "offset": 0.0, "formula": "kPa = value * 101.325"},
+        "psi": {"scale": 6.894757, "offset": 0.0, "formula": "kPa = value * 6.894757"}
+      }
+    },
+    "time": {
+      "canonical": "h",
+      "units": {
+        "h": {"scale": 1.0, "offset": 0.0, "formula": "h = value"},
+        "hr": {"scale": 1.0, "offset": 0.0, "formula": "h = value"},
+        "min": {"scale": 0.016666666666666666, "offset": 0.0, "formula": "h = value / 60"},
+        "s": {"scale": 0.0002777777777777778, "offset": 0.0, "formula": "h = value / 3600"},
+        "d": {"scale": 24.0, "offset": 0.0, "formula": "h = value * 24"}
+      }
+    },
+    "uptake": {
+      "canonical": "mg/g",
+      "units": {
+        "mg/g": {"scale": 1.0, "offset": 0.0, "formula": "mg/g = value"},
+        "mg g-1": {"scale": 1.0, "offset": 0.0, "formula": "mg/g = value"},
+        "g/g": {"scale": 1000.0, "offset": 0.0, "formula": "mg/g = value * 1000"},
+        "g/kg": {"scale": 1.0, "offset": 0.0, "formula": "mg/g = value"},
+        "ug/g": {"scale": 0.001, "offset": 0.0, "formula": "mg/g = value * 1e-3"},
+        "µg/g": {"scale": 0.001, "offset": 0.0, "formula": "mg/g = value * 1e-3"}
+      }
+    },
+    "flux": {
+      "canonical": "L m-2 h-1",
+      "units": {
+        "l m-2 h-1": {"scale": 1.0, "offset": 0.0, "formula": "LMH = value"},
+        "lmh": {"scale": 1.0, "offset": 0.0, "formula": "LMH = value"},
+        "l/(m2*h)": {"scale": 1.0, "offset": 0.0, "formula": "LMH = value"},
+        "ml m-2 h-1": {"scale": 0.001, "offset": 0.0, "formula": "LMH = value * 1e-3"}
+      }
+    },
+    "concentration": {
+      "canonical": "mg/L",
+      "units": {
+        "mg/l": {"scale": 1.0, "offset": 0.0, "formula": "mg/L = value"},
+        "ppm": {"scale": 1.0, "offset": 0.0, "formula": "mg/L = value (aqueous approximation)"},
+        "g/l": {"scale": 1000.0, "offset": 0.0, "formula": "mg/L = value * 1000"},
+        "ug/l": {"scale": 0.001, "offset": 0.0, "formula": "mg/L = value * 1e-3"},
+        "µg/l": {"scale": 0.001, "offset": 0.0, "formula": "mg/L = value * 1e-3"}
+      }
+    },
+    "percentage": {
+      "canonical": "%",
+      "units": {
+        "%": {"scale": 1.0, "offset": 0.0, "formula": "% = value"},
+        "wt%": {"scale": 1.0, "offset": 0.0, "formula": "% = value"},
+        "mol%": {"scale": 1.0, "offset": 0.0, "formula": "% = value"}
+      }
+    }
+  }
+}

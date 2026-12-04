@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Patent & Technical Literature Search Output Contract (challenge-ad3e9357)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {
+      "type": "string",
+      "enum": ["success", "partial", "cannot_determine", "failed"]
+    },
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "normalized_patents",
+        "family_analysis",
+        "legal_status_records",
+        "claims_analysis",
+        "technical_literature",
+        "authorization_boundaries"
+      ],
+      "properties": {
+        "normalized_patents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["raw_number", "canonical_id", "country_code", "number_role", "kind_code"],
+            "properties": {
+              "raw_number": {"type": "string"},
+              "canonical_id": {"type": "string"},
+              "country_code": {"type": "string"},
+              "number_role": {"type": "string", "enum": ["application", "publication", "grant", "priority", "unknown"]},
+              "kind_code": {"type": "string"}
+            }
+          }
+        },
+        "family_analysis": {
+          "type": "object",
+          "required": ["is_exhaustive_family", "equal_claim_scope_assumed", "observed_groups"],
+          "properties": {
+            "is_exhaustive_family": {"type": "boolean"},
+            "equal_claim_scope_assumed": {"type": "boolean"},
+            "observed_groups": {"type": "array"}
+          }
+        },
+        "legal_status_records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["canonical_id", "current_official_legal_status", "status_source", "query_date"],
+            "properties": {
+              "canonical_id": {"type": "string"},
+              "current_official_legal_status": {"type": "string"},
+              "observed_historical_status": {"type": "string"},
+              "observed_date": {"type": ["string", "null"]},
+              "status_source": {"type": "string"},
+              "query_date": {"type": "string"}
+            }
+          }
+        },
+        "claims_analysis": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["canonical_id", "claim_version", "source_document_id", "page"],
+            "properties": {
+              "canonical_id": {"type": "string"},
+              "claim_version": {"type": "string", "enum": ["application", "granted", "amended", "unverified_ocr"]},
+              "source_document_id": {"type": "string"},
+              "page": {"type": "integer", "minimum": 1},
+              "summary": {"type": "string"}
+            }
+          }
+        },
+        "technical_literature": {"type": "array"},
+        "authorization_boundaries": {"type": "array"}
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"],
+        "properties": {
+          "element_id": {"type": "string"},
+          "source_document_id": {"type": "string"},
+          "locator": {"type": "string"},
+          "verbatim_excerpt": {"type": "string"}
+        }
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"],
+        "properties": {
+          "issue_type": {"type": "string"},
+          "description": {"type": "string"},
+          "manual_review_target": {"type": "string"}
+        }
+      }
+    }
+  }
+}

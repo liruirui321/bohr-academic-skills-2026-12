@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Literature Data Standardizer Configuration",
+  "type": "object",
+  "properties": {
+    "allow_missing_value_imputation": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Missing or unreported cells must stay null and never be imputed."
+    },
+    "allow_cross_condition_merge": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Records from different experimental conditions or source contexts must never be merged."
+    },
+    "quarantine_unknown_units": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Unrecognized or dimensionally incompatible units remain unconverted and enter pending_review."
+    },
+    "scientific_conflict_rel_tol": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 0.5,
+      "default": 0.05,
+      "description": "Relative discrepancy threshold for flagging scientific_conflict under identical conditions."
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Patent & Technical Literature Search Configuration",
+  "type": "object",
+  "properties": {
+    "default_current_legal_status_without_live_registry": {
+      "type": "string",
+      "const": "unknown",
+      "default": "unknown",
+      "description": "Must remain 'unknown' whenever live official registry verification is absent."
+    },
+    "assume_exhaustive_family_from_observed_links": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Observed local links never imply an exhaustive patent family."
+    },
+    "assume_equal_claim_scope_across_family": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Family members must not be assumed to share identical claim scope."
+    },
+    "min_chars_per_pdf_page": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 40,
+      "description": "PDF facsimile pages below threshold are flagged with OCR boundary uncertainty."
+    },
+    "allow_fto_or_infringement_conclusions": {
+      "type": "boolean",
+      "const": false,
+      "default": false,
+      "description": "Skill must never output FTO, infringement, or legal validity opinions."
+    }
+  },
+  "additionalProperties": false
+}

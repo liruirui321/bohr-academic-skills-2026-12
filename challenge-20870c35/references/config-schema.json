@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Presentation Organizer Configuration",
+  "type": "object",
+  "properties": {
+    "max_bullets_per_slide": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 8,
+      "default": 5,
+      "description": "Maximum concise bullets per content slide."
+    },
+    "max_note_bullet_jaccard": {
+      "type": "number",
+      "minimum": 0.2,
+      "maximum": 0.9,
+      "default": 0.72,
+      "description": "Upper bound on token overlap between speaker_notes and on_slide_bullets to prevent verbatim copying."
+    },
+    "require_source_mapping_per_slide": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Every content slide must cite source_document_id and page/section/figure/table."
+    },
+    "require_real_preview_when_renderer_present": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Render PDF/PNG previews when soffice/pdftoppm are installed; log honestly if absent."
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,43 @@
+{
+  "templates_version": "1.0.0",
+  "archetypes": [
+    {
+      "id": "group_meeting_progress",
+      "audience": "lab_peers_and_advisor",
+      "typical_minutes": 15,
+      "slide_sequence": [
+        "Title & Core Question",
+        "Bottleneck / Motivation",
+        "Experimental or Algorithmic Setup",
+        "Key Results & Diagnostic Plots",
+        "Failure Modes & Ablations",
+        "Next Milestones & Open Risks"
+      ]
+    },
+    {
+      "id": "thesis_defense_or_review",
+      "audience": "review_committee",
+      "typical_minutes": 20,
+      "slide_sequence": [
+        "Title & Thesis Statement",
+        "Research Gap & Concrete Objective",
+        "Method Architecture & Design Rationale",
+        "Primary Validation vs Baselines",
+        "Mechanism / Error Analysis",
+        "Limitations, Scope & Takeaway Summary",
+        "Backup: Extended Data & Q&A Anchors"
+      ]
+    },
+    {
+      "id": "lightning_conference_talk",
+      "audience": "broad_conference_peers",
+      "typical_minutes": 8,
+      "slide_sequence": [
+        "Hook & Single Takeaway",
+        "Core Mechanism (Visual)",
+        "Headline Benchmark Result",
+        "Practical Scope & Conclusion"
+      ]
+    }
+  ]
+}

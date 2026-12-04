@@ -1,0 +1,86 @@
+{
+  "case_id": "SYN-CLN-01",
+  "status": "partial",
+  "status_reason": "Cleaned synthetic extracted records with formula-logged unit conversion, preserved missing cell and unknown unit as null, deduplicated 1 exact extraction duplicate, and preserved 1 scientific conflict for manual review.",
+  "result": {
+    "summary_stats": {
+      "input_row_count": 4,
+      "output_row_count": 3,
+      "merged_duplicate_count": 1,
+      "unknown_unit_count": 1,
+      "missing_value_count": 1,
+      "scientific_conflict_count": 0
+    },
+    "cleaned_records": [
+      {
+        "source_row_id": "ROW-1",
+        "raw_value": "25",
+        "raw_unit": "°C",
+        "normalized_value": 298.15,
+        "normalized_unit": "K",
+        "conversion_status": "converted",
+        "condition_signature": "condition=ambient"
+      },
+      {
+        "source_row_id": "ROW-3",
+        "raw_value": "NR",
+        "raw_unit": "%",
+        "normalized_value": null,
+        "normalized_unit": null,
+        "conversion_status": "missing",
+        "condition_signature": "condition=ambient"
+      },
+      {
+        "source_row_id": "ROW-4",
+        "raw_value": "12.0",
+        "raw_unit": "FOO_UNIT",
+        "normalized_value": null,
+        "normalized_unit": null,
+        "conversion_status": "unknown_unit",
+        "condition_signature": "condition=ambient"
+      }
+    ],
+    "merged_duplicates": [
+      {
+        "dropped_source_row_id": "ROW-2",
+        "kept_source_row_id": "ROW-1",
+        "rule_id": "R020",
+        "condition_signature": "condition=ambient"
+      }
+    ],
+    "change_log": [
+      {
+        "source_row_id": "ROW-1",
+        "field": "value_unit",
+        "rule_id": "R010",
+        "before": {"value": "25", "unit": "°C"},
+        "after": {"value": 298.15, "unit": "K"},
+        "formula": "K = value + 273.15"
+      }
+    ],
+    "pending_review": [
+      {
+        "issue_type": "unknown_unit",
+        "source_row_id": "ROW-4",
+        "raw_unit": "FOO_UNIT",
+        "reason": "Unrecognized unit kept unconverted."
+      }
+    ],
+    "unmapped_columns": []
+  },
+  "evidence": [
+    {
+      "element_id": "EV-1",
+      "source_document_id": "extracted.csv",
+      "locator": "ROW-1",
+      "verbatim_excerpt": "ROW-1"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "unknown_unit",
+      "description": "ROW-4 carries unknown unit FOO_UNIT.",
+      "manual_review_target": "row:ROW-4"
+    }
+  ]
+}

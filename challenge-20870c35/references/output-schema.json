@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Presentation Output Contract (challenge-20870c35)",
+  "type": "object",
+  "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "status": {
+      "type": "string",
+      "enum": ["success", "partial", "cannot_determine", "failed"]
+    },
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": [
+        "presentation_brief_summary",
+        "slides",
+        "qa_prep",
+        "render_artifacts"
+      ],
+      "properties": {
+        "presentation_brief_summary": {
+          "type": "object",
+          "required": ["goal", "audience", "duration_minutes", "target_slide_count", "actual_slide_count"],
+          "properties": {
+            "goal": {"type": "string"},
+            "audience": {"type": "string"},
+            "duration_minutes": {"type": "number", "minimum": 1},
+            "target_slide_count": {"type": ["integer", "string"]},
+            "actual_slide_count": {"type": "integer", "minimum": 1}
+          }
+        },
+        "slides": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "slide_number",
+              "layout_name",
+              "title",
+              "key_claim",
+              "evidence_strength",
+              "on_slide_bullets",
+              "speaker_notes",
+              "source_mappings"
+            ],
+            "properties": {
+              "slide_number": {"type": "integer", "minimum": 1},
+              "layout_name": {"type": "string"},
+              "title": {"type": "string"},
+              "key_claim": {"type": "string"},
+              "evidence_strength": {"type": "string", "enum": ["strong", "moderate", "preliminary", "limitation", "framing"]},
+              "on_slide_bullets": {"type": "array", "items": {"type": "string"}},
+              "speaker_notes": {"type": "string"},
+              "figure_table_refs": {"type": "array", "items": {"type": "string"}},
+              "source_mappings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["source_document_id", "locator"],
+                  "properties": {
+                    "source_document_id": {"type": "string"},
+                    "locator": {"type": "string"},
+                    "verbatim_excerpt": {"type": "string"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "qa_prep": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["question", "target_slide", "answer_points"],
+            "properties": {
+              "question": {"type": "string"},
+              "target_slide": {"type": ["integer", "string"]},
+              "answer_points": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "render_artifacts": {
+          "type": "object",
+          "required": ["pptx_path", "render_status"],
+          "properties": {
+            "pptx_path": {"type": "string"},
+            "pdf_preview_path": {"type": ["string", "null"]},
+            "png_previews": {"type": "array", "items": {"type": "string"}},
+            "render_status": {"type": "string", "enum": ["rendered", "renderer_unavailable", "render_failed"]}
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"],
+        "properties": {
+          "element_id": {"type": "string"},
+          "source_document_id": {"type": "string"},
+          "locator": {"type": "string"},
+          "verbatim_excerpt": {"type": "string"}
+        }
+      }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["issue_type", "description"],
+        "properties": {
+          "issue_type": {"type": "string"},
+          "description": {"type": "string"},
+          "manual_review_target": {"type": "string"}
+        }
+      }
+    }
+  }
+}

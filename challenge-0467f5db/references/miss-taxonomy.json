@@ -1,0 +1,59 @@
+{
+  "taxonomy_version": "1.0.0",
+  "categories": [
+    {
+      "code": "query_synonym_miss",
+      "label_zh": "检索词未覆盖同义表达或缩写变体",
+      "required_evidence": ["query_string", "missing_synonym_in_reference_title_or_abstract"],
+      "recovery_action": "Add verified controlled vocabulary (MeSH/Emtree) or domain synonyms with OR clauses."
+    },
+    {
+      "code": "field_restriction_too_narrow",
+      "label_zh": "检索字段限定过窄（如仅检索标题未检摘要/关键词）",
+      "required_evidence": ["attributed_field", "reference_term_location"],
+      "recovery_action": "Expand search field from Title-only to Title/Abstract/Keywords."
+    },
+    {
+      "code": "time_window_truncation",
+      "label_zh": "时间窗截断（出版年/在线发表年落于检索起止区间外）",
+      "required_evidence": ["query_time_window", "reference_year_or_online_date"],
+      "recovery_action": "Widen date bounds to include online-first and boundary years."
+    },
+    {
+      "code": "source_db_not_indexed",
+      "label_zh": "目标来源库未收录或本地语料未导入该来源",
+      "required_evidence": ["attributed_source", "reference_venue_or_publisher"],
+      "recovery_action": "Query complementary database (e.g., EuropePMC + Crossref + publisher feed) or log external gap."
+    },
+    {
+      "code": "identifier_anomaly_or_conflict",
+      "label_zh": "标识符缺失、格式异常或 DOI/PMID 与题录元信息冲突",
+      "required_evidence": ["raw_identifier", "conflict_detail"],
+      "recovery_action": "Fall back to title+first_author+year matching and route conflict to manual review."
+    },
+    {
+      "code": "retracted_or_unavailable",
+      "label_zh": "文献已撤稿、撤回或无授权获取全文",
+      "required_evidence": ["retraction_or_access_notice"],
+      "recovery_action": "Retain explicitly in audit log as unavailable/retracted rather than deleting silently."
+    },
+    {
+      "code": "screening_false_exclusion",
+      "label_zh": "检索已命中但后续筛选/去重阶段误删",
+      "required_evidence": ["hit_round_id", "exclusion_or_dedup_reason"],
+      "recovery_action": "Restore record from intermediate candidate pool and revise screening filter."
+    },
+    {
+      "code": "incremental_import_pending",
+      "label_zh": "受限于本地增量导入状态，记录尚未进入当前可用分片",
+      "required_evidence": ["import_state_id", "pending_batch_note"],
+      "recovery_action": "Document import boundary honestly without fabricating remote hits."
+    },
+    {
+      "code": "other",
+      "label_zh": "其他可核验漏检原因",
+      "required_evidence": ["root_cause_evidence"],
+      "recovery_action": "Specify exact cause and manual_review_target."
+    }
+  ]
+}

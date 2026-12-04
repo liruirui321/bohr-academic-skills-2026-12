@@ -1,0 +1,91 @@
+{
+  "case_id": "SYN-COV-01",
+  "status": "partial",
+  "status_reason": "Completed frozen-reference coverage calculation (3/4 covered, 1 residual omission) across local snapshots; Q2 flagged as empty spin; live remote coverage not checked offline.",
+  "result": {
+    "reference_set_summary": {
+      "raw_reference_count": 5,
+      "eligible_reference_count": 4,
+      "duplicate_count": 1,
+      "retracted_or_unavailable_count": 0
+    },
+    "coverage_metrics": {
+      "covered_count": 3,
+      "omitted_count": 1,
+      "eligible_reference_count": 4,
+      "coverage_rate": 0.75,
+      "omission_rate": 0.25
+    },
+    "round_progression": [
+      {
+        "round_id": "Q1",
+        "round_type": "initial_query",
+        "query_string": "title:(membrane separation)",
+        "source_db": "crossref_local_snapshot",
+        "new_unique_hits": 2,
+        "duplicate_hits": 0,
+        "cumulative_covered": 2,
+        "is_empty_spin": false,
+        "reported_omission_decreased": true
+      },
+      {
+        "round_id": "Q2",
+        "round_type": "supplemental_query",
+        "query_string": "title:(membrane filtration)",
+        "source_db": "crossref_local_snapshot",
+        "new_unique_hits": 0,
+        "duplicate_hits": 1,
+        "cumulative_covered": 2,
+        "is_empty_spin": true,
+        "reported_omission_decreased": false
+      },
+      {
+        "round_id": "IMP1",
+        "round_type": "incremental_import",
+        "query_string": "[LOCAL_INCREMENTAL_IMPORT]",
+        "source_db": "organizer_local_import",
+        "new_unique_hits": 1,
+        "duplicate_hits": 0,
+        "cumulative_covered": 3,
+        "is_empty_spin": false,
+        "reported_omission_decreased": true
+      }
+    ],
+    "item_status_matrix": [
+      {"ref_id": "REF-01", "status": "covered", "first_round_id": "Q1", "match_tier": "exact_doi"},
+      {"ref_id": "REF-02", "status": "covered", "first_round_id": "Q1", "match_tier": "exact_pmid"},
+      {"ref_id": "REF-03", "status": "covered", "first_round_id": "IMP1", "match_tier": "title_author_year_match"},
+      {"ref_id": "REF-04", "status": "omitted", "first_round_id": null, "match_tier": "unmatched"}
+    ],
+    "omitted_items": [
+      {
+        "ref_id": "REF-04",
+        "miss_category": "time_window_truncation",
+        "attributed_query_id": "Q1",
+        "attributed_field": "published_year",
+        "attributed_source": "crossref_local_snapshot",
+        "root_cause_evidence": "Q1 restricted publication year to 2020-2023 while REF-04 was published in 2019."
+      }
+    ],
+    "residual_omissions_summary": {
+      "residual_omitted_count": 1,
+      "stopping_criterion_met": true,
+      "live_remote_coverage": "not_checked_offline"
+    }
+  },
+  "evidence": [
+    {
+      "element_id": "EV-01",
+      "source_document_id": "case.json",
+      "locator": "reference_set[3]",
+      "verbatim_excerpt": "Synthetic 2019 Membrane Transport Baseline"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "empty_spin_round",
+      "description": "Supplemental query Q2 produced 0 new unique hits (1 duplicate hit).",
+      "manual_review_target": "round:Q2"
+    }
+  ]
+}

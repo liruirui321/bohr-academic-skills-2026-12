@@ -1,0 +1,84 @@
+{
+  "case_id": "SYN-PAT-01",
+  "status": "partial",
+  "status_reason": "Normalized finite synthetic patent records and scientific comparison literature; current official legal status marked unknown without live registry access; OCR boundary retained.",
+  "result": {
+    "normalized_patents": [
+      {
+        "raw_number": "US 2022/0199999 A1",
+        "canonical_id": "US20220199999A1",
+        "country_code": "US",
+        "number_role": "publication",
+        "kind_code": "A1"
+      },
+      {
+        "raw_number": "US 11,599,999 B2",
+        "canonical_id": "US11599999B2",
+        "country_code": "US",
+        "number_role": "grant",
+        "kind_code": "B2"
+      }
+    ],
+    "family_analysis": {
+      "is_exhaustive_family": false,
+      "equal_claim_scope_assumed": false,
+      "observed_groups": [
+        {
+          "group_id": "OBS-FAM-1",
+          "basis": "observed_priority_link",
+          "members": ["US20220199999A1", "US11599999B2"],
+          "note": "Observed link in local corpus; not an exhaustive family and claim scope differs between A1 and B2."
+        }
+      ]
+    },
+    "legal_status_records": [
+      {
+        "canonical_id": "US11599999B2",
+        "current_official_legal_status": "unknown",
+        "observed_historical_status": "granted_in_local_facsimile",
+        "observed_date": "2023-03-07",
+        "status_source": "local_corpus_snapshot",
+        "query_date": "2026-12-04"
+      }
+    ],
+    "claims_analysis": [
+      {
+        "canonical_id": "US11599999B2",
+        "claim_version": "granted",
+        "source_document_id": "uspto_syn.pdf",
+        "page": 1,
+        "summary": "Claim 1 recites a synthetic solid electrolyte membrane with thickness 25 um."
+      }
+    ],
+    "technical_literature": [
+      {
+        "paper_id": "TECH-1",
+        "title": "Synthetic Solid Electrolyte Transport Benchmark",
+        "doi": "10.9999/syn.tech.1",
+        "access_tier": "green"
+      }
+    ],
+    "authorization_boundaries": [
+      {
+        "source": "local_corpus_snapshot",
+        "access_tier": "green",
+        "display_rule": "Authorized local metadata and verbatim excerpts only."
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "element_id": "EV-1",
+      "source_document_id": "uspto_syn.pdf",
+      "locator": "Page 1",
+      "verbatim_excerpt": "Synthetic solid electrolyte membrane with thickness 25 um"
+    }
+  ],
+  "uncertainties": [
+    {
+      "issue_type": "legal_status_live_unknown",
+      "description": "No live USPTO/EPO official registry verification available; current_official_legal_status set to unknown.",
+      "manual_review_target": "USPTO Patent Center for US11599999B2"
+    }
+  ]
+}
