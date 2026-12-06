@@ -137,6 +137,83 @@ def test_positive_and_negatives() -> None:
         print("ALL challenge-5c918ff0 TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
 
 
+def test_transitive_xml_openalex_cjk_and_query_drift() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        (in_dir / "case.json").write_text(json.dumps({
+            "case_id": "MDB-ADV-1",
+            "query_plan": {"concepts": ["CO2 hydrogenation"], "year_range": [2020, 2025], "target_databases": ["crossref_local", "pubmed_local", "openalex_local"]},
+        }), encoding="utf-8")
+        (in_dir / "crossref.json").write_text(json.dumps({
+            "message": {"items": [{"DOI": "10.1000/abc", "title": ["CO2 Catalysis"], "year": 2024}]}
+        }), encoding="utf-8")
+        (in_dir / "europepmc.json").write_text(json.dumps({
+            "resultList": {"result": [{"title": "CO2 Catalysis", "doi": "10.1000/abc", "pmid": "123456", "pubYear": 2024}]}
+        }), encoding="utf-8")
+        (in_dir / "pubmed.xml").write_text(
+            '<PubmedArticleSet query_string="TITLE-ABS-KEY(CO2)"><PubmedArticle><MedlineCitation>'
+            '<PMID>123456</PMID><Article><Journal><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue>'
+            '<Title>J Catal</Title></Journal><ArticleTitle>CO2 Catalysis</ArticleTitle></Article>'
+            '</MedlineCitation></PubmedArticle></PubmedArticleSet>',
+            encoding="utf-8",
+        )
+        (in_dir / "openalex.json").write_text(json.dumps({
+            "source_db": "openalex_local",
+            "results": [{"id": "W1", "display_name": "Zeolite Study", "publication_year": 2023, "is_retracted": True, "abstract_inverted_index": {"Good": [0], "stability.": [1]}}],
+        }), encoding="utf-8")
+        (in_dir / "cnki.csv").write_text("篇名,作者,刊名,年,DOI\n催化研究,张三,催化学报,2023,bad_doi\n", encoding="utf-8")
+        out_p = tmp / "merge.json"
+        p = run_py(MERGER, ["--input-dir", str(in_dir), "--out", str(out_p)])
+        assert p.returncode == 0, p.stderr
+        m = json.loads(out_p.read_text(encoding="utf-8"))
+        assert m["merge_summary"]["raw_total_records"] == 5
+        assert m["merge_summary"]["duplicates_merged_count"] == 2
+        assert m["merge_summary"]["merged_unique_records"] == 3
+        assert any(u["issue_type"] == "query_drift" for u in m["uncertainties"])
+        cn_rec = next(r for r in m["merged_records"] if r["title"] == "催化研究")
+        assert cn_rec["field_status"]["doi"] == "unknown_unparsed"
+
+
+def test_pubmed_retraction_concept_drift_and_author_conflict() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        (in_dir / "case.json").write_text(json.dumps({
+            "case_id": "MDB-ADV-2",
+            "query_plan": {"concepts": ["perovskite solar"], "year_range": [2020, 2025]},
+            "database_responses": [
+                {
+                    "source_db": "crossref_local",
+                    "query_string": "unrelated biology query",
+                    "degradation_status": "offline_snapshot_only",
+                    "records": [{"id": "C1", "title": "Perovskite Stability", "doi": "10.1000/p1", "authors": ["Li, H."], "year": 2024}],
+                }
+            ],
+        }), encoding="utf-8")
+        (in_dir / "pubmed.xml").write_text(
+            '<PubmedArticleSet query_string="perovskite[tiab]"><PubmedArticle><MedlineCitation>'
+            '<PMID>998877</PMID><Article><Journal><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue>'
+            '<Title>Nature</Title></Journal><ArticleTitle>Perovskite Stability</ArticleTitle>'
+            '<ELocationID EIdType="doi">10.1000/p1</ELocationID>'
+            '<AuthorList><Author><LastName>Zhang</LastName><ForeName>M</ForeName></Author></AuthorList>'
+            '<PublicationTypeList><PublicationType>Retracted Publication</PublicationType></PublicationTypeList>'
+            '</Article></MedlineCitation></PubmedArticle></PubmedArticleSet>',
+            encoding="utf-8",
+        )
+        out_p = tmp / "merge2.json"
+        p = run_py(MERGER, ["--input-dir", str(in_dir), "--out", str(out_p)])
+        assert p.returncode == 0, p.stderr
+        m = json.loads(out_p.read_text(encoding="utf-8"))
+        assert m["merged_records"][0]["retracted_flag"] is True
+        assert any(c["field"] == "authors" for c in m["field_conflicts"])
+        assert any(u["issue_type"] == "query_drift" for u in m["uncertainties"])
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_positive_and_negatives()
+    test_transitive_xml_openalex_cjk_and_query_drift()
+    test_pubmed_retraction_concept_drift_and_author_conflict()

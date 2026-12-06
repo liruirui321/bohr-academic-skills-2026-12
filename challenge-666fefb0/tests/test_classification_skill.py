@@ -42,7 +42,8 @@ def test_harbor_compliance() -> None:
 
     sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     lines = sm.splitlines()
-    assert 100 <= len(lines) <= 200, f"SKILL.md should be 100-200 lines, got {len(lines)}"
+    assert 65 <= len(lines) <= 95, f"SKILL.md should be 65-95 lines, got {len(lines)}"
+    assert len(sm.encode("utf-8")) <= 6500, f"SKILL.md exceeds 6500 bytes: {len(sm.encode('utf-8'))}"
     fm = re.match(r"^---\n(.*?)\n---", sm, re.DOTALL)
     assert fm and all(k in fm.group(1) for k in ("name:", "version:", "description:"))
     for s in ("config-schema.json", "output-schema.json", "controlled-tag-vocab.json"):
@@ -151,10 +152,62 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
         expect_advisory_warning("W8_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Invented nonexistent excerpt xyz"), "verbatim_excerpt")
         expect_advisory_warning("W9_success_hiding_unhandled", lambda d: (d.__setitem__("status", "success"), d.__setitem__("uncertainties", [])), "unhandled")
 
-        print("ALL challenge-666fefb0 V2 TESTS PASSED (Harbor + Auto-Discovery + Dynamic Contract + 3 Critical + 9 Advisory)")
+        print("ALL challenge-666fefb0 V2.1 TESTS PASSED (Harbor + Auto-Discovery + Dynamic Contract + 3 Critical + 9 Advisory)")
+
+
+def test_hierarchical_word_boundary_and_clean_status() -> None:
+    if str(SKILL_DIR) not in sys.path:
+        sys.path.insert(0, str(SKILL_DIR))
+    from scripts.classify_and_organize import classify_and_organize
+    from scripts.build_classification_output import build_classification_result
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        mat_dir = tmp / "work" / "classified_library"
+        out_dir = tmp / "output"
+        in_dir.mkdir(parents=True)
+        (in_dir / "system_note.txt").write_text("Systematic catalyst evaluation without microscopy.", encoding="utf-8")
+        (in_dir / "travel_receipt.txt").write_text("Hotel reimbursement receipt for conference registration.", encoding="utf-8")
+        case_data = {
+            "case_id": "SYN-HIER-01",
+            "classification_mode": "single_label",
+            "taxonomy": {
+                "chemistry": {
+                    "keywords": ["reaction", "molecule"],
+                    "children": {"catalysis": ["catalyst", "catalysis"]},
+                },
+                "spectroscopy": ["tem", "sem", "xrd"],
+            },
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_data), encoding="utf-8")
+        ana = classify_and_organize(in_dir, mat_dir)
+        by_src = {it["source_rel_path"]: it for it in ana["classified_items"]}
+        assert by_src["system_note.txt"]["primary_category"] == "chemistry/catalysis"
+        assert by_src["system_note.txt"]["parent_category"] == "chemistry"
+        assert "tem" not in by_src["system_note.txt"]["controlled_tags"]
+        assert by_src["travel_receipt.txt"]["primary_category"] == "uncategorized"
+        assert by_src["travel_receipt.txt"]["boundary_status"] == "out_of_scope"
+        assert "sem" not in by_src["travel_receipt.txt"]["controlled_tags"]
+
+        # Body-only prose without explicit Title:/# header must not double-count as title (conf < 0.99)
+        (in_dir / "prose_only.txt").write_text("Experimental note on catalyst reactivity without header.", encoding="utf-8")
+        ana_prose = classify_and_organize(in_dir, mat_dir)
+        by_p = {it["source_rel_path"]: it for it in ana_prose["classified_items"]}
+        assert by_p["prose_only.txt"]["classification_confidence"] <= 0.72
+        assert by_p["prose_only.txt"]["metadata"]["title"] is None
+
+        # Clean solvable batch must produce status="success"
+        (in_dir / "travel_receipt.txt").unlink()
+        ana_clean = classify_and_organize(in_dir, mat_dir)
+        assert ana_clean["status"] == "success"
+        res_clean = build_classification_result(case_data, ana_clean, {}, out_dir)
+        assert res_clean["status"] == "success"
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
     test_auto_discovery_and_missing_case_json()
     test_positive_dynamic_contract_and_diagnostics()
+    test_hierarchical_word_boundary_and_clean_status()

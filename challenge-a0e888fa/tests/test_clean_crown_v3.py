@@ -142,3 +142,75 @@ def test_case3_imputation_or_bad_inverse_factor_rejected(tmp_path: Path) -> None
     assert not rep["valid"]
     assert any("imputation_performed" in e for e in rep["errors"])
     assert any("non-reversible" in e for e in rep["errors"])
+
+
+def test_case4_european_decimals_ambiguous_dates_and_units(tmp_path: Path) -> None:
+    """Case 4: European decimals, C->K, %->fraction, micro sign, and ambiguous date/molar escalation."""
+    inp, out = tmp_path / "in4", tmp_path / "out4"
+    inp.mkdir(); out.mkdir()
+    raw = (
+        "sample_id;sample_date;conc;temp;recovery\n"
+        "E\u200b-01;14/05/2026;12,5;25 °C;12.5%\n"
+        "e_01;14/05/2026;12,5;25 °C;12.5%\n"
+        "E-02;03/04/2026;1.250,50;20 C;85,5%\n"
+        "E-03;2026年05月15日;2500 \u00b5g/L;298.15 K;50%\n"
+    )
+    (inp / "eu.csv").write_bytes(raw.encode("gb18030"))
+    (inp / "case.json").write_text(json.dumps({
+        "case_id": "clean_c4",
+        "cleaning_workorder": {"primary_key": ["sample_id"]},
+        "data_dictionary": {
+            "sample_date": {"type": "date"},
+            "conc": {"type": "numeric", "source_unit": "mg/L", "target_unit": "mg/L"},
+            "temp": {"type": "numeric", "source_unit": "C", "target_unit": "K"},
+            "recovery": {"type": "numeric", "source_unit": "%", "target_unit": "fraction"},
+        },
+    }), encoding="utf-8")
+    audit_p = tmp_path / "audit4.json"
+    subprocess.run([
+        sys.executable, "-B", str(SCRIPTS / "profile_and_clean.py"),
+        "--input-dir", str(inp), "--out-dir", str(out), "--out", str(audit_p),
+    ], check=True)
+    audit = json.loads(audit_p.read_text(encoding="utf-8"))
+    assert audit["status"] == "success"
+    with (out / "cleaned_eu.csv").open("r", encoding="utf-8") as f:
+        crows = list(csv.DictReader(f))
+    assert len(crows) == 3
+    assert crows[0]["conc"] == "12.5" and crows[0]["temp"] == "298.15" and crows[0]["recovery"] == "0.125"
+    assert crows[1]["conc"] == "1250.5" and crows[1]["sample_date"] == "2026-04-03" and crows[1]["recovery"] == "0.855"
+    assert crows[2]["conc"] == "2.5" and crows[2]["sample_date"] == "2026-05-15"
+
+
+def test_case5_comment_headers_sci_eu_and_missing_mw_escalation(tmp_path: Path) -> None:
+    """Case 5: Leading # metadata comments, European sci notation, and missing molecular_weight escalation."""
+    inp, out = tmp_path / "in5", tmp_path / "out5"
+    inp.mkdir(); out.mkdir()
+    (inp / "inst.csv").write_text(
+        "# Instrument: ICP-MS\n# Operator: Lab\nsample_id,visit_date,glucose\nS1,03/04/2026,1,25e2\n",
+        encoding="utf-8",
+    )
+    # Use semicolon so 1,25e2 doesn't split on comma!
+    (inp / "inst.csv").write_text(
+        "# Instrument: ICP-MS\n# Operator: Lab\nsample_id;visit_date;glucose\nS1;03/04/2026;1,25e2\n",
+        encoding="utf-8",
+    )
+    (inp / "case.json").write_text(json.dumps({
+        "case_id": "clean_c5",
+        "cleaning_workorder": {"primary_key": ["sample_id"]},
+        "data_dictionary": {
+            "visit_date": {"type": "date"},
+            "glucose": {"type": "numeric", "source_unit": "mg/dL", "target_unit": "mmol/L"},
+        },
+    }), encoding="utf-8")
+    audit_p = tmp_path / "audit5.json"
+    subprocess.run([
+        sys.executable, "-B", str(SCRIPTS / "profile_and_clean.py"),
+        "--input-dir", str(inp), "--out-dir", str(out), "--out", str(audit_p),
+    ], check=True)
+    audit = json.loads(audit_p.read_text(encoding="utf-8"))
+    assert audit["status"] == "partial"
+    itypes = {u["issue_type"] for u in audit["uncertainties"]}
+    assert "ambiguous_date_format" in itypes and "ambiguous_unit_conversion" in itypes
+    with (out / "cleaned_inst.csv").open("r", encoding="utf-8") as f:
+        crows = list(csv.DictReader(f))
+    assert crows[0]["glucose"] == "125.0" and crows[0]["visit_date"] == "03/04/2026"

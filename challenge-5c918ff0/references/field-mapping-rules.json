@@ -1,29 +1,41 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "source_precedence": [
     "publisher_local",
     "crossref_local",
     "europepmc_local",
     "pubmed_local",
     "openalex_local",
+    "scopus_local",
+    "arxiv_local",
+    "cnki_export",
     "organizer_local_import",
     "csv_export",
     "unspecified"
   ],
   "canonical_field_mappings": {
-    "doi": ["doi", "DOI"],
+    "doi": ["doi", "DOI", "prism:doi"],
     "pmid": ["pmid", "PMID"],
     "pmcid": ["pmcid", "PMCID"],
     "arxiv_id": ["arxiv_id", "arxiv"],
-    "title": ["title", "paper_title", "TI"],
-    "authors": ["authors", "author", "authorString", "AU"],
-    "journal": ["journal", "container-title", "journalTitle", "venue", "JO"],
-    "year": ["year", "pub_year", "pubYear", "published_year", "PY"],
-    "publication_type": ["publication_type", "type", "pubType"],
-    "abstract": ["abstract", "abstractText", "AB"]
+    "title": ["title", "paper_title", "TI", "display_name", "Article Title", "Document Title", "篇名", "题名", "dc:title"],
+    "authors": ["authors", "author", "authorString", "AU", "authorships", "Authors", "作者"],
+    "journal": ["journal", "container-title", "journalTitle", "venue", "JO", "Source title", "publicationName", "刊名", "来源"],
+    "year": ["year", "pub_year", "pubYear", "published_year", "PY", "publication_year", "published", "年", "发表时间"],
+    "publication_type": ["publication_type", "type", "pubType", "文献类型"],
+    "abstract": ["abstract", "abstractText", "AB", "summary", "abstract_inverted_index", "摘要"]
+  },
+  "database_query_syntaxes": {
+    "pubmed": {"title_abs": "{term}[tiab]", "mesh": "{term}[mh]", "year": "{y0}:{y1}[dp]"},
+    "europepmc": {"title_abs": "TITLE_ABS:\"{term}\"", "year": "PUB_YEAR:[{y0} TO {y1}]"},
+    "crossref": {"query": "query.bibliographic={term}", "year": "filter=from-pub-date:{y0},until-pub-date:{y1}"},
+    "openalex": {"query": "search={term}", "year": "filter=publication_year:{y0}-{y1}"},
+    "arxiv": {"title_abs": "(ti:\"{term}\" OR abs:\"{term}\")"},
+    "scopus": {"title_abs": "TITLE-ABS-KEY(\"{term}\")", "year": "PUBYEAR > {y0_minus_1} AND PUBYEAR < {y1_plus_1}"},
+    "cnki": {"title_abs": "(TI='{term}' OR AB='{term}')", "year": "YE='{y0}-{y1}'"}
   },
   "missing_semantics": {
-    "missing_in_source": "Field absent or explicitly empty in the raw source payload.",
+    "missing_in_source": "Field absent or explicitly empty/NA in the raw source payload.",
     "unknown_unparsed": "Field present in raw payload but unparseable or structurally invalid."
   },
   "degradation_statuses": [

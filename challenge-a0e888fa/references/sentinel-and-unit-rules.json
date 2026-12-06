@@ -1,26 +1,54 @@
 {
   "missing_unreported_tokens": ["", "na", "n/a", "nan", "null", "none", "-999", "-999.0", "-9999", "-9999.0", "missing", "--"],
   "below_lod_tokens": ["nd", "n.d.", "<lod", "bdl", "<dl"],
-  "below_lod_pattern": "^<\\s*\\d+(?:\\.\\d+)?$",
+  "below_lod_pattern": "^<\\s*\\d+(?:[.,]\\d+)?$",
   "unicode_replacements": {
     "\u2212": "-",
     "\u2013": "-",
+    "\u2014": "-",
+    "\uff0d": "-",
     "\u00a0": " ",
-    "\ufeff": ""
+    "\u3000": " ",
+    "\ufeff": "",
+    "\u200b": "",
+    "\u200c": "",
+    "\u200d": "",
+    "\u2060": ""
   },
   "unit_conversion_factors": {
     "ug/l->mg/l": 0.001,
-    "μg/l->mg/l": 0.001,
     "ug/ml->mg/l": 1.0,
-    "μg/ml->mg/l": 1.0,
+    "mg/dl->mg/l": 10.0,
+    "mg/dl->g/l": 0.01,
     "mg/ml->mg/l": 1000.0,
     "g/l->mg/l": 1000.0,
+    "ng/ml->ug/l": 1.0,
+    "ng/ml->mg/l": 0.001,
+    "mmol/l->umol/l": 1000.0,
+    "umol/l->mmol/l": 0.001,
     "mg/kg->ug/g": 1.0,
     "ppm->mg/l": 1.0,
     "ppb->ug/l": 1.0,
+    "%->fraction": 0.01,
+    "percent->fraction": 0.01,
+    "%->ratio": 0.01,
+    "%->ppm": 10000.0,
     "cm->mm": 10.0,
     "m->mm": 1000.0,
     "um->mm": 0.001,
-    "μm->mm": 0.001
+    "kg->g": 1000.0,
+    "g->mg": 1000.0,
+    "mg->ug": 1000.0,
+    "l->ml": 1000.0,
+    "ml->ul": 1000.0,
+    "kpa->pa": 1000.0,
+    "mpa->kpa": 1000.0,
+    "hr->min": 60.0,
+    "h->min": 60.0,
+    "min->s": 60.0
+  },
+  "affine_unit_conversions": {
+    "c->k": {"factor": 1.0, "offset": 273.15},
+    "k->c": {"factor": 1.0, "offset": -273.15}
   }
 }

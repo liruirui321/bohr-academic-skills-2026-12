@@ -239,17 +239,24 @@ def main() -> int:
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
+    aud_path = Path(args.audit_json) if args.audit_json else None
+    if not aud_path:
+        for cand in (Path("/app/work/topic_audit.json"), Path.cwd() / "work" / "topic_audit.json", Path.cwd() / "topic_audit.json"):
+            if cand.exists():
+                aud_path = cand
+                break
     in_dir = Path(args.input_dir) if args.input_dir else None
+    if not in_dir and aud_path and aud_path.exists():
+        try:
+            recorded_in = json.loads(aud_path.read_text(encoding="utf-8")).get("input_dir")
+            if recorded_in and Path(recorded_in).exists():
+                in_dir = Path(recorded_in)
+        except Exception:
+            pass
     case_path = discover_case_json(args.case_json, in_dir)
     if not in_dir and case_path:
         in_dir = case_path.parent
     out_dir = Path(args.out_dir) if args.out_dir else (Path("/app/output") if Path("/app").exists() else (Path.cwd() / "output"))
-    aud_path = Path(args.audit_json) if args.audit_json else None
-    if not aud_path:
-        for cand in (Path("/app/work/topic_audit.json"), Path.cwd() / "work" / "topic_audit.json"):
-            if cand.exists():
-                aud_path = cand
-                break
 
     rep = validate(case_path, aud_path, out_dir, in_dir)
     if args.out:

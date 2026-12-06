@@ -43,8 +43,10 @@ def test_harbor_compliance() -> None:
         total_bytes += sz
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024
-    slines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    assert 100 <= len(slines) <= 200, f"SKILL.md lines={len(slines)}"
+    stext = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    slines = stext.splitlines()
+    assert 65 <= len(slines) <= 90, f"SKILL.md lines={len(slines)}"
+    assert len(stext.encode("utf-8")) <= 6500, f"SKILL.md bytes={len(stext.encode('utf-8'))}"
     assert re.match(r"^---\n.*name:.*\n---", "\n".join(slines), re.DOTALL)
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert len(gh) == 1 and gh[0] == "https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-041f89c5"
@@ -118,8 +120,56 @@ def test_missing_case_json_discovery() -> None:
         assert run_py(VALIDATOR, ["--out-dir", str(tmp / "output"), "--input-dir", str(tmp / "input")], cwd=tmp).returncode == 0
 
 
+def test_overclaim_guard_and_4axis_decomposition() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, out_dir, work_dir = tmp / "input", tmp / "output", tmp / "work"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        work_dir.mkdir()
+
+        case_payload = {
+            "case_id": "SYN-OVERCLAIM-V21",
+            "output_contract": {"case_id": "preserve", "deliverable": "audit"},
+            "proposal": {
+                "subject": "Irregular-sampling temporal transformer for sepsis prediction on MIMIC-IV",
+                "method": "Temporal transformer with irregular time-decay attention",
+                "dataset": "MIMIC-IV",
+                "expected_claim": "First-in-class 0.89 AUROC 6h before sepsis onset",
+                "falsification_condition": "Falsified if AUROC <= 0.86",
+            },
+            "constraints": {
+                "data": {"status": "verified_in_input", "detail": "MIMIC-IV ready"},
+                "time_window": {"status": "missing_or_blocked", "detail": "IRB pending"},
+            },
+            "prior_works": [
+                {
+                    "work_id": "PW1",
+                    "title": "Irregularly Sampled Temporal Transformer for Sepsis Prediction on MIMIC-IV",
+                    "task": "Sepsis prediction",
+                    "method": "Temporal Transformer with continuous time-decay attention",
+                    "dataset": "MIMIC-IV",
+                    "evaluation_metric": "AUROC",
+                    "key_finding": "Achieves 0.89 AUROC 6h prior to sepsis onset.",
+                }
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
+        audit_path = work_dir / "audit.json"
+        assert run_py(AUDITOR, ["--input-dir", str(in_dir), "--out", str(audit_path)]).returncode == 0
+        assert run_py(SCORER, ["--audit-json", str(audit_path), "--out", str(work_dir / "rubric.json"), "--build-result", "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        body = res["result"]
+        assert body["novelty_inflation_guard"]["overclaim_guard_triggered"] is True
+        assert body["rubric_scores"]["novelty_score"] <= 40
+        assert all(k in body["novelty_decomposition"] for k in ("problem", "method", "data", "scale"))
+        assert len(body["risk_feasibility_tradeoff_matrix"]) >= 5
+        assert body["rubric_scores"]["overall_recommendation"] == "revise_scope"
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_rubric_scorer_contract_and_non_deadlocking()
     test_missing_case_json_discovery()
+    test_overclaim_guard_and_4axis_decomposition()
     print("ALL_TOPIC_V2_TESTS_PASSED")

@@ -94,7 +94,10 @@ def validate(
             if spec.get("type") == "path" and spec.get("value"):
                 tf = out_dir / str(spec["value"])
                 if not tf.exists() or tf.stat().st_size == 0:
-                    critical_errors.append(f"output_contract missing or empty file: {spec['value']}")
+                    if spec.get("required", True):
+                        critical_errors.append(f"output_contract missing or empty file: {spec['value']}")
+                    else:
+                        warnings.append(f"optional output_contract path missing or empty: {spec['value']}")
             elif spec.get("required", False) and field_name not in res and field_name not in (res.get("result") or {}):
                 warnings.append(f"output_contract missing required field: {field_name}")
 

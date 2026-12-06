@@ -102,8 +102,20 @@ def build_classification_result(
                 "verbatim_excerpt": it.get("source_rel_path", ""),
             })
 
-    has_unhandled = cs.get("unhandled_or_anomalous_count", 0) > 0 or bool(uncertainties)
-    status = str(notes_data.get("status") or ("cannot_determine" if cs.get("total_input_files", 0) == 0 else ("partial" if has_unhandled else "success")))
+    has_blocking = (
+        cs.get("unhandled_or_anomalous_count", 0) > 0
+        or any(it.get("primary_category") == "uncategorized" for it in items)
+        or any(
+            isinstance(u, dict)
+            and (
+                u.get("severity") == "blocking"
+                or u.get("issue_type") in ("empty_zero_byte", "corrupt_file", "corrupt_json", "scanned_no_text_layer", "unreadable_permission", "read_error", "out_of_scope")
+            )
+            for u in uncertainties
+        )
+    )
+    computed_status = "cannot_determine" if cs.get("total_input_files", 0) == 0 else ("partial" if has_blocking else "success")
+    status = str(notes_data.get("status") or analysis_data.get("status") or computed_status)
     status_reason = str(
         notes_data.get("status_reason")
         or (

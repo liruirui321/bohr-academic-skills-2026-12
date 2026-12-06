@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
 Deterministic <2s Frontier, Inflection, & Output Contract Packager
-for challenge-073af7d3 (V2).
+for challenge-073af7d3 (V2.1).
 
-Builds topic_evolution, multi-criteria representative_works, exclusion-backed
-research_gaps, and writes /app/output/result.json honoring live output_contract.
+Builds volume-adjusted topic_evolution, multi-criteria representative_works,
+exclusion-backed research_gaps, bursting keywords, co-occurrence clusters,
+explicit snapshot/survivorship/venue caveats, and writes /app/output/result.json.
 """
 
 from __future__ import annotations
@@ -53,7 +54,15 @@ def build_result_json(ana: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             "topic": ft["topic"],
             "stage_label": span_label,
             "evolution_type": ft["evolution_signal"],
-            "evidence_note": f"Early={ft['early_count']}, recent={ft['recent_count']}, concentration={ft['recent_concentration']}.",
+            "lifecycle_stage": ft.get("lifecycle_stage", ft["evolution_signal"]),
+            "cagr": ft.get("cagr"),
+            "share_delta": ft.get("share_delta"),
+            "volume_adjusted_velocity": ft.get("volume_adjusted_velocity"),
+            "evidence_note": (
+                f"Early={ft['early_count']} ({ft.get('share_early', 0):.1%}), "
+                f"recent={ft['recent_count']} ({ft.get('share_recent', 0):.1%}), "
+                f"share_delta={ft.get('share_delta', 0):+.2%}, CAGR={ft.get('cagr', 0):+.2%}."
+            ),
         }
         for i, ft in enumerate(ana.get("frontier_topics", []), 1)
     ]
@@ -66,7 +75,7 @@ def build_result_json(ana: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             "composite_score": rep["composite_score"],
             "rationale": f"Selected via multi-criteria score={rep['composite_score']} ({rep['selection_criterion']}).",
         }
-        for rep in ana.get("representative_candidates", [])[:6]
+        for rep in ana.get("representative_candidates", [])[:8]
     ]
 
     gap_cells = ana.get("emerging_gap_matrix", [])
@@ -105,6 +114,7 @@ def build_result_json(ana: dict[str, Any], out_dir: Path) -> dict[str, Any]:
 
     small_n = any(t.get("record_count", 0) < 5 for t in trends)
     unknown_n = cs.get("unknown_year_count", 0) > 0
+    caveats = ana.get("bias_and_coverage_caveats", {})
     uncertainties = []
     if small_n:
         uncertainties.append({"issue_type": "small_sample_warning", "description": "One or more annual bins have N < 5; percentage swings flagged as small_sample_fluctuation."})
@@ -112,6 +122,14 @@ def build_result_json(ana: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         uncertainties.append({"issue_type": "unknown_year_records", "description": f"{cs['unknown_year_count']} record(s) lack explicit year metadata."})
     if cs.get("date_stage_breakdown", {}).get("preprint", 0) > 0:
         uncertainties.append({"issue_type": "preprint_date_stage", "description": "Corpus contains preprints whose final publication year may shift."})
+    uncertainties.append({
+        "issue_type": "local_corpus_boundary",
+        "description": (
+            f"Finite snapshot coverage ({caveats.get('finite_snapshot_coverage', span_label)}); "
+            f"survivorship bias ({caveats.get('survivorship_bias', 'unreported')}); "
+            f"venue/indexing bias ({caveats.get('venue_and_indexing_bias', 'unreported')})."
+        ),
+    })
 
     status = "partial" if (small_n or unknown_n) and recs else ("success" if recs else "cannot_determine")
     status_reason = (
@@ -127,8 +145,12 @@ def build_result_json(ana: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             "corpus_summary": cs,
             "temporal_trends": trends,
             "topic_evolution": topic_evolution,
+            "terminology_drift_pairs": ana.get("terminology_drift_pairs", []),
+            "bursting_keywords": ana.get("bursting_keywords", []),
+            "cooccurrence_clusters": ana.get("cooccurrence_clusters", []),
             "representative_works": representative_works,
             "research_gaps": research_gaps,
+            "bias_and_coverage_caveats": caveats,
         },
         "evidence": evidence,
         "uncertainties": uncertainties,

@@ -43,8 +43,10 @@ def test_harbor_compliance() -> None:
         total_bytes += sz
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024
-    slines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    assert 100 <= len(slines) <= 200, f"SKILL.md lines={len(slines)}"
+    stext = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    slines = stext.splitlines()
+    assert 65 <= len(slines) <= 90, f"SKILL.md lines={len(slines)}"
+    assert len(stext.encode("utf-8")) <= 6500, f"SKILL.md bytes={len(stext.encode('utf-8'))}"
     assert re.match(r"^---\n.*name:.*\n---", "\n".join(slines), re.DOTALL)
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert len(gh) == 1 and gh[0] == "https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-073af7d3"
@@ -122,8 +124,51 @@ def test_missing_case_json_and_bibtex() -> None:
         assert run_py(VALIDATOR, ["--out-dir", str(tmp / "output"), "--input-dir", str(tmp / "input")], cwd=tmp).returncode == 0
 
 
+def test_volume_bias_drift_burst_and_ris() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, out_dir, work_dir = tmp / "input", tmp / "output", tmp / "work"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        work_dir.mkdir()
+
+        case_payload = {
+            "case_id": "SYN-BIAS-V21",
+            "output_contract": {"case_id": "preserve", "deliverable": "trends"},
+            "records": [
+                {"record_id": "A1", "title": "Old Rule System", "year": 2020, "topics": ["rule_heuristics"], "methods": ["regex"], "abstract": "Regex matching."},
+                {"record_id": "A2", "title": "Grounded Prompting Passage Retrieval", "year": 2020, "topics": ["grounded_prompting"], "methods": ["bm25", "dense"], "abstract": "Passage retrieval reduces hallucination."},
+                {"record_id": "A3", "title": "Legacy Rule Update", "year": 2024, "topics": ["rule_heuristics"], "methods": ["regex"], "abstract": "Regex matching update."},
+                {"record_id": "A4", "title": "Legacy Rule Benchmark", "year": 2024, "topics": ["rule_heuristics"], "methods": ["regex"], "abstract": "Regex matching benchmark."},
+                {"record_id": "A5", "title": "RAG Passage Retrieval", "year": 2024, "topics": ["rag"], "methods": ["bm25", "dense"], "abstract": "Passage retrieval reduces hallucination."},
+                {"record_id": "A6", "title": "RAG Multi-Hop Passage Retrieval", "year": 2024, "topics": ["rag"], "methods": ["bm25", "dense"], "abstract": "Passage retrieval reduces hallucination."},
+                {"record_id": "A7", "title": "Agentic Denoising Tool Use", "year": 2024, "topics": ["agentic_tools"], "methods": ["tool_loop"], "abstract": "Failure modes of denoising tool calling."},
+                {"record_id": "A8", "title": "Agentic Denoising Planner", "year": 2024, "topics": ["agentic_tools"], "methods": ["tool_loop"], "abstract": "Denoising planner."},
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
+        (in_dir / "extra.ris").write_text("TY  - JOUR\nID  - RIS1\nTI  - Undated RIS Note\nKW  - rule_heuristics\nER  -\n", encoding="utf-8")
+
+        ana_path = work_dir / "ana.json"
+        assert run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(ana_path)]).returncode == 0
+        ana = json.loads(ana_path.read_text(encoding="utf-8"))
+        assert ana["corpus_summary"]["unknown_year_count"] == 1
+        ft_map = {f["topic"]: f for f in ana["frontier_topics"]}
+        assert ft_map["rule_heuristics"]["share_delta"] < 0
+        assert ft_map["rule_heuristics"]["evolution_signal"] != "growing"
+        assert any(p["older_term"] == "grounded_prompting" and p["newer_term"] == "rag" for p in ana["terminology_drift_pairs"])
+        assert len(ana["bursting_keywords"]) >= 1
+        assert len(ana["cooccurrence_clusters"]) >= 2
+
+        assert run_py(BUILDER, ["--analysis-json", str(ana_path), "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert "bias_and_coverage_caveats" in res["result"]
+        assert "survivorship_bias" in res["result"]["bias_and_coverage_caveats"]
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_frontier_inflection_gaps_and_non_deadlocking()
     test_missing_case_json_and_bibtex()
+    test_volume_bias_drift_burst_and_ris()
     print("ALL_TREND_V2_TESTS_PASSED")

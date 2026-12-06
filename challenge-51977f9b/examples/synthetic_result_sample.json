@@ -1,14 +1,13 @@
 {
   "case_id": "SYN-SR-01",
   "status": "partial",
-  "status_reason": "Synthetic illustrative example: 2/4 unique records included; REC-01 and REC-02 show conflicting outcome directions; REC-04 lacked full text (E_UNAVAILABLE_FULLTEXT).",
+  "status_reason": "Synthetic illustrative example: 2/4 unique records included; 1 record lacked full text (E_UNAVAILABLE_FULLTEXT).",
   "result": {
     "question_decomposition": {
       "population": "Synthetic polymer electrolyte membranes",
       "intervention": "In-situ impedance monitoring",
       "comparator": "Ex-situ conductivity baseline",
-      "outcome": "Proton transport stability",
-      "study_design": "Controlled electrochemical characterization"
+      "outcome": "Proton transport stability"
     },
     "search_strategy": [
       {
@@ -60,11 +59,11 @@
         "title": "Synthetic Membrane Impedance Study A",
         "quality_appraisal": {
           "dimensions": [
-            {"dimension": "selection_bias", "rating": "low_risk", "evidence_locator": "case.json#records[0]"},
-            {"dimension": "measurement_validity", "rating": "moderate_concern", "evidence_locator": "case.json#records[0]"}
+            {"dimension": "selection_and_sampling", "rating": "low_risk", "evidence_locator": "case.json#records[0]"},
+            {"dimension": "measurement_and_protocol_rigor", "rating": "moderate_concern", "evidence_locator": "case.json#records[0]"}
           ],
           "overall_quality": "moderate",
-          "synthesis_weight_impact": "Included with temperature-calibration caveat."
+          "synthesis_weight_impact": "Included as primary empirical benchmark with temperature-calibration caveat."
         }
       },
       {
@@ -72,8 +71,8 @@
         "title": "Synthetic Membrane Impedance Study B",
         "quality_appraisal": {
           "dimensions": [
-            {"dimension": "selection_bias", "rating": "low_risk", "evidence_locator": "case.json#records[1]"},
-            {"dimension": "measurement_validity", "rating": "low_risk", "evidence_locator": "case.json#records[1]"}
+            {"dimension": "selection_and_sampling", "rating": "low_risk", "evidence_locator": "case.json#records[1]"},
+            {"dimension": "measurement_and_protocol_rigor", "rating": "low_risk", "evidence_locator": "case.json#records[1]"}
           ],
           "overall_quality": "high",
           "synthesis_weight_impact": "Full weight in synthesis."
@@ -84,17 +83,11 @@
       {
         "claim_id": "CLM-1",
         "claim_type": "direct_source_fact",
-        "statement": "REC-01 and REC-02 report divergent proton-transport stability trends above 80 C.",
+        "statement": "Both included synthetic studies report impedance calibration shifts above 80 C.",
         "supporting_record_ids": ["REC-01", "REC-02"]
       }
     ],
-    "conflicting_evidence": [
-      {
-        "pair_id": "CONF-001",
-        "record_ids": ["REC-01", "REC-02"],
-        "summary": "REC-01 reports significant conductivity improvement while REC-02 observes no significant difference under calibrated control."
-      }
-    ],
+    "conflicting_evidence": [],
     "research_gaps": ["REC-04 requires full-text retrieval before final effect-size pooling."]
   },
   "evidence": [
@@ -110,11 +103,6 @@
       "issue_type": "unavailable_fulltext",
       "description": "REC-04 excluded at full-text due to missing full-text payload in local corpus.",
       "manual_review_target": "REC-04"
-    },
-    {
-      "issue_type": "conflicting_evidence_unresolved",
-      "description": "REC-01 vs REC-02 direction divergence requires calibrated temperature-control replication.",
-      "manual_review_target": "CONF-001"
     }
   ]
 }
