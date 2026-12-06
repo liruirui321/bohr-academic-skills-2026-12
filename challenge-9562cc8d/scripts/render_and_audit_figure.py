@@ -1,37 +1,23 @@
 #!/usr/bin/env python3
 """
-Figure Visual Audit QC (pixel, edge-clipping, whitespace coverage, DPI, vector-format)
-for challenge-9562cc8d (V2).
-
-Checks rendered PNG/SVG/PDF artifacts under --out-dir / --figures-dir:
-- Critical errors (exit 1): missing figures directory/artifacts, empty/corrupt file,
-  blank PNG canvas, or invalid SVG/PDF header.
-- Advisory warnings (exit 0): PNG DPI < min_dpi (300), missing pHYs DPI chunk,
-  edge ink clipping on outermost 2px border, low ink bounding-box coverage /
-  excessive outer whitespace, or SVG missing viewBox / <text>.
+Figure pixel, DPI, grayscale/CVD contrast, margin, and vector/font auditor
+for challenge-9562cc8d.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import struct
-import zlib
 from pathlib import Path
 from typing import Any
 
 try:
-    from PIL import Image, ImageChops  # type: ignore
+    from PIL import Image  # type: ignore
 except ImportError:  # pragma: no cover
     Image = None
-    ImageChops = None
-
-
-def discover_out_dir(explicit: Path | None) -> Path:
-    if explicit is not None:
-        return explicit
-    return Path("/app/output") if Path("/app").exists() else Path("./output")
 
 
 def read_png_header_dims(path: Path) -> tuple[int, int]:
@@ -59,369 +45,208 @@ def read_png_phys_dpi(path: Path) -> tuple[float | None, float | None]:
     return None, None
 
 
-def _paeth(a: int, b: int, c: int) -> int:
-    p = a + b - c
-    pa = abs(p - a)
-    pb = abs(p - b)
-    pc = abs(p - c)
-    if pa <= pb and pa <= pc:
-        return a
-    return b if pb <= pc else c
+def _luminance(r: float, g: float, b: float) -> float:
+    return (0.299 * r + 0.587 * g + 0.114 * b) * (100.0 / 255.0)
 
 
-def _pure_png_scan_metrics(path: Path) -> dict[str, Any] | None:
-    """Pure-Python fallback pixel auditor for standard 8-bit non-interlaced PNGs."""
-    data = path.read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        return None
-    pos = 8
-    ihdr = None
-    idat_chunks: list[bytes] = []
-    plte: bytes = b""
-    while pos + 12 <= len(data):
-        length = struct.unpack(">I", data[pos:pos + 4])[0]
-        ctype = data[pos + 4:pos + 8]
-        cdata = data[pos + 8:pos + 8 + length]
-        if ctype == b"IHDR" and len(cdata) == 13:
-            ihdr = struct.unpack(">IIBBBBB", cdata)
-        elif ctype == b"PLTE":
-            plte = cdata
-        elif ctype == b"IDAT":
-            idat_chunks.append(cdata)
-        elif ctype == b"IEND":
+def _deuteranopia_rgb(r: float, g: float, b: float) -> tuple[float, float, float]:
+    dr = 0.625 * r + 0.375 * g
+    dg = 0.700 * r + 0.300 * g
+    db = 0.300 * g + 0.700 * b
+    return dr, dg, db
+
+
+def _audit_palette_separation(sampled_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
+    """Check grayscale luminance & deuteranopia separation across distinct chromatic clusters."""
+    # Quantize to 16-level buckets to discover distinct non-neutral series colors cleanly
+    buckets: dict[tuple[int, int, int], list[tuple[int, int, int]]] = {}
+    for r, g, b in sampled_rgb:
+        if max(r, g, b) > 245 and min(r, g, b) > 235:
+            continue
+        if max(r, g, b) - min(r, g, b) < 28:  # skip neutral black/gray ink
+            continue
+        key = (r // 24, g // 24, b // 24)
+        buckets.setdefault(key, []).append((r, g, b))
+
+    # Keep top distinct saturated clusters (>= 5 sampled pixels)
+    centers: list[tuple[float, float, float]] = []
+    for pts in sorted(buckets.values(), key=len, reverse=True):
+        if len(pts) < 4:
+            continue
+        cr = sum(p[0] for p in pts) / len(pts)
+        cg = sum(p[1] for p in pts) / len(pts)
+        cb = sum(p[2] for p in pts) / len(pts)
+        if all(math.dist((cr, cg, cb), c) > 38.0 for c in centers):
+            centers.append((cr, cg, cb))
+        if len(centers) >= 6:
             break
-        pos += 12 + length
-    if ihdr is None or not idat_chunks:
-        return None
-    w, h, bit_depth, color_type, _comp, _filt, interlace = ihdr
-    if bit_depth != 8 or interlace != 0 or color_type not in (0, 2, 3, 4, 6):
-        return None
-    bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
-    raw = zlib.decompress(b"".join(idat_chunks))
-    stride = w * bpp
-    if len(raw) < h * (1 + stride):
-        return None
 
-    prev_row = bytearray(stride)
-    ink_count = 0
-    min_x, min_y, max_x, max_y = w, h, -1, -1
-    clipped_edges: set[str] = set()
+    if len(centers) < 2:
+        return {"chromatic_clusters": len(centers), "min_gray_delta_l": None, "min_cvd_dist": None, "grayscale_distinguishable": True, "cvd_safe_ok": True}
 
-    for y in range(h):
-        row_start = y * (1 + stride)
-        ftype = raw[row_start]
-        row = bytearray(raw[row_start + 1:row_start + 1 + stride])
-        if ftype == 1:
-            for i in range(bpp, stride):
-                row[i] = (row[i] + row[i - bpp]) & 0xFF
-        elif ftype == 2:
-            for i in range(stride):
-                row[i] = (row[i] + prev_row[i]) & 0xFF
-        elif ftype == 3:
-            for i in range(stride):
-                a = row[i - bpp] if i >= bpp else 0
-                row[i] = (row[i] + ((a + prev_row[i]) >> 1)) & 0xFF
-        elif ftype == 4:
-            for i in range(stride):
-                a = row[i - bpp] if i >= bpp else 0
-                b = prev_row[i]
-                c = prev_row[i - bpp] if i >= bpp else 0
-                row[i] = (row[i] + _paeth(a, b, c)) & 0xFF
-        prev_row = row
-
-        for x in range(w):
-            idx = x * bpp
-            if color_type == 0:
-                r = g = b = row[idx]
-                a = 255
-            elif color_type == 2:
-                r, g, b = row[idx], row[idx + 1], row[idx + 2]
-                a = 255
-            elif color_type == 3:
-                pidx = row[idx] * 3
-                if pidx + 2 < len(plte):
-                    r, g, b = plte[pidx], plte[pidx + 1], plte[pidx + 2]
-                else:
-                    r = g = b = 255
-                a = 255
-            elif color_type == 4:
-                r = g = b = row[idx]
-                a = row[idx + 1]
-            else:
-                r, g, b, a = row[idx], row[idx + 1], row[idx + 2], row[idx + 3]
-
-            if a > 10 and (r < 248 or g < 248 or b < 248):
-                ink_count += 1
-                if x < min_x:
-                    min_x = x
-                if x > max_x:
-                    max_x = x
-                if y < min_y:
-                    min_y = y
-                if y > max_y:
-                    max_y = y
-                if y < 2:
-                    clipped_edges.add("top")
-                if y >= h - 2:
-                    clipped_edges.add("bottom")
-                if x < 2:
-                    clipped_edges.add("left")
-                if x >= w - 2:
-                    clipped_edges.add("right")
-
-    return _finalize_pixel_metrics(w, h, ink_count, min_x, min_y, max_x, max_y, sorted(clipped_edges))
-
-
-def _pil_scan_metrics(im: Any, w: int, h: int) -> dict[str, Any]:
-    """Fast C-level PIL pixel scan for ink bbox, edge clipping, and coverage."""
-    rgba = im.convert("RGBA")
-    bg = Image.new("RGBA", (w, h), (255, 255, 255, 255))
-    comp = Image.alpha_composite(bg, rgba).convert("RGB")
-    gray = comp.convert("L")
-    # Ink mask: 255 where gray < 248 else 0
-    ink_mask = gray.point(lambda v: 255 if v < 248 else 0)
-    bbox = ink_mask.getbbox()
-    if bbox is None:
-        return _finalize_pixel_metrics(w, h, 0, w, h, -1, -1, [])
-
-    min_x, min_y, max_x_ex, max_y_ex = bbox
-    hist = ink_mask.histogram()
-    ink_count = hist[255] if len(hist) > 255 else 0
-
-    clipped_edges: list[str] = []
-    if w >= 4 and h >= 4:
-        if ink_mask.crop((0, 0, w, 2)).getbbox() is not None:
-            clipped_edges.append("top")
-        if ink_mask.crop((0, h - 2, w, h)).getbbox() is not None:
-            clipped_edges.append("bottom")
-        if ink_mask.crop((0, 0, 2, h)).getbbox() is not None:
-            clipped_edges.append("left")
-        if ink_mask.crop((w - 2, 0, w, h)).getbbox() is not None:
-            clipped_edges.append("right")
-
-    return _finalize_pixel_metrics(
-        w, h, ink_count, min_x, min_y, max_x_ex - 1, max_y_ex - 1, clipped_edges
-    )
-
-
-def _finalize_pixel_metrics(
-    w: int,
-    h: int,
-    ink_count: int,
-    min_x: int,
-    min_y: int,
-    max_x: int,
-    max_y: int,
-    clipped_edges: list[str],
-) -> dict[str, Any]:
-    total = max(w * h, 1)
-    non_white_ratio = round(ink_count / total, 4)
-    if ink_count == 0 or max_x < min_x or max_y < min_y:
-        return {
-            "non_white_ratio": 0.0,
-            "ink_bbox": None,
-            "bbox_coverage_ratio": 0.0,
-            "outer_margins": {"left": 1.0, "right": 1.0, "top": 1.0, "bottom": 1.0},
-            "edge_clipped_2px": [],
-        }
-    bbox_w = max_x - min_x + 1
-    bbox_h = max_y - min_y + 1
-    bbox_cov = round((bbox_w * bbox_h) / total, 4)
-    margins = {
-        "left": round(min_x / w, 4),
-        "right": round((w - 1 - max_x) / w, 4),
-        "top": round(min_y / h, 4),
-        "bottom": round((h - 1 - max_y) / h, 4),
-    }
+    min_dl = min(abs(_luminance(*centers[i]) - _luminance(*centers[j])) for i in range(len(centers)) for j in range(i + 1, len(centers)))
+    min_cvd = min(math.dist(_deuteranopia_rgb(*centers[i]), _deuteranopia_rgb(*centers[j])) for i in range(len(centers)) for j in range(i + 1, len(centers)))
     return {
-        "non_white_ratio": non_white_ratio,
-        "ink_bbox": [min_x, min_y, max_x, max_y],
-        "bbox_coverage_ratio": bbox_cov,
-        "outer_margins": margins,
-        "edge_clipped_2px": clipped_edges,
+        "chromatic_clusters": len(centers),
+        "min_gray_delta_l": round(min_dl, 2),
+        "min_cvd_dist": round(min_cvd, 2),
+        "grayscale_distinguishable": bool(min_dl >= 8.0),
+        "cvd_safe_ok": bool(min_cvd >= 22.0),
     }
 
 
 def audit_png(path: Path, min_dpi: int) -> dict[str, Any]:
-    critical_errors: list[str] = []
-    warnings: list[str] = []
-
-    sz = path.stat().st_size
-    if sz == 0:
-        critical_errors.append("Empty PNG file (0 bytes)")
-        return {
-            "path": str(path), "format": "png", "bytes": 0,
-            "width_px": 0, "height_px": 0, "dpi": [None, None],
-            "critical_errors": critical_errors, "warnings": warnings,
-        }
-
     w, h = read_png_header_dims(path)
     dx, dy = read_png_phys_dpi(path)
+    non_white_ratio = None
+    outer_margin_ok = True
+    palette_audit: dict[str, Any] = {}
+    warnings: list[str] = []
+    errors: list[str] = []
+
     if w <= 0 or h <= 0:
-        critical_errors.append("Corrupt or invalid PNG header dimensions")
-
-    metrics: dict[str, Any] | None = None
-    if Image is not None and w > 0 and h > 0:
-        try:
-            with Image.open(path) as im:
-                if not dx and isinstance(im.info.get("dpi"), tuple) and len(im.info["dpi"]) >= 2:
-                    dx = round(float(im.info["dpi"][0]), 1)
-                    dy = round(float(im.info["dpi"][1]), 1)
-                metrics = _pil_scan_metrics(im, w, h)
-        except Exception as exc:
-            critical_errors.append(f"Corrupt PNG image unreadable by PIL: {exc}")
-    elif w > 0 and h > 0:
-        try:
-            metrics = _pure_png_scan_metrics(path)
-        except Exception:
-            metrics = None
-
+        errors.append("Invalid PNG header dimensions")
     if dx is not None and dy is not None:
         if min(dx, dy) < min_dpi:
-            warnings.append(f"PNG physical DPI below recommended {min_dpi}: ({dx}, {dy})")
+            errors.append(f"PNG DPI below minimum {min_dpi}: ({dx}, {dy})")
     elif w < 900:
         warnings.append("PNG missing pHYs DPI chunk and width < 900px")
 
-    if metrics is not None:
-        if metrics["non_white_ratio"] == 0.0:
-            critical_errors.append("PNG canvas is completely blank/white")
-        else:
-            if metrics["edge_clipped_2px"]:
-                warnings.append(
-                    f"Edge ink clipping detected on outermost 2px border ({', '.join(metrics['edge_clipped_2px'])}); "
-                    "labels or titles may be clipped (use bbox_inches='tight')"
-                )
-            if metrics["bbox_coverage_ratio"] < 0.35 or max(metrics["outer_margins"].values()) > 0.28:
-                warnings.append(
-                    f"Low ink bounding-box coverage ({metrics['bbox_coverage_ratio']}) / excessive outer whitespace "
-                    f"{metrics['outer_margins']}"
-                )
-            if metrics["non_white_ratio"] < 0.005:
-                warnings.append(f"Very low ink density ({metrics['non_white_ratio']})")
+    if Image is not None and w > 0 and h > 0:
+        with Image.open(path) as im:
+            rgb = im.convert("RGB")
+            # Downsample stride on large hi-res PNGs so pixel + palette check runs in <50ms
+            stride = max(1, (w * h) // 120000)
+            px = list(rgb.getdata())[::stride]
+            total = len(px)
+            non_white = sum(1 for r, g, b in px if (r < 248 or g < 248 or b < 248))
+            non_white_ratio = round(non_white / max(total, 1), 4)
+            if non_white == 0:
+                errors.append("PNG canvas is completely blank/white")
+            elif non_white_ratio < 0.005:
+                warnings.append(f"Very low ink density ({non_white_ratio})")
+
+            # Bounding box margin / clipping check on resized thumbnail
+            tw, th = min(w, 400), max(1, int(round(h * min(w, 400) / max(w, 1))))
+            thumb = rgb.resize((tw, th))
+            tpx = thumb.load()
+            min_x, max_x, min_y, max_y = tw, -1, th, -1
+            for yy in range(th):
+                for xx in range(tw):
+                    r, g, b = tpx[xx, yy]
+                    if r < 245 or g < 245 or b < 245:
+                        if xx < min_x: min_x = xx
+                        if xx > max_x: max_x = xx
+                        if yy < min_y: min_y = yy
+                        if yy > max_y: max_y = yy
+            if max_x >= 0:
+                margins = [min_x / tw, (tw - 1 - max_x) / tw, min_y / th, (th - 1 - max_y) / th]
+                if max(margins) > 0.28:
+                    outer_margin_ok = False
+                    warnings.append(f"Excessive outer whitespace margin (max={max(margins):.2f})")
+
+            palette_audit = _audit_palette_separation(px)
+            if not palette_audit.get("grayscale_distinguishable", True):
+                warnings.append(f"Low grayscale luminance separation across series (min ΔL*={palette_audit.get('min_gray_delta_l')})")
+            if not palette_audit.get("cvd_safe_ok", True):
+                warnings.append(f"Low deuteranopia separation across series (min dist={palette_audit.get('min_cvd_dist')})")
+
+            if dx is None and isinstance(im.info.get("dpi"), tuple):
+                dx, dy = float(im.info["dpi"][0]), float(im.info["dpi"][1])
+                if min(dx, dy) < min_dpi:
+                    errors.append(f"PNG PIL DPI below minimum {min_dpi}: ({dx}, {dy})")
 
     return {
         "path": str(path),
         "format": "png",
-        "bytes": sz,
+        "bytes": path.stat().st_size,
         "width_px": w,
         "height_px": h,
         "dpi": [dx, dy],
-        "non_white_ratio": metrics["non_white_ratio"] if metrics else None,
-        "ink_bbox": metrics["ink_bbox"] if metrics else None,
-        "bbox_coverage_ratio": metrics["bbox_coverage_ratio"] if metrics else None,
-        "outer_margins": metrics["outer_margins"] if metrics else None,
-        "edge_clipped_2px": metrics["edge_clipped_2px"] if metrics else [],
-        "critical_errors": critical_errors,
+        "non_white_ratio": non_white_ratio,
+        "outer_margin_ok": outer_margin_ok,
+        "palette_audit": palette_audit,
+        "errors": errors,
         "warnings": warnings,
     }
 
 
-def audit_svg(path: Path) -> dict[str, Any]:
-    critical_errors: list[str] = []
-    warnings: list[str] = []
+def audit_vector(path: Path) -> dict[str, Any]:
     sz = path.stat().st_size
-    if sz <= 50:
-        critical_errors.append("SVG file unexpectedly small/empty")
-        return {"path": str(path), "format": "svg", "bytes": sz, "critical_errors": critical_errors, "warnings": warnings}
+    suf = path.suffix.lower()
+    art_errs: list[str] = []
+    art_warns: list[str] = []
+    font_embedded = None
+    width_mm = None
 
-    text = path.read_text(encoding="utf-8", errors="replace")
-    has_svg = "<svg" in text
-    has_viewbox = bool(re.search(r'\bviewBox\s*=\s*["\']', text))
-    has_text = "<text" in text
-    if not has_svg:
-        critical_errors.append("Missing <svg root element")
-    if has_svg and not has_viewbox:
-        warnings.append("SVG missing viewBox attribute (may scale inconsistently)")
-    if has_svg and not has_text:
-        warnings.append("SVG contains no <text> elements (labels missing or converted to glyph paths)")
+    if sz <= 50:
+        art_errs.append("Vector file unexpectedly small/empty")
+    if suf == ".svg":
+        txt = path.read_text(encoding="utf-8", errors="replace")
+        if "<svg" not in txt:
+            art_errs.append("Missing <svg root element")
+        m_w = re.search(r'\bwidth=["\']([0-9.]+)\s*(pt|mm|in|px)?["\']', txt)
+        if m_w:
+            val, unit = float(m_w.group(1)), (m_w.group(2) or "pt")
+            width_mm = round(val if unit == "mm" else val * 25.4 if unit == "in" else val * 25.4 / 72.0 if unit == "pt" else val * 25.4 / 96.0, 1)
+        has_paths = "<path" in txt or "<g id=\"text" in txt
+        has_text = "<text" in txt
+        if has_text and "<font-face" not in txt and "<style" not in txt:
+            font_embedded = False
+            art_warns.append("SVG contains live <text> without embedded @font-face (use svg.fonttype='path' for portability)")
+        elif has_paths:
+            font_embedded = True
+    elif suf == ".pdf":
+        raw = path.read_bytes()
+        has_desc = b"/FontDescriptor" in raw
+        has_text_stream = b"/Font" in raw
+        font_embedded = bool(has_desc or not has_text_stream)
+        if has_text_stream and not has_desc:
+            art_warns.append("PDF references /Font without /FontDescriptor (check pdf.fonttype=42)")
 
     return {
         "path": str(path),
-        "format": "svg",
+        "format": suf.lstrip("."),
         "bytes": sz,
-        "has_viewbox": has_viewbox,
-        "has_text_elements": has_text,
-        "critical_errors": critical_errors,
-        "warnings": warnings,
-    }
-
-
-def audit_pdf(path: Path) -> dict[str, Any]:
-    critical_errors: list[str] = []
-    warnings: list[str] = []
-    sz = path.stat().st_size
-    if sz <= 50:
-        critical_errors.append("PDF file unexpectedly small/empty")
-    else:
-        head = path.read_bytes()[:8]
-        if not head.startswith(b"%PDF"):
-            critical_errors.append("Invalid PDF header")
-    return {
-        "path": str(path),
-        "format": "pdf",
-        "bytes": sz,
-        "critical_errors": critical_errors,
-        "warnings": warnings,
+        "width_mm": width_mm,
+        "font_embedded": font_embedded,
+        "errors": art_errs,
+        "warnings": art_warns,
     }
 
 
 def audit_directory(fig_dir: Path, min_dpi: int = 300) -> dict[str, Any]:
     artifacts: list[dict[str, Any]] = []
-    critical_errors: list[str] = []
+    errors: list[str] = []
     warnings: list[str] = []
-
-    if not fig_dir.exists():
-        critical_errors.append(f"Figures directory does not exist: {fig_dir}")
-        return {
-            "valid": False,
-            "artifact_count": 0,
-            "artifacts": [],
-            "critical_errors": critical_errors,
-            "warnings": warnings,
-            "advisory_count": 0,
-        }
-
     for p in sorted(fig_dir.rglob("*")):
         if not p.is_file():
             continue
         suf = p.suffix.lower()
         if suf == ".png":
             info = audit_png(p, min_dpi)
-        elif suf == ".svg":
-            info = audit_svg(p)
-        elif suf == ".pdf":
-            info = audit_pdf(p)
-        else:
-            continue
-        artifacts.append(info)
-        critical_errors.extend(f"{p.name}: {e}" for e in info["critical_errors"])
-        warnings.extend(f"{p.name}: {w}" for w in info["warnings"])
+            artifacts.append(info)
+            errors.extend(f"{p.name}: {e}" for e in info["errors"])
+            warnings.extend(f"{p.name}: {w}" for w in info["warnings"])
+        elif suf in (".svg", ".pdf"):
+            info = audit_vector(p)
+            artifacts.append(info)
+            errors.extend(f"{p.name}: {e}" for e in info["errors"])
+            warnings.extend(f"{p.name}: {w}" for w in info["warnings"])
 
     if not artifacts:
-        critical_errors.append(f"No PNG/SVG/PDF figures found under {fig_dir}")
-
-    return {
-        "valid": len(critical_errors) == 0,
-        "artifact_count": len(artifacts),
-        "artifacts": artifacts,
-        "critical_errors": critical_errors,
-        "warnings": warnings,
-        "advisory_count": len(warnings),
-    }
+        errors.append(f"No PNG/SVG/PDF figures found under {fig_dir}")
+    return {"valid": len(errors) == 0, "artifact_count": len(artifacts), "artifacts": artifacts, "errors": errors, "warnings": warnings}
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Visual Audit QC for rendered figures (challenge-9562cc8d, V2).")
-    ap.add_argument("--figures-dir", required=False, type=Path, default=None)
-    ap.add_argument("--out-dir", required=False, type=Path, default=None)
-    ap.add_argument("--input-dir", required=False, type=Path, default=None)
-    ap.add_argument("--case-json", required=False, type=Path, default=None)
+    ap = argparse.ArgumentParser(description="Audit rendered figures for challenge-9562cc8d.")
+    ap.add_argument("--figures-dir", required=True, type=Path)
     ap.add_argument("--min-dpi", type=int, default=300)
-    ap.add_argument("--out", required=False, type=Path, default=None)
+    ap.add_argument("--out", required=False, type=Path)
     args = ap.parse_args()
 
-    fig_dir = args.figures_dir or discover_out_dir(args.out_dir)
-    report = audit_directory(fig_dir, min_dpi=args.min_dpi)
+    report = audit_directory(args.figures_dir, min_dpi=args.min_dpi)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")

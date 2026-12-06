@@ -229,10 +229,10 @@ def validate(
                 warnings.append(f"screening_summary.{k} should be a non-negative integer")
         if all(isinstance(ss.get(k), int) for k in req_ss):
             if ss["unique_paper_count"] + ss["duplicate_merged_count"] != ss["raw_candidate_count"]:
-                warnings.append("Conservation warning: unique_paper_count + duplicate_merged_count != raw_candidate_count")
+                critical_errors.append("Conservation error: unique_paper_count + duplicate_merged_count != raw_candidate_count")
             dec_sum = ss["include_count"] + ss["maybe_count"] + ss["exclude_count"]
             if dec_sum != ss["unique_paper_count"]:
-                warnings.append(f"Decision conservation warning: include+maybe+exclude ({dec_sum}) != unique_paper_count ({ss['unique_paper_count']})")
+                critical_errors.append(f"Decision conservation error: include+maybe+exclude ({dec_sum}) != unique_paper_count ({ss['unique_paper_count']})")
 
     analysis_data: dict[str, Any] | None = None
     if analysis_json_path and analysis_json_path.exists():
@@ -268,6 +268,8 @@ def validate(
                 by_ckey[ckey] = item
             if item.get("screening_decision") not in ALLOWED_DECISIONS:
                 warnings.append(f"ranked_unique_papers[{idx}] unexpected screening_decision: {item.get('screening_decision')!r}")
+            if item.get("title_only_bait_risk") == "high" and item.get("screening_decision") == "include":
+                critical_errors.append(f"ranked_unique_papers[{idx}] marks title_only_bait_risk='high' paper as 'include'")
             if not str(item.get("rationale", "")).strip():
                 warnings.append(f"ranked_unique_papers[{idx}] missing rationale")
             if not str(item.get("evidence_excerpt", "")).strip():

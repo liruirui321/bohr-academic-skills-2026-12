@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import difflib
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -42,15 +44,20 @@ def sha256_file(path: Path) -> str:
 
 def extract_pdf_text(pdf_path: Path, max_chars: int = 3000) -> tuple[str, str]:
     pdftotext = shutil.which("pdftotext")
-    if not pdftotext:
-        return "", "no_pdftotext"
+    if pdftotext:
+        try:
+            proc = subprocess.run([pdftotext, str(pdf_path), "-"], capture_output=True, text=True, timeout=30, check=False)
+            if proc.returncode == 0:
+                return proc.stdout[:max_chars], "pdftotext"
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     try:
-        proc = subprocess.run([pdftotext, str(pdf_path), "-"], capture_output=True, text=True, timeout=30, check=False)
-        if proc.returncode == 0:
-            return proc.stdout[:max_chars], "pdftotext"
-        return "", "pdftotext_error"
-    except (OSError, subprocess.TimeoutExpired):
-        return "", "pdftotext_timeout"
+        import fitz  # type: ignore
+        with fitz.open(str(pdf_path)) as doc:
+            chunks = [page.get_text("text") for page in doc[:4]]
+        return ("\n".join(chunks))[:max_chars], "pymupdf"
+    except Exception:
+        return "", "no_pdftotext"
 
 
 def classify_doc_type(suf: str) -> str:
@@ -124,7 +131,11 @@ def load_companion_metadata(input_dir: Path, case_data: dict[str, Any]) -> dict[
     return meta_by_file
 
 
-def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -> dict[str, Any]:
+def analyze_and_organize(
+    input_dir: Path,
+    materialize_dir: Path | None = None,
+    bundle_dir: Path | None = None,
+) -> dict[str, Any]:
     case_path = input_dir / "case.json"
     case_data = json.loads(case_path.read_text(encoding="utf-8")) if case_path.exists() else {}
     case_id = str(case_data.get("case_id") or "UNKNOWN_CASE")
@@ -141,12 +152,21 @@ def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -
     records: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     uncertainties: list[dict[str, Any]] = []
+    metadata_reconciliation: list[dict[str, Any]] = []
+    permission_snapshot: list[dict[str, Any]] = []
 
     for idx, p in enumerate(all_files, 1):
         rel = p.relative_to(input_dir).as_posix()
         st = p.stat()
         mode_str = stat.filemode(st.st_mode)
         mtime_iso = dt.datetime.fromtimestamp(st.st_mtime, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        permission_snapshot.append({
+            "source_rel_path": rel,
+            "mode": mode_str,
+            "size_bytes": st.st_size,
+            "mtime_iso": mtime_iso,
+            "readable": bool(os.access(p, os.R_OK)),
+        })
 
         if not os.access(p, os.R_OK):
             skipped.append({"source_rel_path": rel, "health_status": "unreadable_permission", "reason": f"No read permission ({mode_str})."})
@@ -182,33 +202,53 @@ def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -
                 uncertainties.append({"issue_type": "corrupt_json", "description": f"{rel} invalid JSON: {exc}", "manual_review_target": f"file:{rel}"})
                 continue
 
-        # Metadata extraction with provenance
+        # Metadata extraction with provenance & companion vs file reconciliation
         meta: dict[str, Any] = {"title": None, "authors": None, "year": None, "doi": None, "doc_type": classify_doc_type(p.suffix)}
         prov: dict[str, str] = {"doc_type": "file_extension"}
+
+        cue_doi = DOI_RE.search(text_snippet).group(1).lower() if (text_snippet and DOI_RE.search(text_snippet)) else None
+        first_ln = next((ln.strip("# ").strip() for ln in text_snippet.splitlines() if ln.strip()), "") if (text_snippet and p.suffix.lower() in (".txt", ".md", ".pdf")) else ""
+        cue_title = first_ln[:160] if first_ln else None
+        m_yr = YEAR_RE.search(p.name)
+        cue_year = int(m_yr.group(1)) if m_yr else None
 
         comp = companion_meta.get(rel) or companion_meta.get(p.name)
         if comp:
             comp_src = str(comp.get("_provenance") or "case.json:metadata_records")
+            cue_vals = {"title": cue_title, "year": cue_year, "doi": cue_doi}
             for fld in ("title", "authors", "year", "doi"):
                 if comp.get(fld):
-                    meta[fld] = comp[fld]
+                    cval = comp[fld]
+                    meta[fld] = cval
                     prov[fld] = comp_src
+                    f_cue = cue_vals.get(fld)
+                    if f_cue is not None and str(f_cue).strip().lower() != str(cval).strip().lower():
+                        conflict = True if fld in ("year", "doi") else (str(cval).strip().lower() not in str(f_cue).strip().lower())
+                        metadata_reconciliation.append({
+                            "file_id": f"F-{idx:03d}",
+                            "source_rel_path": rel,
+                            "field": fld,
+                            "companion_value": cval,
+                            "file_cue_value": f_cue,
+                            "resolved_value": cval,
+                            "conflict": conflict,
+                        })
+                        if conflict:
+                            uncertainties.append({
+                                "issue_type": "metadata_conflict",
+                                "description": f"{rel} field '{fld}' companion={cval!r} disagrees with file_cue={f_cue!r}.",
+                                "manual_review_target": f"file:{rel}",
+                            })
 
-        if not meta["doi"] and text_snippet:
-            m_doi = DOI_RE.search(text_snippet)
-            if m_doi:
-                meta["doi"] = m_doi.group(1).lower()
-                prov["doi"] = "file_content"
-        if not meta["title"] and text_snippet and p.suffix.lower() in (".txt", ".md", ".pdf"):
-            first_line = next((ln.strip("# ").strip() for ln in text_snippet.splitlines() if ln.strip()), "")
-            if first_line:
-                meta["title"] = first_line[:160]
-                prov["title"] = "file_content"
-        if not meta["year"]:
-            m_yr = YEAR_RE.search(p.name)
-            if m_yr:
-                meta["year"] = int(m_yr.group(1))
-                prov["year"] = "filename_year_token"
+        if not meta["doi"] and cue_doi:
+            meta["doi"] = cue_doi
+            prov["doi"] = "file_content"
+        if not meta["title"] and cue_title:
+            meta["title"] = cue_title
+            prov["title"] = "file_content"
+        if not meta["year"] and cue_year is not None:
+            meta["year"] = cue_year
+            prov["year"] = "filename_year_token"
 
         missing_fields = [k for k in ("title", "authors", "year", "doi") if not meta[k]]
         records.append({
@@ -217,6 +257,7 @@ def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -
             "filename": p.name,
             "size_bytes": st.st_size,
             "mtime_iso": mtime_iso,
+            "mtime_epoch": st.st_mtime,
             "mode": mode_str,
             "sha256": fhash,
             "health_status": health,
@@ -334,10 +375,15 @@ def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -
     for sk in skipped:
         operations_log.append({"op": "flag_anomalous", "src": sk["source_rel_path"], "dst": None, "hash_verified": False, "reason": sk["reason"]})
 
-    # Reconstruct version chains across active_records
+    # Reconstruct version chains across active_records (exclude companion catalogs/manifests)
     by_logical: dict[str, list[dict[str, Any]]] = {}
     notes_str = " ".join(str(x) for x in version_notes)
     for rec in active_records:
+        if rec["metadata"].get("doc_type") == "structured_metadata" or (
+            rec["metadata"].get("doc_type") == "dataset_or_table"
+            and any(k in rec["filename"].lower() for k in ("meta", "manifest", "index", "catalog"))
+        ):
+            continue
         key = rec["metadata"]["doi"] or aliases_map.get(rec["source_rel_path"]) or logical_stem(rec["source_rel_path"])
         by_logical.setdefault(str(key), []).append(rec)
 
@@ -345,6 +391,29 @@ def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -
     for idx_vc, (lkey, group) in enumerate(sorted(by_logical.items()), 1):
         if len(group) > 1:
             ordered = sorted(group, key=lambda r: (version_rank(r["source_rel_path"], notes_str)[0], r["mtime_iso"], r["source_rel_path"]))
+            transitions: list[dict[str, Any]] = []
+            for r_prev, r_cur in zip(ordered, ordered[1:]):
+                b_delta = int(r_cur["size_bytes"]) - int(r_prev["size_bytes"])
+                gap_days = round((float(r_cur["mtime_epoch"]) - float(r_prev["mtime_epoch"])) / 86400.0, 2)
+                if r_prev["text_snippet"] or r_cur["text_snippet"]:
+                    diff_lns = list(difflib.unified_diff(
+                        r_prev["text_snippet"].splitlines(),
+                        r_cur["text_snippet"].splitlines(),
+                        lineterm="",
+                        n=0,
+                    ))
+                    adds = sum(1 for x in diff_lns if x.startswith("+") and not x.startswith("+++"))
+                    dels = sum(1 for x in diff_lns if x.startswith("-") and not x.startswith("---"))
+                    tdiff = f"+{adds}/-{dels} lines"
+                else:
+                    tdiff = "binary_or_no_text"
+                transitions.append({
+                    "from_rel_path": r_prev["source_rel_path"],
+                    "to_rel_path": r_cur["source_rel_path"],
+                    "bytes_delta": b_delta,
+                    "mtime_gap_days": gap_days,
+                    "text_diff_summary": tdiff,
+                })
             version_chains.append({
                 "chain_id": f"VC-{idx_vc:03d}",
                 "logical_key": lkey,
@@ -357,6 +426,7 @@ def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -
                     }
                     for r in ordered
                 ],
+                "transitions": transitions,
             })
 
     # Answer lookup queries if present in case.json
@@ -371,6 +441,25 @@ def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -
                 hits.append({"file_id": rec["file_id"], "source_rel_path": rec["source_rel_path"], "target_rel_path": rec["target_rel_path"]})
         query_answers.append({"query": q_text, "matched_files": hits})
 
+    bundle_artifacts: dict[str, Any] = {}
+    if bundle_dir is not None:
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        perm_p = bundle_dir / "permission_snapshot.json"
+        perm_p.write_text(json.dumps(permission_snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+        man_lines = [f"{it['sha256']}  {it['target_rel_path']}" for it in file_manifest]
+        man_p = bundle_dir / "MANIFEST.sha256"
+        man_p.write_text("\n".join(man_lines) + ("\n" if man_lines else ""), encoding="utf-8")
+        bundle_artifacts = {"permission_snapshot": perm_p.name, "manifest_sha256": man_p.name}
+        if materialize_dir is not None and materialize_dir.exists():
+            tar_p = bundle_dir / "library_bundle.tar.gz"
+            with tarfile.open(tar_p, "w:gz") as tf:
+                for it in file_manifest:
+                    fp = materialize_dir / it["target_rel_path"]
+                    if fp.exists():
+                        tf.add(fp, arcname=it["target_rel_path"])
+            bundle_artifacts["archive_tar_gz"] = tar_p.name
+            bundle_artifacts["archive_member_count"] = len(file_manifest)
+
     return {
         "case_id": case_id,
         "output_contract": case_data.get("output_contract", {}),
@@ -383,6 +472,9 @@ def analyze_and_organize(input_dir: Path, materialize_dir: Path | None = None) -
         "file_manifest": file_manifest,
         "exact_hash_duplicates": exact_hash_duplicates,
         "version_chains": version_chains,
+        "metadata_reconciliation": metadata_reconciliation,
+        "permission_snapshot": permission_snapshot,
+        "bundle_artifacts": bundle_artifacts,
         "skipped_or_anomalous_files": skipped,
         "operations_log": operations_log,
         "rollback_plan": rollback_plan,
@@ -411,12 +503,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Manage research library files, hashes, and version chains.")
     parser.add_argument("--input-dir", required=True)
     parser.add_argument("--materialize-dir", default="")
+    parser.add_argument("--bundle-dir", default="")
     parser.add_argument("--out", required=True)
     parser.add_argument("--md-out", default="")
     args = parser.parse_args()
 
     mat_dir = Path(args.materialize_dir) if args.materialize_dir else None
-    res = analyze_and_organize(Path(args.input_dir), mat_dir)
+    bnd_dir = Path(args.bundle_dir) if args.bundle_dir else None
+    res = analyze_and_organize(Path(args.input_dir), mat_dir, bnd_dir)
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")

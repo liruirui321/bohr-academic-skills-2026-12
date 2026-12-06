@@ -137,31 +137,54 @@ def validate(
     if res.get("status") == "success" and (not isinstance(arts, list) or not arts):
         errors.append("cleaned_artifacts must list exported cleaned table files")
 
-    fprofiles = dqr.get("field_profiles", {})
+    checked_csvs: set[Path] = set()
+    candidate_csvs: list[Path] = []
     for art in arts if isinstance(arts, list) else []:
-        if not isinstance(art, dict) or not art.get("path"):
+        if isinstance(art, dict) and art.get("path"):
+            p = Path(art["path"]) if Path(art["path"]).is_absolute() else (out_dir / str(art["path"]))
+            if not p.exists() or p.stat().st_size == 0:
+                errors.append(f"Missing or empty cleaned artifact: {art['path']}")
+            else:
+                candidate_csvs.append(p)
+    for scan_dir in (out_dir, out_dir / "cleaned"):
+        if scan_dir.exists():
+            for csv_f in sorted(scan_dir.glob("*.csv")):
+                candidate_csvs.append(csv_f)
+
+    fprofiles = dqr.get("field_profiles", {})
+    for p in candidate_csvs:
+        rp = p.resolve()
+        if rp in checked_csvs or p.suffix.lower() != ".csv" or not p.exists():
             continue
-        p = Path(art["path"]) if Path(art["path"]).is_absolute() else (out_dir / str(art["path"]))
-        if not p.exists() or p.stat().st_size == 0:
-            errors.append(f"Missing or empty cleaned artifact: {art['path']}")
-            continue
-        if p.suffix.lower() == ".csv":
-            with p.open("r", encoding="utf-8") as f:
-                csv_rows = list(csv.DictReader(f))
-            if isinstance(cln_rows, int) and len(csv_rows) != cln_rows:
-                errors.append(f"Reconciliation mismatch: {p.name} has {len(csv_rows)} rows != report cleaned_rows={cln_rows}")
-            if isinstance(fprofiles, dict):
-                for col, fp in fprofiles.items():
-                    if not isinstance(fp, dict):
-                        continue
-                    actual_empty = sum(1 for r in csv_rows if (r.get(col) or "").strip() == "")
-                    reported_empty = int(fp.get("missing_count", 0)) + int(fp.get("invalid_fault_count", 0))
-                    if col in (csv_rows[0].keys() if csv_rows else []) and actual_empty != reported_empty:
-                        errors.append(
-                            f"Field reconciliation mismatch for '{col}': CSV empty={actual_empty} != report missing+invalid={reported_empty}"
-                        )
-                    if int(fp.get("unit_converted_count", 0)) > 0 and not body.get("unit_conversion_map"):
-                        errors.append(f"Column '{col}' converted units without recording unit_conversion_map")
+        checked_csvs.add(rp)
+        with p.open("r", encoding="utf-8") as f:
+            csv_rows = list(csv.DictReader(f))
+        if isinstance(cln_rows, int) and len(csv_rows) != cln_rows:
+            errors.append(f"Reconciliation mismatch: {p.name} has {len(csv_rows)} rows != report cleaned_rows={cln_rows}")
+        if isinstance(fprofiles, dict):
+            for col, fp in fprofiles.items():
+                if not isinstance(fp, dict):
+                    continue
+                actual_empty = sum(1 for r in csv_rows if (r.get(col) or "").strip() == "")
+                reported_empty = int(fp.get("missing_count", 0)) + int(fp.get("invalid_fault_count", 0))
+                if col in (csv_rows[0].keys() if csv_rows else []) and actual_empty != reported_empty:
+                    errors.append(
+                        f"Field reconciliation mismatch for '{col}' in {p.name}: CSV empty={actual_empty} != report missing+invalid={reported_empty}"
+                    )
+                if int(fp.get("unit_converted_count", 0)) > 0 and not body.get("unit_conversion_map"):
+                    errors.append(f"Column '{col}' converted units without recording unit_conversion_map")
+
+    rules_json = out_dir / "applied_rules.json"
+    if rules_json.exists():
+        try:
+            rj = json.loads(rules_json.read_text(encoding="utf-8"))
+            for conv in rj.get("unit_conversions", []) if isinstance(rj, dict) else []:
+                fac = conv.get("factor")
+                inv = conv.get("inverse_factor")
+                if not isinstance(fac, (int, float)) or not isinstance(inv, (int, float)) or abs(float(fac) * float(inv) - 1.0) > 1e-4:
+                    errors.append(f"applied_rules.json non-reversible factor/inverse_factor: {conv!r}")
+        except json.JSONDecodeError as exc:
+            errors.append(f"Invalid applied_rules.json: {exc}")
 
     # 5. Evidence grounding
     audit_data = json.loads(audit_json_path.read_text(encoding="utf-8")) if audit_json_path and audit_json_path.exists() else None

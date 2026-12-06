@@ -84,12 +84,44 @@ def norm_key(val: str) -> str:
     return re.sub(r"[\s_\-]+", "", repair_unicode(val).lower())
 
 
-def parse_numeric_with_inline_unit(raw_val: str) -> tuple[str, float | None, str]:
+def load_sentinel_rules(input_dir: Path, case_data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    rules: dict[str, dict[str, Any]] = {}
+    raw_rules = case_data.get("sentinel_and_unit_rules") or case_data.get("field_rules") or {}
+    if isinstance(raw_rules, dict):
+        for k, v in raw_rules.items():
+            if isinstance(v, dict):
+                rules[str(k)] = dict(v)
+    for fname in ("sentinel-and-unit-rules.json", "sentinel_rules.json"):
+        p = input_dir / fname
+        if p.exists():
+            try:
+                obj = json.loads(p.read_text(encoding="utf-8"))
+                fields = obj.get("fields", obj) if isinstance(obj, dict) else {}
+                if isinstance(fields, dict):
+                    for k, v in fields.items():
+                        if isinstance(v, dict):
+                            rules[str(k)] = {**rules.get(str(k), {}), **v}
+            except json.JSONDecodeError:
+                pass
+    return rules
+
+
+def parse_numeric_with_inline_unit(
+    raw_val: str,
+    field_rule: dict[str, Any] | None = None,
+) -> tuple[str, float | None, str]:
     s = repair_unicode(raw_val)
     low = s.lower()
-    if low in MISSING_TOKENS:
+    rule = field_rule or {}
+    fld_missing = {str(x).lower() for x in rule.get("missing_tokens", [])}
+    fld_lod = {str(x).lower() for x in rule.get("below_lod_tokens", [])}
+    preserve_neg = bool(rule.get("preserve_negative_sentinels", False))
+
+    if low in (MISSING_TOKENS - {"-999", "-999.0", "-9999", "-9999.0"}) or low in fld_missing:
         return "missing_unreported", None, ""
-    if low in BELOW_LOD_TOKENS or BELOW_LOD_RE.match(low):
+    if (not preserve_neg and not rule.get("missing_tokens")) and low in {"-999", "-999.0", "-9999", "-9999.0"}:
+        return "missing_unreported", None, ""
+    if low in BELOW_LOD_TOKENS or low in fld_lod or BELOW_LOD_RE.match(low):
         return "below_lod", None, ""
     # Check inline unit like "5000 ug/L" or "1,250.5 mg/L"
     m = re.match(r"^([+-]?[\d,]+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([a-zA-Zμ/]+)?$", s)
@@ -98,7 +130,11 @@ def parse_numeric_with_inline_unit(raw_val: str) -> tuple[str, float | None, str
         unit_str = (m.group(2) or "").strip()
         try:
             v = float(num_str)
-            if not math.isfinite(v) or v in NUMERIC_SENTINELS:
+            if not math.isfinite(v):
+                return "missing_unreported", None, ""
+            if (not preserve_neg and not rule.get("missing_tokens")) and v in NUMERIC_SENTINELS:
+                return "missing_unreported", None, ""
+            if fld_missing and str(int(v) if v.is_integer() else v) in fld_missing:
                 return "missing_unreported", None, ""
             if v == 0.0:
                 return "true_zero", 0.0, unit_str
@@ -170,6 +206,7 @@ def clean_table(
     dictionary: dict[str, Any],
     workorder: dict[str, Any],
     out_dir: Path,
+    sentinel_rules: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     headers: list[str] = tbl["headers"]
     raw_rows: list[dict[str, Any]] = tbl["rows"]
@@ -212,16 +249,17 @@ def clean_table(
 
     for h in headers:
         fspec = dictionary.get(h, {}) if isinstance(dictionary, dict) else {}
+        frule = (sentinel_rules or {}).get(h, {})
         ftype = str(fspec.get("type", "")).lower()
-        target_unit = str(fspec.get("target_unit") or fspec.get("unit") or "").strip()
-        src_unit_default = str(fspec.get("source_unit") or target_unit).strip()
-        qc_min = fspec.get("min")
-        qc_max = fspec.get("max")
+        target_unit = str(fspec.get("target_unit") or fspec.get("unit") or frule.get("target_unit") or "").strip()
+        src_unit_default = str(fspec.get("source_unit") or frule.get("source_unit") or target_unit).strip()
+        qc_min = fspec.get("min", frule.get("min"))
+        qc_max = fspec.get("max", frule.get("max"))
 
         # Auto-infer numeric if not specified in dictionary
         if not ftype:
             non_empty = [repair_unicode(str(r.get(h, "") or "")) for r in kept_rows if repair_unicode(str(r.get(h, "") or ""))]
-            num_hits = sum(1 for v in non_empty if parse_numeric_with_inline_unit(v)[0] in ("numeric", "true_zero"))
+            num_hits = sum(1 for v in non_empty if parse_numeric_with_inline_unit(v, frule)[0] in ("numeric", "true_zero"))
             if non_empty and num_hits >= 0.5 * len(non_empty):
                 ftype = "numeric"
             elif non_empty and sum(1 for v in non_empty if norm_date(v) is not None) >= 0.6 * len(non_empty):
@@ -232,6 +270,7 @@ def clean_table(
         stats = {
             "inferred_or_dict_type": ftype,
             "target_unit": target_unit or "unit_not_reported",
+            "sentinel_rule_source": "per_field_rule" if frule else "default_standard",
             "valid_count": 0,
             "missing_count": 0,
             "below_lod_count": 0,
@@ -247,7 +286,7 @@ def clean_table(
             rep_val = repair_unicode(raw_val)
 
             if ftype in ("numeric", "float", "int", "number"):
-                kind, num_v, inline_unit = parse_numeric_with_inline_unit(rep_val)
+                kind, num_v, inline_unit = parse_numeric_with_inline_unit(rep_val, frule)
                 if kind == "missing_unreported":
                     stats["missing_count"] += 1
                     cleaned_rows[r_idx][h] = ""
@@ -273,7 +312,13 @@ def clean_table(
                             stats["unit_converted_count"] += 1
                             if (used_unit, target_unit, factor) not in conv_seen:
                                 conv_seen.add((used_unit, target_unit, factor))
-                                unit_conversion_map.append({"column": h, "from_unit": used_unit, "to_unit": target_unit, "factor": factor})
+                                unit_conversion_map.append({
+                                    "column": h,
+                                    "from_unit": used_unit,
+                                    "to_unit": target_unit,
+                                    "factor": factor,
+                                    "inverse_factor": round(1.0 / factor, 12),
+                                })
                             change_log.append({"row": r_idx, "col": h, "raw": raw_val, "cleaned": str(final_v), "action": f"unit_convert_{used_unit}_to_{target_unit}"})
                     if (qc_min is not None and final_v < float(qc_min)) or (qc_max is not None and final_v > float(qc_max)):
                         stats["qc_out_of_bounds_count"] += 1
@@ -341,6 +386,7 @@ def main() -> int:
     ap.add_argument("--work-dir", required=False, type=Path)
     ap.add_argument("--out-dir", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--rules-out", required=False, type=Path)
     ap.add_argument("--md-out", required=False, type=Path)
     args = ap.parse_args()
 
@@ -348,14 +394,28 @@ def main() -> int:
     case_data = json.loads(case_path.read_text(encoding="utf-8")) if case_path.exists() else {}
     dictionary = case_data.get("data_dictionary", {}) or case_data.get("dictionary", {})
     workorder = case_data.get("cleaning_workorder", {}) or case_data.get("workorder", {})
+    sentinel_rules = load_sentinel_rules(args.input_dir, case_data)
 
     raw_tables = load_raw_tables(args.input_dir)
-    cleaned_reports = [clean_table(t, dictionary, workorder, args.out_dir) for t in raw_tables]
+    cleaned_reports = [clean_table(t, dictionary, workorder, args.out_dir, sentinel_rules=sentinel_rules) for t in raw_tables]
+
+    all_convs = [c for rep in cleaned_reports for c in rep.get("unit_conversion_map", [])]
+    applied_rules = {
+        "case_id": case_data.get("case_id", ""),
+        "canonical_pk_normalization": "lower().strip().replace(/[\\s_\\-]+/, '')",
+        "imputation_performed": False,
+        "per_field_sentinel_rules": sentinel_rules,
+        "unit_conversions": all_convs,
+    }
+    rules_path = args.rules_out or (args.out_dir / "applied_rules.json")
+    rules_path.parent.mkdir(parents=True, exist_ok=True)
+    rules_path.write_text(json.dumps(applied_rules, indent=2, ensure_ascii=False), encoding="utf-8")
 
     payload = {
         "case_id": case_data.get("case_id", ""),
         "output_contract": case_data.get("output_contract", {}),
         "imputation_performed": False,
+        "applied_rules_path": rules_path.name,
         "table_count": len(cleaned_reports),
         "tables": cleaned_reports,
     }

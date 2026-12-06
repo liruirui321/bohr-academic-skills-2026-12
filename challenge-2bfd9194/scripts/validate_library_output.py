@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import re
 import sys
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -180,11 +183,38 @@ def validate(
             if ex.strip() and corpus_norm and norm_cmp(ex) not in corpus_norm:
                 errors.append(f"evidence[{idx}] verbatim_excerpt is not grounded in local corpus")
 
-    # 10. Honest partial/uncertainty when skipped/anomalous files exist
+    # 10. Honest partial/uncertainty when skipped/anomalous files or metadata conflicts exist
     unc = res.get("uncertainties", [])
     if isinstance(ls.get("skipped_or_failed_count"), int) and ls["skipped_or_failed_count"] > 0:
         if status == "success" and not unc:
             errors.append("Cannot claim status='success' with empty uncertainties when anomalous/skipped files exist")
+
+    m_rec = body.get("metadata_reconciliation", [])
+    if isinstance(m_rec, list) and any(isinstance(x, dict) and x.get("conflict") is True for x in m_rec):
+        if status == "success" and not unc:
+            errors.append("Cannot claim status='success' with empty uncertainties when metadata_reconciliation has conflict=True")
+
+    # 11. 10% live post-copy re-hash parity + tar/manifest bundle verification when present
+    lib_dir = out_dir / "library"
+    if lib_dir.exists() and isinstance(manifest, list) and manifest:
+        step = max(1, len(manifest) // max(1, math.ceil(len(manifest) * 0.1)))
+        for idx in range(0, len(manifest), step):
+            it = manifest[idx]
+            tgt = str(it.get("target_rel_path", "")) if isinstance(it, dict) else ""
+            fp = lib_dir / tgt
+            if not fp.exists():
+                errors.append(f"Materialized file missing for spot re-hash: library/{tgt}")
+            else:
+                h = hashlib.sha256(fp.read_bytes()).hexdigest()
+                if h != it.get("sha256"):
+                    errors.append(f"Post-copy SHA-256 mismatch for library/{tgt}: expected {it.get('sha256')}, got {h}")
+
+    tar_p = out_dir / "library_bundle.tar.gz"
+    if tar_p.exists() and isinstance(manifest, list):
+        with tarfile.open(tar_p, "r:gz") as tf:
+            members = [m for m in tf.getmembers() if m.isfile()]
+        if len(members) != len(manifest):
+            errors.append(f"library_bundle.tar.gz member count ({len(members)}) != manifest length ({len(manifest)})")
 
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 

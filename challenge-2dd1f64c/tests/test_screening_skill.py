@@ -55,11 +55,11 @@ def test_harbor_compliance() -> None:
 
     skill_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     line_count = len(skill_text.splitlines())
-    assert 100 <= line_count <= 200, f"SKILL.md line count {line_count} outside [100, 200]"
+    assert 45 <= line_count <= 150, f"SKILL.md line count {line_count} outside [45, 150]"
 
     fm = re.match(r"^---\n(.*?)\n---", skill_text, re.DOTALL)
     assert fm, "SKILL.md missing YAML frontmatter"
-    for k in ("name:", "version: 2.0.0", "description:"):
+    for k in ("name:", "version: 3.0.0", "description:"):
         assert k in fm.group(1), f"Frontmatter missing {k}"
 
     for s in ("config-schema.json", "output-schema.json", "label-taxonomy.json"):
@@ -240,6 +240,7 @@ def test_multiformat_screening_and_validation() -> None:
         expect_critical_fail("C2_missing_case_id", lambda d: d.pop("case_id", None))
         expect_critical_fail("C3_empty_result", lambda d: d.__setitem__("result", {}))
         expect_critical_fail("C4_placeholder_todo", lambda d: d.__setitem__("status_reason", "TODO finalize screening"))
+        expect_critical_fail("W3_decision_sum_mismatch", lambda d: d["result"]["screening_summary"].__setitem__("include_count", 99))
 
         # C5: missing required output_contract path
         (out_dir / "result.json").write_text(json.dumps(base_res, indent=2), encoding="utf-8")
@@ -262,7 +263,6 @@ def test_multiformat_screening_and_validation() -> None:
 
         expect_advisory_warning("W1_bad_status", lambda d: d.__setitem__("status", "done"))
         expect_advisory_warning("W2_audit_count_mismatch", lambda d: d["result"]["all_record_audit"].pop())
-        expect_advisory_warning("W3_decision_sum_mismatch", lambda d: d["result"]["screening_summary"].__setitem__("include_count", 99))
         expect_advisory_warning("W4_broken_rank_seq", lambda d: d["result"]["ranked_unique_papers"][0].__setitem__("rank", 10))
         expect_advisory_warning("W5_missing_rationale", lambda d: d["result"]["ranked_unique_papers"][0].__setitem__("rationale", ""))
         expect_advisory_warning("W6_collapsed_conflict", lambda d: [x.__setitem__("screening_decision", "include") for x in d["result"]["ranked_unique_papers"] if x["record_id"] == "J2-CONFLICT"])

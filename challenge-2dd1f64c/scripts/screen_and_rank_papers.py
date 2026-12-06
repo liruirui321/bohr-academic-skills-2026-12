@@ -9,11 +9,13 @@ priority ranking engine for challenge-2dd1f64c (V2).
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import json
 import re
 import shutil
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -652,12 +654,21 @@ def extract_criteria(case_data: dict[str, Any], task_md_text: str) -> dict[str, 
         if re.search(r"exclude.*(?:narrative review|editorial|commentary)", task_md_text, re.I):
             exc_types = ["narrative review"]
 
+    conflict_details: list[str] = []
+    if year_min is not None and year_max is not None and year_min > year_max:
+        conflict_details.append(f"year_min ({year_min}) > year_max ({year_max})")
+    overlap = sorted(set(inc_terms) & set(exc_types))
+    if overlap:
+        conflict_details.append(f"include/exclude overlap: {overlap}")
+
     return {
         "include_terms": inc_terms,
         "title_terms": title_terms,
         "exclude_study_types": exc_types,
         "year_min": year_min,
         "year_max": year_max,
+        "criteria_conflict": bool(conflict_details),
+        "criteria_conflict_details": conflict_details,
     }
 
 
@@ -713,7 +724,13 @@ def discover_out_dir(explicit: str) -> Path:
     return Path("/app/output") if Path("/app").exists() else Path("./output")
 
 
-def load_records_from_file(p: Path, rel: str, start_idx: int) -> list[dict[str, Any]]:
+def load_records_from_file(
+    p: Path,
+    rel: str,
+    start_idx: int,
+    pdf_deadline: float | None = None,
+    timed_out_pdfs: list[str] | None = None,
+) -> list[dict[str, Any]]:
     suf = p.suffix.lower()
     raw_items: list[tuple[dict[str, Any], str]] = []
 
@@ -785,7 +802,12 @@ def load_records_from_file(p: Path, rel: str, start_idx: int) -> list[dict[str, 
         except OSError:
             pass
     elif suf == ".pdf":
-        txt = extract_pdf_text(p)
+        if pdf_deadline is not None and time.monotonic() > pdf_deadline:
+            txt = ""
+            if timed_out_pdfs is not None:
+                timed_out_pdfs.append(rel)
+        else:
+            txt = extract_pdf_text(p)
         meta = parse_pdf_metadata_from_text(p, txt)
         raw_items.append((meta, rel))
 
@@ -834,6 +856,8 @@ def analyze_directory(
                     )
 
     if input_dir is not None and input_dir.exists():
+        pdf_deadline = time.monotonic() + 500.0
+        timed_out_pdfs: list[str] = []
         scanner = sorted(input_dir.iterdir()) if shallow_only else sorted(input_dir.rglob("*"))
         for p in scanner:
             if not p.is_file():
@@ -843,8 +867,10 @@ def analyze_directory(
             if p.name.lower() in ("case.json", "task.md"):
                 continue
             rel = p.relative_to(input_dir).as_posix()
-            recs = load_records_from_file(p, rel, len(raw_records) + 1)
+            recs = load_records_from_file(p, rel, len(raw_records) + 1, pdf_deadline=pdf_deadline, timed_out_pdfs=timed_out_pdfs)
             raw_records.extend(recs)
+    else:
+        timed_out_pdfs = []
 
     # Cluster duplicates & preprint-vs-published pairs
     clusters: list[dict[str, Any]] = []
@@ -909,6 +935,19 @@ def analyze_directory(
     conflicting_opinions: list[dict[str, Any]] = []
     uncertainties: list[dict[str, Any]] = []
     ranked: list[dict[str, Any]] = []
+
+    if timed_out_pdfs:
+        uncertainties.append({
+            "issue_type": "pdf_time_budget_exceeded",
+            "description": f"500s PDF parsing budget exceeded before reading: {timed_out_pdfs[:10]}",
+            "manual_review_target": "input_dir",
+        })
+    if crit.get("criteria_conflict"):
+        uncertainties.append({
+            "issue_type": "criteria_conflict",
+            "description": "; ".join(crit.get("criteria_conflict_details", [])),
+            "manual_review_target": "case.json:screening_criteria",
+        })
 
     if not raw_records:
         uncertainties.append({
@@ -1006,6 +1045,18 @@ def analyze_directory(
             if out_of_window:
                 reasons.append(f"year={p['year']} outside [{year_min},{year_max}]")
             rationale = "Excluded: " + "; ".join(reasons) + (f" (title_only_bait_risk={bait_risk})." if bait_risk != "none" else ".")
+        elif p["year"] is None and (year_min is not None or year_max is not None) and comp >= 0.35:
+            decision = "maybe"
+            rel_tier = "uncertain_insufficient_info"
+            role = "background"
+            conf = "low"
+            escalate = True
+            rationale = f"Publication year missing under active window [{year_min},{year_max}]; escalated to maybe (score={comp})."
+            uncertainties.append({
+                "issue_type": "missing_year",
+                "description": f"{p['canonical_key']} lacks publication year under active window [{year_min},{year_max}].",
+                "manual_review_target": f"canonical:{p['canonical_key']}",
+            })
         elif comp >= 0.65 and method_score >= 0.50:
             decision = "include"
             rel_tier = "directly_relevant"
@@ -1079,6 +1130,15 @@ def analyze_directory(
     for idx, item in enumerate(ranked, 1):
         item["rank"] = idx
 
+    tie_counts = Counter((x["screening_decision"], x["composite_score"], x["method_evidence_score"]) for x in ranked)
+    n_tied_scores = max((c for c in tie_counts.values() if c > 1), default=0)
+    if n_tied_scores > 5:
+        uncertainties.append({
+            "issue_type": "excessive_score_ties",
+            "description": f"{n_tied_scores} papers share an identical score tuple; tie resolution relied on fallback keys.",
+            "manual_review_target": "ranked_unique_papers",
+        })
+
     summary = {
         "raw_candidate_count": len(raw_records),
         "unique_paper_count": len(ranked),
@@ -1086,6 +1146,7 @@ def analyze_directory(
         "include_count": sum(1 for x in ranked if x["screening_decision"] == "include"),
         "maybe_count": sum(1 for x in ranked if x["screening_decision"] == "maybe"),
         "exclude_count": sum(1 for x in ranked if x["screening_decision"] == "exclude"),
+        "n_tied_scores": n_tied_scores,
     }
 
     return {
