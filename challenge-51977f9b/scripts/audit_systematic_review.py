@@ -27,6 +27,25 @@ DOI_RE = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.I)
 NON_ALNUM_RE = re.compile(r"[^a-z0-9\u4e00-\u9fff\s]+")
 WS_RE = re.compile(r"\s+")
 QUANT_RE = re.compile(r"([+-]?\d+(?:\.\d+)?\s*(?:%|g/dl|mg/dl|ug/l|s/cm|mah/g|days?|weeks?|months?|mmhg|mv|ms|kg|mg|nm|um|auc|roc-auc|rmse))", re.I)
+CI_RE = re.compile(r"((?:95%|90%|99%)\s*CI[:\s]*[\[(]?\s*[+-]?\d+(?:\.\d+)?\s*[-–to,]+\s*[+-]?\d+(?:\.\d+)?\s*[\])]?)", re.I)
+PVAL_RE = re.compile(r"\b(p\s*[<=>≤≥]\s*0?\.\d+(?:e-?\d+)?)\b", re.I)
+I2_RE = re.compile(r"\bI\s*(?:\^?2|²)\s*[=:]\s*(\d+(?:\.\d+)?\s*%)", re.I)
+SEC_MISSING_RE = re.compile(
+    r"(?:secondary\s+(?:metric|endpoint|outcome)s?\s*(?::\s*)?([a-z0-9\s_-]{0,40}?)\s*(?:was\s+|were\s+)?not\s+(?:measured\s+or\s+)?reported|"
+    r"([a-z0-9][a-z0-9\s_-]{1,35}?)\s+(?:was|were)\s+not\s+(?:measured\s+or\s+)?reported)",
+    re.I,
+)
+ROB_METHOD_STOPWORDS = (
+    "allocation concealment",
+    "randomization",
+    "randomisation",
+    "blinding",
+    "masking",
+    "sequence generation",
+    "confidence interval",
+    "p value",
+    "p-value",
+)
 
 
 def norm_doi(val: Any) -> str:
@@ -218,6 +237,33 @@ def _extract_quant(raw: dict[str, Any], abstract: str) -> str:
     return ""
 
 
+def _extract_stat_details(quant: str, abstract: str) -> dict[str, Any]:
+    blob = f"{quant} ; {abstract}".strip()
+    ci_m = CI_RE.search(blob)
+    p_m = PVAL_RE.search(blob)
+    i2_m = I2_RE.search(blob)
+    ci_explicit_missing = bool(re.search(r"(?:confidence\s+interval|95%\s*ci)\s+(?:was\s+|is\s+)?(?:omitted|not\s+reported|unreported)", blob, re.I))
+    sec_missing: list[str] = []
+    for m in SEC_MISSING_RE.finditer(blob):
+        raw_g1 = (m.group(1) or "").strip(" .;:,")
+        raw_g2 = (m.group(2) or "").strip(" .;:,")
+        item = raw_g1 if m.group(1) is not None else raw_g2
+        if not item and m.group(1) is not None:
+            item = "secondary_endpoint"
+        low_item = item.lower()
+        if not item or any(sw in low_item for sw in ROB_METHOD_STOPWORDS):
+            continue
+        if item not in sec_missing:
+            sec_missing.append(item)
+    return {
+        "confidence_interval": ci_m.group(1).strip() if ci_m else "not_reported",
+        "ci_explicit_missing": ci_explicit_missing,
+        "p_value": p_m.group(1).strip() if p_m else "not_reported",
+        "i2_reported": i2_m.group(1).strip() if i2_m else "not_reported",
+        "secondary_outcomes_missing": sec_missing,
+    }
+
+
 def normalize_record(raw: dict[str, Any], idx: int, source_file: str) -> dict[str, Any]:
     rid = str(raw.get("record_id") or raw.get("study_id") or raw.get("id") or raw.get("ref_id") or f"REC-{idx:03d}")
     title = raw.get("title") or raw.get("paper_title") or ""
@@ -242,6 +288,7 @@ def normalize_record(raw: dict[str, Any], idx: int, source_file: str) -> dict[st
     study_design = _infer_design(raw, abstract)
     sample_size = parse_int_sample(raw.get("sample_size") or raw.get("n"), f"{abstract} {raw.get('quantitative_result', '')}")
     quant = _extract_quant(raw, abstract)
+    stat_details = _extract_stat_details(quant, abstract)
     direction = _infer_direction(raw, quant, abstract)
     qual_theme = str(raw.get("qualitative_theme") or "").strip()
     if not qual_theme and abstract:
@@ -259,6 +306,11 @@ def normalize_record(raw: dict[str, Any], idx: int, source_file: str) -> dict[st
         "sample_size": sample_size,
         "abstract": abstract,
         "quantitative_result": quant,
+        "confidence_interval": stat_details["confidence_interval"],
+        "ci_explicit_missing": stat_details["ci_explicit_missing"],
+        "p_value": stat_details["p_value"],
+        "i2_reported": stat_details["i2_reported"],
+        "secondary_outcomes_missing": stat_details["secondary_outcomes_missing"],
         "outcome_direction": direction,
         "qualitative_theme": qual_theme,
         "source_file": source_file,
@@ -338,47 +390,100 @@ def _calibrate_quality_appraisal(rec: dict[str, Any]) -> dict[str, Any]:
     n = rec["sample_size"]
     has_quant = bool(rec["quantitative_result"])
     has_abs = bool(rec["abstract"])
+    sec_missing = rec.get("secondary_outcomes_missing") or []
+    txt = f"{rec.get('title', '')} {rec.get('abstract', '')} {rec.get('quantitative_result', '')}".lower()
     loc = f"{rec['source_file']}#{rec['record_id']}"
 
     limitations: list[str] = []
+    rec_ci_missing = rec.get("ci_explicit_missing") or (rec.get("confidence_interval") == "not_reported" and has_quant)
     if design in ("rct", "randomized"):
-        sel_r = "low_risk"
-        conf_r = "low_risk"
+        framework = "RoB 2"
+        has_rand_ev = any(k in txt for k in ("randomized", "randomised", "factorial", "double-blind", "multicenter"))
+        alloc_unreported = bool(re.search(r"(?:allocation\s+concealment|randomization\s+sequence|sequence\s+generation)\s+(?:was\s+|is\s+)?(?:not\s+reported|unreported|omitted|unclear|absent)", txt))
+        alloc_reported = bool(re.search(r"(?:allocation\s+concealment|concealed\s+allocation|central\s+random|computer[- ]generated|opaque\s+envelope)", txt)) and not alloc_unreported
+        has_ctrl_ev = any(k in txt for k in ("control", "placebo", "double-blind", "factorial", "baseline"))
+        if alloc_unreported:
+            sel_r = "unclear"
+            sel_rat = "Allocation concealment explicitly reported as unreported in local snippet."
+        elif has_rand_ev and alloc_reported and (n is None or n >= 15):
+            sel_r = "low_risk"
+            sel_rat = "Randomization and allocation concealment explicitly reported in source text."
+        elif has_rand_ev:
+            sel_r = "unclear"
+            sel_rat = "Randomization stated, but allocation concealment / sequence generation details unreported in local snippet."
+        else:
+            sel_r = "unclear"
+            sel_rat = "Randomization sequence/allocation concealment details unreported in local snippet."
+        conf_r = "low_risk" if has_ctrl_ev else "unclear"
+        conf_rat = "Concurrent control/blinding protocol described." if conf_r == "low_risk" else "Blinding or baseline comparability not explicitly detailed in local snippet."
         base_grade = "high"
-        overall = "high"
+        overall = "high" if sel_r == "low_risk" else "moderate"
     elif design in ("benchmark", "cohort"):
-        sel_r = "low_risk" if (n is None or n >= 30) else "moderate_concern"
-        conf_r = "moderate_concern" if design == "cohort" else "low_risk"
+        framework = "Benchmark_Protocol_Audit" if design == "benchmark" else "ROBINS-I / NOS"
+        has_ctrl_ev = any(k in txt for k in ("controlled", "pristine", "well-tuned", "prospective", "multi-batch"))
+        sel_r = "low_risk" if (has_ctrl_ev and n is not None and n >= 30) else ("moderate_concern" if n is not None else "unclear")
+        sel_rat = f"Cohort/benchmark selection with n={n}." if n is not None else "Sample selection size not explicitly stated."
+        conf_r = "low_risk" if (design == "benchmark" and has_ctrl_ev) else "moderate_concern"
+        conf_rat = "Controlled comparator benchmark protocol reported." if conf_r == "low_risk" else "Non-randomized design remains vulnerable to residual confounding."
         base_grade = "moderate_high"
         overall = "moderate"
     elif design == "observational":
+        framework = "ROBINS-I / NOS"
         sel_r = "moderate_concern"
+        sel_rat = "Observational inclusion lacks randomized participant/sample allocation."
         conf_r = "high_risk"
+        conf_rat = "Uncontrolled observational design cannot rule out confounding."
         base_grade = "low_moderate"
         overall = "moderate"
         limitations.append("Observational design lacks randomized control against confounding.")
     elif design in ("case_series", "case_report"):
+        framework = "Case_Series_Checklist"
         sel_r = "high_risk"
+        sel_rat = "Uncontrolled case series / convenience sample."
         conf_r = "high_risk"
+        conf_rat = "No concurrent control arm or baseline hyperparameter tuning."
         base_grade = "low"
         overall = "low"
         limitations.append("Case series lacks concurrent control arm and baseline tuning.")
     else:
-        sel_r = "moderate_concern"
-        conf_r = "moderate_concern"
+        framework = "Study_Design_Appraisal"
+        sel_r = "unclear"
+        sel_rat = "Sampling/selection protocol not specified in local record."
+        conf_r = "unclear"
+        conf_rat = "Confounding control not specified in local record."
         base_grade = "moderate"
         overall = "moderate"
 
     if n is not None and n < 15:
         sel_r = "high_risk"
+        sel_rat = f"Very small sample size (n={n}) introduces high sampling variance."
         base_grade = "low"
         overall = "low"
         limitations.append(f"Small sample size (n={n}) limits statistical precision.")
     elif n is None:
         limitations.append("Sample size not explicitly reported in local record.")
 
-    meas_r = "low_risk" if has_quant else "moderate_concern"
-    rep_r = "low_risk" if (has_quant and has_abs) else ("moderate_concern" if has_abs else "unclear")
+    meas_r = "low_risk" if has_quant else ("moderate_concern" if has_abs else "unclear")
+    meas_rat = "Quantitative endpoint extracted from source record." if has_quant else "No comparable quantitative outcome metric extracted."
+    if sec_missing or rec.get("ci_explicit_missing"):
+        rep_r = "moderate_concern"
+        missing_parts = list(sec_missing)
+        if rec.get("ci_explicit_missing") and "confidence_interval" not in missing_parts:
+            missing_parts.append("confidence_interval")
+        rep_rat = f"Primary outcome reported; missing metric/interval details: {', '.join(missing_parts)}."
+        if sec_missing:
+            limitations.append(f"Secondary outcome(s) not reported: {', '.join(sec_missing)}.")
+        if rec.get("ci_explicit_missing"):
+            limitations.append("Confidence interval omitted/not reported for quantitative result.")
+    elif has_quant and has_abs and n is not None:
+        rep_r = "low_risk"
+        rep_rat = "Abstract, sample size, and primary quantitative outcome all reported."
+    elif has_abs:
+        rep_r = "moderate_concern"
+        rep_rat = "Partial reporting: abstract present but quantitative metric or sample size incomplete."
+    else:
+        rep_r = "unclear"
+        rep_rat = "Insufficient reporting text in local record."
     if not has_quant:
         limitations.append("No comparable quantitative outcome metric extracted.")
 
@@ -390,11 +495,12 @@ def _calibrate_quality_appraisal(rec: dict[str, Any]) -> dict[str, Any]:
         "low": "Low weight due to high risk of bias / small sample; cannot override higher-grade evidence.",
     }
     return {
+        "rob_framework": framework,
         "dimensions": [
-            {"dimension": "selection_and_sampling", "rating": sel_r, "evidence_locator": loc},
-            {"dimension": "measurement_and_protocol_rigor", "rating": meas_r, "evidence_locator": loc},
-            {"dimension": "confounding_or_baseline_control", "rating": conf_r, "evidence_locator": loc},
-            {"dimension": "reporting_and_data_completeness", "rating": rep_r, "evidence_locator": loc},
+            {"dimension": "selection_and_sampling", "rating": sel_r, "evidence_locator": loc, "framework": framework, "rationale": sel_rat},
+            {"dimension": "measurement_and_protocol_rigor", "rating": meas_r, "evidence_locator": loc, "framework": framework, "rationale": meas_rat},
+            {"dimension": "confounding_or_baseline_control", "rating": conf_r, "evidence_locator": loc, "framework": framework, "rationale": conf_rat},
+            {"dimension": "reporting_and_data_completeness", "rating": rep_r, "evidence_locator": loc, "framework": framework, "rationale": rep_rat},
         ],
         "overall_quality": overall,
         "evidence_grade": base_grade,
@@ -454,6 +560,111 @@ def _build_question_and_queries(case_data: dict[str, Any], task_text: str) -> tu
             ],
         }
     return pico, strat, ie_criteria
+
+
+def quant_rows_exist(matrix: list[dict[str, Any]]) -> bool:
+    return any(bool(r.get("quantitative_result")) for r in matrix)
+
+
+def _assess_grade_certainty(
+    included_studies: list[dict[str, Any]],
+    synthesis_matrix: list[dict[str, Any]],
+    conflicting_evidence: list[dict[str, Any]],
+    missing_quant: list[dict[str, Any]],
+    sec_missing_rows: list[dict[str, Any]],
+    unavailable_ft: list[str],
+    ocr_pdfs: list[str],
+    sample_sizes: list[int],
+    reported_i2: list[str] | None = None,
+) -> dict[str, Any]:
+    levels = ["Very Low", "Low", "Moderate", "High"]
+    designs = {str(s.get("study_design", "")).lower() for s in included_studies}
+    if not included_studies:
+        return {
+            "starting_certainty": "Very Low",
+            "downgrade_domains": {},
+            "upgrade_considerations": {},
+            "final_certainty": "Very Low",
+            "rationale": "No included studies available for GRADE certainty assessment.",
+        }
+    if designs & {"rct", "randomized"}:
+        start_idx = 3
+    elif designs & {"benchmark", "cohort"}:
+        start_idx = 2
+    elif designs & {"observational", "case_series", "case_report", "empirical_study"}:
+        start_idx = 1
+    else:
+        start_idx = 1
+
+    downgrades = 0
+    high_rob_cnt = sum(
+        1 for s in included_studies
+        if any(d.get("rating") == "high_risk" for d in s.get("quality_appraisal", {}).get("dimensions", []))
+    )
+    unclear_rct = any(
+        str(s.get("study_design", "")).lower() in ("rct", "randomized")
+        and any(d.get("rating") == "unclear" for d in s.get("quality_appraisal", {}).get("dimensions", [])[:3])
+        for s in included_studies
+    )
+    if high_rob_cnt >= max(1, len(included_studies) // 2 + 1) and start_idx <= 1:
+        rob_status = "very_serious (-2)"
+        downgrades += 2
+    elif high_rob_cnt > 0 or unclear_rct:
+        rob_status = "serious (-1)"
+        downgrades += 1
+    else:
+        rob_status = "no_serious_limitation (0)"
+
+    max_i2 = 0.0
+    for i2_tok in (reported_i2 or []):
+        m_i2 = re.search(r"(\d+(?:\.\d+)?)", str(i2_tok))
+        if m_i2:
+            max_i2 = max(max_i2, float(m_i2.group(1)))
+    if conflicting_evidence or max_i2 >= 50.0:
+        incons_status = f"serious (-1; I2={max_i2:g}%)" if max_i2 >= 50.0 and not conflicting_evidence else "serious (-1)"
+        downgrades += 1
+    else:
+        incons_status = "no_serious_inconsistency (0)"
+
+    if missing_quant or sec_missing_rows:
+        indir_status = "serious (-1)"
+        downgrades += 1
+    else:
+        indir_status = "no_serious_indirectness (0)"
+
+    if not sample_sizes or sum(sample_sizes) < 100 or any(n < 15 for n in sample_sizes):
+        imprec_status = "serious (-1)"
+        downgrades += 1
+    else:
+        imprec_status = "no_serious_imprecision (0)"
+
+    if unavailable_ft or ocr_pdfs:
+        pub_status = "strongly_suspected (-1)"
+        downgrades += 1
+    else:
+        pub_status = "undetected_in_local_corpus (0)"
+
+    final_idx = max(0, start_idx - downgrades)
+    return {
+        "starting_certainty": levels[start_idx],
+        "downgrade_domains": {
+            "risk_of_bias": rob_status,
+            "inconsistency": incons_status,
+            "indirectness": indir_status,
+            "imprecision": imprec_status,
+            "publication_bias": pub_status,
+        },
+        "upgrade_considerations": {
+            "large_magnitude": "not_applied",
+            "dose_response_gradient": "not_applied",
+            "plausible_residual_confounding": "not_applied",
+        },
+        "final_certainty": levels[final_idx],
+        "rationale": (
+            f"Started at {levels[start_idx]} based on strongest included design ({', '.join(sorted(designs))}); "
+            f"applied {downgrades} total GRADE downgrade step(s) across RoB/inconsistency/indirectness/imprecision/retrieval gaps."
+        ),
+    }
 
 
 def audit_input(input_dir: Path) -> dict[str, Any]:
@@ -561,8 +772,12 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
                 "study_design": rec["study_design"],
                 "sample_size": rec["sample_size"],
                 "quantitative_result": rec["quantitative_result"] or None,
+                "confidence_interval": rec["confidence_interval"],
+                "p_value": rec["p_value"],
+                "secondary_outcomes_missing": rec["secondary_outcomes_missing"],
                 "outcome_direction": rec["outcome_direction"],
                 "qualitative_theme": rec["qualitative_theme"],
+                "rob_framework": qa["rob_framework"],
                 "evidence_grade": qa["evidence_grade"],
             })
 
@@ -572,10 +787,64 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
     fulltext_assessed = screened_ta - excluded_ta
     included_cnt = fulltext_assessed - excluded_ft
 
-    # Contradiction & heterogeneity detection
+    # PRISMA 2020 retrieval & clause-level reconciliation audit
+    excl_ta_reasons: dict[str, int] = {}
+    excl_ft_reasons: dict[str, int] = {}
+    for ex in excluded_records:
+        cid = ex["violated_clause_id"]
+        if ex["decision_stage"] == "title_abstract":
+            excl_ta_reasons[cid] = excl_ta_reasons.get(cid, 0) + 1
+        else:
+            excl_ft_reasons[cid] = excl_ft_reasons.get(cid, 0) + 1
+    not_retrieved_cnt = excl_ft_reasons.get("E_UNAVAILABLE_FULLTEXT", 0)
+    sought_retrieval = screened_ta - excluded_ta
+    assessed_eligible = sought_retrieval - not_retrieved_cnt
+    source_discrepancies: list[str] = []
+    pre_flow = case_data.get("screening_flow")
+    if isinstance(pre_flow, dict):
+        if pre_flow.get("identified_raw") is not None and pre_flow.get("identified_raw") != identified_raw:
+            source_discrepancies.append(f"Input screening_flow.identified_raw={pre_flow.get('identified_raw')} differs from observed {identified_raw}.")
+        pf_id = pre_flow.get("identified_raw")
+        pf_dup = pre_flow.get("duplicates_removed")
+        pf_scr = pre_flow.get("screened_title_abstract")
+        pf_eta = pre_flow.get("excluded_title_abstract")
+        pf_sought = pre_flow.get("reports_sought_for_retrieval") if pre_flow.get("reports_sought_for_retrieval") is not None else pre_flow.get("fulltext_assessed")
+        pf_eft = pre_flow.get("excluded_fulltext")
+        pf_inc = pre_flow.get("included_count")
+        if isinstance(pf_id, int) and isinstance(pf_dup, int) and isinstance(pf_scr, int) and (pf_id - pf_dup != pf_scr):
+            source_discrepancies.append(f"Input screening_flow internal mismatch: identified({pf_id}) - duplicates({pf_dup}) != screened({pf_scr}).")
+        if isinstance(pf_scr, int) and isinstance(pf_eta, int) and isinstance(pf_sought, int) and (pf_scr - pf_eta != pf_sought):
+            source_discrepancies.append(f"Input screening_flow internal mismatch: screened({pf_scr}) - excluded_ta({pf_eta}) != sought_or_assessed({pf_sought}).")
+        if isinstance(pf_sought, int) and isinstance(pf_eft, int) and isinstance(pf_inc, int) and (pf_sought - pf_eft != pf_inc):
+            source_discrepancies.append(f"Input screening_flow internal mismatch: assessed({pf_sought}) - excluded_ft({pf_eft}) != included({pf_inc}).")
+    prisma_audit = {
+        "reports_sought_for_retrieval": sought_retrieval,
+        "reports_not_retrieved": not_retrieved_cnt,
+        "reports_assessed_for_eligibility": assessed_eligible,
+        "excluded_title_abstract_by_reason": excl_ta_reasons,
+        "excluded_fulltext_by_reason": excl_ft_reasons,
+        "arithmetic_checks": {
+            "dedup_balance": screened_ta == identified_raw - dup_cnt,
+            "ta_balance": fulltext_assessed == screened_ta - excluded_ta,
+            "ft_balance": included_cnt == fulltext_assessed - excluded_ft,
+            "prisma_2020_retrieval_balance": assessed_eligible == sought_retrieval - not_retrieved_cnt,
+            "all_reconciled": (
+                screened_ta == identified_raw - dup_cnt
+                and fulltext_assessed == screened_ta - excluded_ta
+                and included_cnt == fulltext_assessed - excluded_ft
+                and assessed_eligible == sought_retrieval - not_retrieved_cnt
+                and len(excluded_records) == excluded_ta + excluded_ft
+                and len(included_studies) == included_cnt
+            ),
+        },
+        "source_discrepancies": source_discrepancies,
+    }
+
+    # Contradiction, sensitivity stratification & heterogeneity detection
     pos_rows = [r for r in synthesis_matrix if r["outcome_direction"] == "positive"]
     neg_rows = [r for r in synthesis_matrix if r["outcome_direction"] in ("negative", "neutral")]
     missing_quant = [r for r in synthesis_matrix if not r["quantitative_result"]]
+    sec_missing_rows = [r for r in synthesis_matrix if r.get("secondary_outcomes_missing")]
     conflicting_evidence: list[dict[str, Any]] = []
     if pos_rows and neg_rows:
         pos_desc = ", ".join(f"{r['record_id']} ({r['study_design']}, n={r['sample_size']}, {r['quantitative_result']})" for r in pos_rows)
@@ -591,6 +860,30 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
 
     designs = sorted({r["study_design"] for r in synthesis_matrix})
     sample_sizes = [r["sample_size"] for r in synthesis_matrix if isinstance(r["sample_size"], int)]
+    reported_i2 = [r["i2_reported"] for r in unique_records if r.get("final_decision") == "include" and r.get("i2_reported") != "not_reported"]
+
+    def _subset_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        ns = [x["sample_size"] for x in rows if isinstance(x["sample_size"], int)]
+        return {
+            "count": len(rows),
+            "record_ids": [x["record_id"] for x in rows],
+            "total_n": sum(ns) if ns else 0,
+            "positive": sum(1 for x in rows if x["outcome_direction"] == "positive"),
+            "negative_or_neutral": sum(1 for x in rows if x["outcome_direction"] in ("negative", "neutral")),
+        }
+
+    high_tier_rows = [r for r in synthesis_matrix if r["study_design"].lower() in ("rct", "randomized", "benchmark", "cohort")]
+    low_tier_rows = [r for r in synthesis_matrix if r not in high_tier_rows]
+    drivers: list[str] = []
+    if len(designs) > 1:
+        drivers.append(f"design_mix:{','.join(designs)}")
+    if sample_sizes and max(sample_sizes) >= 2 * max(1, min(sample_sizes)):
+        drivers.append(f"sample_size_span:{min(sample_sizes)}..{max(sample_sizes)}")
+    if conflicting_evidence:
+        drivers.append("directional_conflict_across_designs_or_regimes")
+    if sec_missing_rows:
+        drivers.append("incomplete_secondary_outcome_reporting")
+
     heterogeneity_summary = {
         "study_designs": designs,
         "sample_size_range": [min(sample_sizes), max(sample_sizes)] if sample_sizes else [],
@@ -599,7 +892,30 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
             "negative_or_neutral": len(neg_rows),
             "not_reported": len(missing_quant),
         },
+        "statistical_heterogeneity": {
+            "I2": reported_i2[0] if reported_i2 else "not_reported_in_local_corpus",
+            "p_het": "not_reported_in_local_corpus",
+            "pooling_appropriate": False if (conflicting_evidence or not quant_rows_exist(synthesis_matrix)) else "narrative_triangulation_only",
+        },
+        "methodological_and_clinical_drivers": drivers,
+        "sensitivity_stratification": {
+            "rct_benchmark_cohort": _subset_summary(high_tier_rows),
+            "observational_case_series": _subset_summary(low_tier_rows),
+        },
     }
+
+    # Structured 5-domain GRADE certainty of evidence
+    grade_assessment = _assess_grade_certainty(
+        included_studies=included_studies,
+        synthesis_matrix=synthesis_matrix,
+        conflicting_evidence=conflicting_evidence,
+        missing_quant=missing_quant,
+        sec_missing_rows=sec_missing_rows,
+        unavailable_ft=unavailable_ft,
+        ocr_pdfs=[p["path"] for p in pdf_previews if p.get("needs_ocr")],
+        sample_sizes=sample_sizes,
+        reported_i2=reported_i2,
+    )
 
     # Build grounded synthesis_claims, research_gaps, evidence, and uncertainties
     synthesis_claims: list[dict[str, Any]] = []
@@ -622,7 +938,10 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
         synthesis_claims.append({
             "claim_id": f"CLM-{len(synthesis_claims) + 1}",
             "claim_type": "bounded_inference",
-            "statement": "Observed effects exhibit directional heterogeneity across study designs and operating conditions; high-grade designs carry primary synthesis weight.",
+            "statement": (
+                f"Observed effects exhibit directional heterogeneity (GRADE certainty: {grade_assessment['final_certainty']}); "
+                "high-grade designs carry primary synthesis weight."
+            ),
             "supporting_record_ids": [r["record_id"] for r in quant_rows] or [s["record_id"] for s in included_studies],
         })
     if missing_quant:
@@ -631,6 +950,14 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
             "claim_type": "cannot_determine",
             "statement": f"Comparable quantitative effect size cannot be determined for {', '.join(r['record_id'] for r in missing_quant)} due to missing quantitative outcome metrics.",
             "supporting_record_ids": [r["record_id"] for r in missing_quant],
+        })
+    if sec_missing_rows:
+        sec_desc = "; ".join(f"{r['record_id']} missing {', '.join(r['secondary_outcomes_missing'])}" for r in sec_missing_rows)
+        synthesis_claims.append({
+            "claim_id": f"CLM-{len(synthesis_claims) + 1}",
+            "claim_type": "cannot_determine",
+            "statement": f"Secondary outcome effect cannot be determined where unreported ({sec_desc}).",
+            "supporting_record_ids": [r["record_id"] for r in sec_missing_rows],
         })
     if not synthesis_claims and included_studies:
         synthesis_claims.append({
@@ -645,6 +972,9 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
         research_gaps.append(f"Full text unavailable locally for: {', '.join(unavailable_ft)}.")
     if missing_quant:
         research_gaps.append(f"Missing comparable quantitative outcome metrics in: {', '.join(r['record_id'] for r in missing_quant)}.")
+    if sec_missing_rows:
+        for r in sec_missing_rows:
+            research_gaps.append(f"Secondary outcome(s) not reported in {r['record_id']}: {', '.join(r['secondary_outcomes_missing'])}.")
     ocr_pdfs = [p["path"] for p in pdf_previews if p.get("needs_ocr")]
     if ocr_pdfs:
         research_gaps.append(f"Scanned PDFs lacking extractable text layer require OCR: {', '.join(ocr_pdfs)}.")
@@ -658,6 +988,16 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
         uncertainties.append({"issue_type": "missing_metadata", "description": f"PDF(s) without text layer need OCR: {', '.join(ocr_pdfs)}."})
     if missing_quant:
         uncertainties.append({"issue_type": "missing_metadata", "description": f"Quantitative outcome missing for {', '.join(r['record_id'] for r in missing_quant)}."})
+    if sec_missing_rows:
+        uncertainties.append({
+            "issue_type": "missing_metadata",
+            "description": "Secondary outcome(s) unreported in: " + ", ".join(r["record_id"] for r in sec_missing_rows) + ".",
+        })
+    if source_discrepancies:
+        uncertainties.append({
+            "issue_type": "prisma_flow_discrepancy",
+            "description": "; ".join(source_discrepancies),
+        })
 
     evidence: list[dict[str, Any]] = []
     for idx_s, s in enumerate(included_studies[:6], 1):
@@ -673,11 +1013,11 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
     if identified_raw == 0:
         status = "cannot_determine"
         status_reason = "No bibliographic records found in local input corpus."
-    elif unavailable_ft or ocr_pdfs or missing_quant:
+    elif unavailable_ft or ocr_pdfs or missing_quant or source_discrepancies:
         status = "partial"
         status_reason = (
             f"Screened {screened_ta} unique records ({included_cnt} included, {len(excluded_records)} excluded); "
-            f"flagged bounded gaps (unavailable_fulltext={len(unavailable_ft)}, ocr_needed={len(ocr_pdfs)}, missing_quant={len(missing_quant)})."
+            f"flagged bounded gaps (unavailable_fulltext={len(unavailable_ft)}, ocr_needed={len(ocr_pdfs)}, missing_quant={len(missing_quant)}, prisma_discrepancies={len(source_discrepancies)})."
         )
     else:
         status = "success"
@@ -714,10 +1054,12 @@ def audit_input(input_dir: Path) -> dict[str, Any]:
             "search_strategy": strat,
             "ie_criteria": ie_criteria,
             "screening_flow": flow_obj,
+            "prisma_audit": prisma_audit,
             "excluded_records": excluded_records,
             "included_studies": included_studies,
             "synthesis_matrix": synthesis_matrix,
             "heterogeneity_summary": heterogeneity_summary,
+            "grade_assessment": grade_assessment,
             "synthesis_claims": synthesis_claims,
             "conflicting_evidence": conflicting_evidence,
             "research_gaps": research_gaps,
@@ -747,6 +1089,10 @@ def render_markdown(audit: dict[str, Any]) -> str:
         lines.append("\n## Conflicting Evidence")
         for c in res["conflicting_evidence"]:
             lines.append(f"- **{c['conflict_id']}**: {c['description']}")
+    if res.get("grade_assessment"):
+        ga = res["grade_assessment"]
+        lines.append(f"\n## GRADE Certainty: `{ga.get('final_certainty')}` (started `{ga.get('starting_certainty')}`)")
+        lines.append(f"- {ga.get('rationale')}")
     if audit["unavailable_fulltext_ids"]:
         lines.append(f"\n- Unavailable Full-Text IDs: {', '.join(audit['unavailable_fulltext_ids'])}")
     return "\n".join(lines) + "\n"

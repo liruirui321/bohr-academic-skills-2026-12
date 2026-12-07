@@ -214,3 +214,41 @@ def test_case5_comment_headers_sci_eu_and_missing_mw_escalation(tmp_path: Path) 
     with (out / "cleaned_inst.csv").open("r", encoding="utf-8") as f:
         crows = list(csv.DictReader(f))
     assert crows[0]["glucose"] == "125.0" and crows[0]["visit_date"] == "03/04/2026"
+
+
+def test_case6_no_false_partial_on_resolved_corrupt_or_equiv_dup(tmp_path: Path) -> None:
+    """Case 6: Resolved invalid_or_corrupt clearing & equivalent-format PK dups stay status='success'."""
+    inp, out = tmp_path / "in6", tmp_path / "out6"
+    inp.mkdir(); out.mkdir()
+    (inp / "clean_ok.csv").write_text(
+        "sample_id,sample_date,conc\n"
+        "A-01,2026-01-10,5000 ug/L\n"
+        "a_01,2026/01/10,5 mg/L\n"
+        "A-02,2026-02-30,ERR#CORRUPT\n",
+        encoding="utf-8",
+    )
+    (inp / "case.json").write_text(json.dumps({
+        "case_id": "clean_c6",
+        "cleaning_workorder": {"primary_key": ["sample_id"], "allow_imputation": False},
+        "data_dictionary": {
+            "sample_date": {"type": "date"},
+            "conc": {"type": "numeric", "source_unit": "mg/L", "target_unit": "mg/L"},
+        },
+        "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+    }), encoding="utf-8")
+    audit_p = tmp_path / "audit6.json"
+    subprocess.run([
+        sys.executable, "-B", str(SCRIPTS / "profile_and_clean.py"),
+        "--input-dir", str(inp), "--out-dir", str(out), "--out", str(audit_p),
+    ], check=True)
+    audit = json.loads(audit_p.read_text(encoding="utf-8"))
+    assert audit["status"] == "success", audit
+    assert audit["uncertainties"] == [], audit["uncertainties"]
+    t0 = audit["tables"][0]
+    assert t0["deduplication_log"][0]["conflicting_fields"] == []
+    assert t0["field_profiles"]["sample_date"]["invalid_fault_count"] == 1
+    assert t0["field_profiles"]["conc"]["invalid_fault_count"] == 1
+    with (out / "cleaned_clean_ok.csv").open("r", encoding="utf-8") as f:
+        crows = list(csv.DictReader(f))
+    assert crows[1]["sample_date"] == "" and crows[1]["conc"] == ""
+

@@ -192,7 +192,53 @@ def test_synthesis_matrix_contradictions_and_builder() -> None:
         assert len(res["result"]["conflicting_evidence"]) == 1
         by_id = {s["record_id"]: s for s in res["result"]["included_studies"]}
         assert by_id["S1"]["quality_appraisal"]["evidence_grade"] == "high"
+        assert by_id["S1"]["quality_appraisal"]["rob_framework"] == "RoB 2"
+        # Unreported randomization/blinding details in synthetic S1 must be marked 'unclear', not guessed 'low_risk'
+        s1_dims = {d["dimension"]: d["rating"] for d in by_id["S1"]["quality_appraisal"]["dimensions"]}
+        assert s1_dims["selection_and_sampling"] == "unclear"
         assert by_id["S2"]["quality_appraisal"]["evidence_grade"] in ("low", "low_moderate")
+        assert res["result"]["prisma_audit"]["arithmetic_checks"]["all_reconciled"] is True
+        assert res["result"]["grade_assessment"]["final_certainty"] in ("High", "Moderate", "Low", "Very Low")
+        assert len(res["result"]["grade_assessment"]["downgrade_domains"]) == 5
+        assert res["result"]["heterogeneity_summary"]["statistical_heterogeneity"]["I2"] == "not_reported_in_local_corpus"
+
+
+def test_secondary_missing_outcome_and_ci_extraction() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, out_dir = tmp / "input", tmp / "output"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-SR-SEC-MISSING",
+            "protocol": {"year_min": 2020, "year_max": 2025, "language_filter": "English"},
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "records": [
+                {
+                    "record_id": "T1",
+                    "title": "Multicenter Double-Blind RCT on Iron",
+                    "year": 2023,
+                    "study_design": "RCT",
+                    "sample_size": 200,
+                    "quantitative_result": "-30% anemia (RR 0.70, 95% CI 0.55-0.88, p<0.01); secondary metric length of stay not reported",
+                    "outcome_direction": "positive",
+                    "abstract": "Multicenter double-blind RCT (n=200) reporting -30% anemia (95% CI 0.55-0.88, p<0.01); length of stay was not measured or reported.",
+                }
+            ],
+        }
+        case_path = in_dir / "case.json"
+        case_path.write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
+        audit_path = tmp / "sr_audit.json"
+        assert run_py(AUDITOR, ["--input-dir", str(in_dir), "--out", str(audit_path)]).returncode == 0
+        assert run_py(BUILDER, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)]).returncode == 0
+        assert run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        row0 = res["result"]["synthesis_matrix"][0]
+        assert "0.55-0.88" in row0["confidence_interval"]
+        assert "p<0.01" in row0["p_value"]
+        assert row0["secondary_outcomes_missing"]
+        assert any(c["claim_type"] == "cannot_determine" for c in res["result"]["synthesis_claims"])
+        assert any(g for g in res["result"]["research_gaps"] if "Secondary outcome" in g)
 
 
 def test_empty_corpus_and_auto_discovery() -> None:
@@ -215,5 +261,6 @@ if __name__ == "__main__":
     test_harbor_compliance()
     test_positive_and_negatives()
     test_synthesis_matrix_contradictions_and_builder()
+    test_secondary_missing_outcome_and_ci_extraction()
     test_empty_corpus_and_auto_discovery()
     print("ALL_TESTS_PASSED")

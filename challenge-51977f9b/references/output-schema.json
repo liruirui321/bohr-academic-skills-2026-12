@@ -38,6 +38,10 @@
         },
         "excluded_records": {"type": "array"},
         "included_studies": {"type": "array"},
+        "prisma_audit": {"type": "object"},
+        "synthesis_matrix": {"type": "array"},
+        "heterogeneity_summary": {"type": "object"},
+        "grade_assessment": {"type": "object"},
         "synthesis_claims": {"type": "array"},
         "conflicting_evidence": {"type": "array"},
         "research_gaps": {"type": "array"}

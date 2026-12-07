@@ -243,9 +243,18 @@ def validate(
             if ex.strip() and corpus_norm and norm_cmp(ex) not in corpus_norm:
                 errors.append(f"evidence[{i}] verbatim_excerpt is not grounded in local input corpus")
 
-    # 10. Unavailable fulltext / uncertainty honesty
+    # 10. Unavailable fulltext / uncertainty honesty + PRISMA/GRADE structural sanity
     if audit_data and audit_data.get("unavailable_fulltext_ids") and status == "success" and not res.get("uncertainties"):
         errors.append("status cannot be 'success' with empty uncertainties when unavailable full-text records exist")
+    pa = body.get("prisma_audit")
+    if isinstance(pa, dict):
+        ac = pa.get("arithmetic_checks", {})
+        if isinstance(ac, dict) and ac.get("all_reconciled") is False:
+            errors.append("prisma_audit.arithmetic_checks.all_reconciled is False")
+    ga = body.get("grade_assessment")
+    if isinstance(ga, dict) and ga.get("final_certainty") is not None:
+        if ga.get("final_certainty") not in ("High", "Moderate", "Low", "Very Low"):
+            errors.append(f"Invalid grade_assessment.final_certainty {ga.get('final_certainty')!r}")
 
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 

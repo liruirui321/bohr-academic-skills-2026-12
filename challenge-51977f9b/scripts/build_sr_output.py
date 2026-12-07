@@ -95,6 +95,10 @@ def build_sr_result(
     ]
     for row in res_body.get("synthesis_matrix", []):
         lines.append(f"- `{row.get('record_id')}` ({row.get('study_design')}, n={row.get('sample_size')}, grade={row.get('evidence_grade')}): {row.get('quantitative_result') or row.get('qualitative_theme')}")
+    ga = res_body.get("grade_assessment")
+    if isinstance(ga, dict) and ga.get("final_certainty"):
+        lines.append(f"\n## GRADE Certainty: `{ga['final_certainty']}` (started `{ga.get('starting_certainty', '')}`)")
+        lines.append(f"- {ga.get('rationale', '')}")
     report_md = "\n".join(lines) + "\n"
     (out_dir / "sr_report.md").write_text(report_md, encoding="utf-8")
 

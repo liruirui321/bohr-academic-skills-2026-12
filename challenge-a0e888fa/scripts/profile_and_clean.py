@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import datetime
 import hashlib
 import json
 import math
@@ -101,15 +102,19 @@ def repair_unicode(s: str) -> str:
         .replace("\u2212", "-")
         .replace("\u2013", "-")
         .replace("\u2014", "-")
+        .replace("\uff0d", "-")
         .replace("\u00a0", " ")
         .replace("\u3000", " ")
-        .translate(FULLWIDTH_TRANS)
     )
     return cleaned.strip()
 
 
+def repair_numeric_unicode(s: str) -> str:
+    return repair_unicode(s).translate(FULLWIDTH_TRANS)
+
+
 def canonical_unit(unit: str) -> str:
-    u = repair_unicode(unit).lower().replace("°", "").replace("\u00b5", "u").replace("\u03bc", "u")
+    u = repair_numeric_unicode(unit).lower().replace("°", "").replace("\u00b5", "u").replace("\u03bc", "u")
     if u in ("degc", "celsius"):
         return "c"
     if u in ("degf", "fahrenheit"):
@@ -169,12 +174,16 @@ def infer_decimal_hint(values: list[str], fspec: dict[str, Any], frule: dict[str
     eu_hits = 0
     us_hits = 0
     for v in values:
-        s = repair_unicode(v)
+        s = repair_numeric_unicode(v)
         m = re.match(r"^([+-]?[\d.,]+)", s)
         if not m:
             continue
         tok = m.group(1)
-        if re.match(r"^[+-]?\d{1,3}(?:\.\d{3})+,\d+$", tok) or re.match(r"^[+-]?(?:0|\d+),\d{1,2}$", tok) or re.match(r"^[+-]?\d+,\d{4,}$", tok):
+        if (
+            re.match(r"^[+-]?\d{1,3}(?:\.\d{3})+,\d+$", tok)
+            or re.match(r"^[+-]?0,\d+$", tok)
+            or re.match(r"^[+-]?\d+,(?:\d{1,2}|\d{4,})$", tok)
+        ):
             eu_hits += 1
         elif re.match(r"^[+-]?\d{1,3}(?:,\d{3})+\.\d+$", tok) or re.match(r"^[+-]?\d+\.\d{1,2}$", tok):
             us_hits += 1
@@ -220,7 +229,7 @@ def parse_numeric_with_inline_unit(
     decimal_hint: str = "auto",
 ) -> tuple[str, float | None, str, bool]:
     """Return (kind, value, inline_unit, is_european_decimal)."""
-    s = repair_unicode(raw_val)
+    s = repair_numeric_unicode(raw_val)
     low = s.lower()
     rule = field_rule or {}
     fld_missing = {str(x).lower() for x in rule.get("missing_tokens", [])}
@@ -256,16 +265,16 @@ def parse_numeric_with_inline_unit(
 
 def infer_date_convention(values: list[str], fspec: dict[str, Any], frule: dict[str, Any]) -> str:
     explicit = str(fspec.get("date_format") or frule.get("date_format") or "").upper()
-    if "DMY" in explicit or explicit.startswith("DD"):
+    if any(tok in explicit for tok in ("DMY", "DD/MM", "DD-MM", "%D/%M", "%D-%M")):
         return "DMY"
-    if "MDY" in explicit or explicit.startswith("MM"):
+    if any(tok in explicit for tok in ("MDY", "MM/DD", "MM-DD", "%M/%D", "%M-%D")):
         return "MDY"
 
     first_gt12 = False
     second_gt12 = False
     has_slash_ambig = False
     for v in values:
-        s = repair_unicode(v)
+        s = repair_numeric_unicode(v)
         m = re.match(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?:[T\s].*)?$", s)
         if m:
             a, b = int(m.group(1)), int(m.group(2))
@@ -286,47 +295,57 @@ def infer_date_convention(values: list[str], fspec: dict[str, Any], frule: dict[
     return "ISO"
 
 
+def _valid_ymd(yr: int, mo: int, dy: int) -> str | None:
+    try:
+        datetime.date(yr, mo, dy)
+        return f"{yr:04d}-{mo:02d}-{dy:02d}"
+    except ValueError:
+        return None
+
+
 def norm_date(raw_val: str, date_conv: str = "ISO") -> tuple[str | None, str]:
     """Return (iso_date_or_none, status_tag: ok|ambiguous|invalid)."""
-    s = repair_unicode(raw_val)
+    s = repair_numeric_unicode(raw_val)
     # YYYY-MM-DD / YYYY/M/D
     m = re.match(r"^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})(?:[T\s].*)?$", s)
     if m:
-        yr, mo, dy = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if 1 <= mo <= 12 and 1 <= dy <= 31:
-            return f"{yr:04d}-{mo:02d}-{dy:02d}", "ok"
-        return None, "invalid"
+        iso = _valid_ymd(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        return (iso, "ok") if iso else (None, "invalid")
     # Chinese date: 2026年05月15日
     mc = re.match(r"^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?$", s)
     if mc:
-        yr, mo, dy = int(mc.group(1)), int(mc.group(2)), int(mc.group(3))
-        if 1 <= mo <= 12 and 1 <= dy <= 31:
-            return f"{yr:04d}-{mo:02d}-{dy:02d}", "ok"
-        return None, "invalid"
+        iso = _valid_ymd(int(mc.group(1)), int(mc.group(2)), int(mc.group(3)))
+        return (iso, "ok") if iso else (None, "invalid")
     # DD-Mon-YYYY
     mm = re.match(r"^(\d{1,2})[/\-\s]([A-Za-z]{3,9})[/\-\s](\d{4})$", s)
     if mm:
         dy = int(mm.group(1))
         mo = MONTH_MAP.get(mm.group(2)[:3].lower())
         yr = int(mm.group(3))
-        if mo and 1 <= dy <= 31:
-            return f"{yr:04d}-{mo:02d}-{dy:02d}", "ok"
+        if mo:
+            iso = _valid_ymd(yr, mo, dy)
+            return (iso, "ok") if iso else (None, "invalid")
         return None, "invalid"
     # XX/YY/YYYY
     ms = re.match(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?:[T\s].*)?$", s)
     if ms:
         a, b, yr = int(ms.group(1)), int(ms.group(2)), int(ms.group(3))
-        if a > 12 and 1 <= b <= 12 and 1 <= a <= 31 and date_conv == "DMY":
-            return f"{yr:04d}-{b:02d}-{a:02d}", "ok"
-        if b > 12 and 1 <= a <= 12 and 1 <= b <= 31 and date_conv == "MDY":
-            return f"{yr:04d}-{a:02d}-{b:02d}", "ok"
+        if a > 12 and 1 <= b <= 12 and date_conv == "DMY":
+            iso = _valid_ymd(yr, b, a)
+            return (iso, "ok") if iso else (None, "invalid")
+        if b > 12 and 1 <= a <= 12 and date_conv == "MDY":
+            iso = _valid_ymd(yr, a, b)
+            return (iso, "ok") if iso else (None, "invalid")
         if a <= 12 and b <= 12:
             if date_conv == "DMY":
-                return f"{yr:04d}-{b:02d}-{a:02d}", "ok"
+                iso = _valid_ymd(yr, b, a)
+                return (iso, "ok") if iso else (None, "invalid")
             if date_conv == "MDY":
-                return f"{yr:04d}-{a:02d}-{b:02d}", "ok"
+                iso = _valid_ymd(yr, a, b)
+                return (iso, "ok") if iso else (None, "invalid")
             if a == b:
-                return f"{yr:04d}-{a:02d}-{b:02d}", "ok"
+                iso = _valid_ymd(yr, a, b)
+                return (iso, "ok") if iso else (None, "invalid")
             return None, "ambiguous"
         return None, "ambiguous" if date_conv == "MIXED_AMBIGUOUS" else "invalid"
     return None, "invalid"
@@ -456,6 +475,39 @@ def load_raw_tables(input_dir: Path) -> list[dict[str, Any]]:
     return tables
 
 
+def _canonical_cmp_val(
+    raw_val: str,
+    fspec: dict[str, Any],
+    frule: dict[str, Any],
+    decimal_hint: str,
+    date_conv: str,
+) -> str:
+    rep = repair_unicode(raw_val)
+    if not rep:
+        return ""
+    ftype = str(fspec.get("type", "")).lower()
+    if ftype == "date":
+        nd, _ = norm_date(rep, date_conv)
+        return nd if nd is not None else rep
+    if ftype in ("numeric", "float", "int", "number") or not ftype:
+        kind, num_v, inline_unit, _ = parse_numeric_with_inline_unit(rep, frule, decimal_hint)
+        if kind == "missing_unreported":
+            return ""
+        if kind in ("numeric", "true_zero") and num_v is not None:
+            target_unit = str(fspec.get("target_unit") or fspec.get("unit") or frule.get("target_unit") or "").strip()
+            src_unit = inline_unit or str(fspec.get("source_unit") or frule.get("source_unit") or target_unit).strip()
+            if target_unit and src_unit and canonical_unit(src_unit) != canonical_unit(target_unit):
+                conv_v, _, _ = convert_unit(float(num_v), src_unit, target_unit, fspec, frule)
+                if conv_v is not None:
+                    return f"num:{conv_v}"
+            return f"num:{float(num_v)}"
+        if not ftype:
+            nd, _ = norm_date(rep, date_conv)
+            if nd is not None:
+                return nd
+    return rep
+
+
 def clean_table(
     tbl: dict[str, Any],
     dictionary: dict[str, Any],
@@ -465,12 +517,22 @@ def clean_table(
 ) -> dict[str, Any]:
     headers: list[str] = tbl["headers"]
     raw_rows: list[dict[str, Any]] = tbl["rows"]
-    pk_cols: list[str] = [c for c in workorder.get("primary_key", []) if c in headers]
+    raw_pk = workorder.get("primary_key", [])
+    if isinstance(raw_pk, str):
+        raw_pk = [raw_pk]
+    pk_cols: list[str] = [c for c in raw_pk if c in headers]
     if not pk_cols:
         for cand in ("sample_id", "record_id", "id"):
             if cand in headers:
                 pk_cols = [cand]
                 break
+
+    col_hints: dict[str, tuple[dict[str, Any], dict[str, Any], str, str]] = {}
+    for h in headers:
+        fspec = dictionary.get(h, {}) if isinstance(dictionary, dict) else {}
+        frule = (sentinel_rules or {}).get(h, {})
+        nonempty = [repair_unicode(str(r.get(h, "") or "")) for r in raw_rows if repair_unicode(str(r.get(h, "") or ""))]
+        col_hints[h] = (fspec, frule, infer_decimal_hint(nonempty, fspec, frule), infer_date_convention(nonempty, fspec, frule))
 
     seen_exact: set[tuple[tuple[str, str], ...]] = set()
     seen_pk: dict[tuple[str, ...], int] = {}
@@ -491,7 +553,8 @@ def clean_table(
                 conflicts = [
                     h for h in headers
                     if h not in pk_cols
-                    and repair_unicode(str(row.get(h, "") or "")) != repair_unicode(str(kept_rows[k_idx].get(h, "") or ""))
+                    and _canonical_cmp_val(str(row.get(h, "") or ""), *col_hints[h])
+                    != _canonical_cmp_val(str(kept_rows[k_idx].get(h, "") or ""), *col_hints[h])
                 ]
                 dedup_log.append({
                     "dropped_row_index": r_idx,
@@ -504,7 +567,11 @@ def clean_table(
                     table_uncertainties.append({
                         "issue_type": "conflicting_duplicate_pk",
                         "table": tbl["source"],
-                        "description": f"Duplicate PK {list(pk_val)} had conflicting non-PK fields {conflicts}; kept first row {k_idx}.",
+                        "primary_key": list(pk_val),
+                        "kept_row_index": k_idx,
+                        "dropped_row_index": r_idx,
+                        "conflicting_fields": conflicts,
+                        "description": f"Normalized PK {list(pk_val)} has conflicting non-equivalent values across duplicate rows in {conflicts}; kept first row cleanly without guessing.",
                     })
                 continue
             seen_pk[pk_val] = len(kept_rows)
@@ -530,7 +597,11 @@ def clean_table(
 
         if not ftype:
             num_hits = sum(1 for v in col_raw_nonempty if parse_numeric_with_inline_unit(v, frule, decimal_hint)[0] in ("numeric", "true_zero"))
-            date_hits = sum(1 for v in col_raw_nonempty if norm_date(v, date_conv if date_conv in ("DMY", "MDY", "ISO") else "ISO")[0] is not None)
+            date_conv_use = date_conv if date_conv in ("DMY", "MDY", "ISO") else "ISO"
+            date_hits = sum(
+                1 for v in col_raw_nonempty
+                if (nd_res := norm_date(v, date_conv_use))[0] is not None or nd_res[1] == "ambiguous"
+            )
             if col_raw_nonempty and num_hits >= 0.5 * len(col_raw_nonempty):
                 ftype = "numeric"
             elif col_raw_nonempty and date_hits >= 0.6 * len(col_raw_nonempty):
@@ -577,11 +648,6 @@ def clean_table(
                     stats["invalid_fault_count"] += 1
                     cleaned_rows[r_idx][h] = ""
                     change_log.append({"row": r_idx, "col": h, "raw": raw_val, "cleaned": "", "action": "corrupt_value_cleared_no_imputation"})
-                    table_uncertainties.append({
-                        "issue_type": "invalid_cell_cleared",
-                        "table": tbl["source"],
-                        "description": f"Row {r_idx} col '{h}' value {raw_val!r} cleared without imputation.",
-                    })
                 else:
                     if is_eu:
                         stats["european_decimal_count"] += 1
@@ -743,7 +809,7 @@ def main() -> int:
             global_summary[act] = global_summary.get(act, 0) + int(cnt)
         rep.pop("primary_keys_kept", None)
 
-    blocking_issues = {"ambiguous_date_format", "ambiguous_unit_conversion", "invalid_cell_cleared"}
+    blocking_issues = {"ambiguous_date_format", "ambiguous_unit_conversion"}
     has_blocking = (not cleaned_reports) or any(u.get("issue_type") in blocking_issues for u in all_uncs)
     status = "partial" if has_blocking else "success"
 
