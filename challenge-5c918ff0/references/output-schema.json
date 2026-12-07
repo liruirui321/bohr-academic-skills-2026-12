@@ -22,8 +22,12 @@
           "type": "object",
           "required": ["raw_total_records", "duplicates_merged_count", "merged_unique_records"]
         },
+        "query_translation_matrix": {"type": "array"},
         "source_execution_log": {"type": "array"},
         "source_coverage_summary": {"type": "array"},
+        "database_bias_and_dedup_audit": {"type": "object"},
+        "preprint_published_linkage": {"type": "array"},
+        "erratum_correction_links": {"type": "array"},
         "merged_records": {
           "type": "array",
           "items": {

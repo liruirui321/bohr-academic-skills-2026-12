@@ -36,7 +36,11 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    fm = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
+    sm_txt = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    n_lines = len(sm_txt.splitlines())
+    assert 60 <= n_lines <= 90, f"SKILL.md lines {n_lines} outside [60, 90]"
+    assert len(sm_txt.encode("utf-8")) <= 6500, "SKILL.md > 6500 bytes"
+    fm = re.match(r"^---\n(.*?)\n---", sm_txt, re.DOTALL)
     assert fm, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
         assert k in fm.group(1), f"Frontmatter missing {k}"
@@ -139,9 +143,126 @@ def test_positive_and_negatives() -> None:
         expect_fail("N9_placeholder_text", lambda d: d.__setitem__("status_reason", "TBD check remaining records"))
         expect_fail("N10_success_without_uncertainties_on_retraction", lambda d: (d.__setitem__("status", "success"), d.__setitem__("uncertainties", [])))
 
-        print("ALL challenge-1e85736f TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
+
+def test_multiformat_freshness_velocity_and_false_freshness() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        (in_dir / "case.json").write_text(json.dumps({
+            "case_id": "SYN-TRK-ADV",
+            "subscription": {
+                "subscription_id": "SUB-ADV",
+                "window_id": "W-2025-04",
+                "window_start": "2025-04-01",
+                "window_end": "2025-04-15",
+                "timezone": "UTC",
+                "topics": ["solid-state electrolyte", "garnet"],
+            },
+            "prior_snapshot": [
+                {"id": "PR-1", "title": "Garnet Electrolyte Interface", "doi": "10.1000/gar.pre", "journal": "ChemRxiv", "publication_stage": "preprint", "authors": ["Lin, W."], "published_date": "2025-03-10"}
+            ],
+        }), encoding="utf-8")
+        (in_dir / "feed.jsonl").write_text(
+            json.dumps({"id": "JL-1", "title": "Solid-State Electrolyte Sintering", "doi": "10.1000/sse.1", "journal": "J. Power Sources", "authors": ["Patel, A."], "published_date": "2025-04-06", "cited_by_count": 12}) + "\n"
+            + json.dumps({"id": "JL-2", "title": "Reissued: Classic Ceramic Conductors", "doi": "10.1000/old.reissue", "journal": "Ceram. Int.", "authors": ["Brown, R."], "published_date": "2025-04-03", "original_publication_year": 2012}) + "\n",
+            encoding="utf-8",
+        )
+        (in_dir / "online_first.bib").write_text(
+            "@article{of2025,\n"
+            "  title={Garnet Electrolyte Interface},\n"
+            "  author={Lin, W.},\n"
+            "  journal={Nature Materials},\n"
+            "  doi={10.1000/gar.pre},\n"
+            "  date={2025-04-10},\n"
+            "  status={aheadofprint}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (in_dir / "arxiv.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+            '<title>arXiv</title>'
+            '<entry><id>http://arxiv.org/abs/2504.00111v1</id><published>2025-04-02T00:00:00Z</published>'
+            '<title>Garnet Solid-State Electrolyte Grain Boundaries</title><author><name>Kim, S.</name></author></entry></feed>',
+            encoding="utf-8",
+        )
+        (in_dir / "crossref.ris").write_text(
+            "TY  - JOUR\nTI  - Garnet Solid-State Electrolyte Grain Boundaries\nAU  - Kim, S.\n"
+            "JO  - Adv. Energy Mater.\nPY  - 2025-04-11\nDO  - 10.1002/aenm.202500111\nER  -\n",
+            encoding="utf-8",
+        )
+        out_p = tmp / "adv.json"
+        p = run_py(TRACKER, ["--input-dir", str(in_dir), "--out", str(out_p)])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(out_p.read_text(encoding="utf-8"))
+        assert ana["status"] == "success"
+        assert len(ana["superseded_preprints"]) == 2
+        assert any(g["guard_type"] == "reissued_old_work" for g in ana["false_freshness_guards"])
+        assert ana["freshness_breakdown"]["online_first"] == 1
+        assert ana["ranked_discoveries"][0]["canonical_key"] in ("doi:10.1000/sse.1", "doi:10.1002/aenm.202500111")
+        assert ana["monitoring_digest"]["superseded_preprints_count"] == 2
+        assert ana["inventory"]["jsonl_files"] == ["feed.jsonl"]
+        assert ana["inventory"]["bib_files"] == ["online_first.bib"]
+        assert ana["inventory"]["ris_files"] == ["crossref.ris"]
+        assert ana["inventory"]["xml_files"] == ["arxiv.xml"]
+
+
+def test_collision_idempotency_tz_and_malformed_xml() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        out_dir = tmp / "output"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-TRK-R2",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "subscription": {
+                "subscription_id": "SUB-R2",
+                "window_id": "W-2025-08",
+                "window_start": "2025-08-01",
+                "window_end": "2025-08-15",
+                "timezone": "Asia/Tokyo",
+            },
+            "current_batch": [
+                {"id": "A1", "title": "Electrochemical CO2 Reduction Catalyst", "doi": "10.1000/col.1", "published_date": "2025-08-16T02:00:00+09:00"},
+                {"id": "A2", "title": "Astrophysics Pulsar Timing Array", "doi": "10.1000/col.1", "published_date": "2025-08-10"},
+            ],
+        }
+        case_path = in_dir / "case.json"
+        case_path.write_text(json.dumps(case_payload), encoding="utf-8")
+        (in_dir / "broken.xml").write_text("<PubmedArticleSet><broken></PubmedArticleSet>", encoding="utf-8")
+        ana_path = tmp / "ana.json"
+        p = run_py(TRACKER, ["--input-dir", str(in_dir), "--out", str(ana_path)])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_path.read_text(encoding="utf-8"))
+        assert ana["delta_counts"]["new_discovery"] == 2
+        assert len({a["idempotency_key"] for a in ana["alerts"]}) == 2
+        assert any(u["issue_type"] == "identifier_conflict" for u in ana["uncertainties"])
+        assert any("XML parse error" in str(r.get("detail")) for r in ana["retry_ledger"])
+        res = {
+            "case_id": "SYN-TRK-R2",
+            "status": "partial",
+            "status_reason": "Two colliding records kept separate; broken.xml parse error logged.",
+            "result": {
+                "subscription_summary": ana["subscription_summary"],
+                "delta_counts": ana["delta_counts"],
+                "tracked_items": ana["tracked_items"],
+                "alerts": ana["alerts"],
+                "monitoring_digest": ana["monitoring_digest"],
+                "retry_ledger": ana["retry_ledger"],
+                "boundary_disclosure": ana["boundary_disclosure"],
+            },
+            "evidence": [{"element_id": "EV-1", "source_document_id": "case.json", "locator": "current_batch[0]", "verbatim_excerpt": "Electrochemical CO2 Reduction Catalyst"}],
+            "uncertainties": ana["uncertainties"],
+        }
+        (out_dir / "result.json").write_text(json.dumps(res), encoding="utf-8")
+        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+        assert vp.returncode == 0, vp.stdout + vp.stderr
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
     test_positive_and_negatives()
+    test_multiformat_freshness_velocity_and_false_freshness()
+    test_collision_idempotency_tz_and_malformed_xml()

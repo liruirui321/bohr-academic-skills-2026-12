@@ -36,7 +36,11 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    fm_match = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
+    sm_txt = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    n_lines = len(sm_txt.splitlines())
+    assert 60 <= n_lines <= 90, f"SKILL.md lines {n_lines} outside [60, 90]"
+    assert len(sm_txt.encode("utf-8")) <= 6500, "SKILL.md > 6500 bytes"
+    fm_match = re.match(r"^---\n(.*?)\n---", sm_txt, re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
         assert k in fm_match.group(1), f"Frontmatter missing {k}"
@@ -105,6 +109,7 @@ def test_positive_and_negatives() -> None:
                 "merge_summary": m["merge_summary"],
                 "source_execution_log": m["source_execution_log"],
                 "source_coverage_summary": m["source_coverage_summary"],
+                "database_bias_and_dedup_audit": m["database_bias_and_dedup_audit"],
                 "merged_records": m["merged_records"],
                 "field_conflicts": m["field_conflicts"],
                 "boundary_declaration": {"live_remote_coverage": "not_checked_offline", "global_novelty_claim": False},
@@ -134,8 +139,6 @@ def test_positive_and_negatives() -> None:
         expect_fail("N9_false_live_claim", lambda d: d.__setitem__("status_reason", "Verified live remote coverage across all APIs."))
         expect_fail("N10_placeholder_text", lambda d: d.__setitem__("status_reason", "TODO merge remaining sources"))
 
-        print("ALL challenge-5c918ff0 TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
-
 
 def test_transitive_xml_openalex_cjk_and_query_drift() -> None:
     with tempfile.TemporaryDirectory() as td:
@@ -144,7 +147,7 @@ def test_transitive_xml_openalex_cjk_and_query_drift() -> None:
         in_dir.mkdir()
         (in_dir / "case.json").write_text(json.dumps({
             "case_id": "MDB-ADV-1",
-            "query_plan": {"concepts": ["CO2 hydrogenation"], "year_range": [2020, 2025], "target_databases": ["crossref_local", "pubmed_local", "openalex_local"]},
+            "query_plan": {"concepts": ["CO2 hydrogenation"], "year_range": [2020, 2025], "target_databases": ["crossref_local", "pubmed_local", "openalex_local", "scopus_local", "arxiv_local"]},
         }), encoding="utf-8")
         (in_dir / "crossref.json").write_text(json.dumps({
             "message": {"items": [{"DOI": "10.1000/abc", "title": ["CO2 Catalysis"], "year": 2024}]}
@@ -174,6 +177,11 @@ def test_transitive_xml_openalex_cjk_and_query_drift() -> None:
         assert any(u["issue_type"] == "query_drift" for u in m["uncertainties"])
         cn_rec = next(r for r in m["merged_records"] if r["title"] == "催化研究")
         assert cn_rec["field_status"]["doi"] == "unknown_unparsed"
+        qa = m["query_adaptations"]
+        assert "TITLE-ABS-KEY(" in qa["scopus_local"] and "PUBYEAR > 2019" in qa["scopus_local"]
+        assert "submittedDate:[202001010000 TO 202512312359]" in qa["arxiv_local"]
+        assert "title_and_abstract.search" in qa["openalex_local"]
+        assert "query.bibliographic=" in qa["crossref_local"]
 
 
 def test_pubmed_retraction_concept_drift_and_author_conflict() -> None:
@@ -212,8 +220,92 @@ def test_pubmed_retraction_concept_drift_and_author_conflict() -> None:
         assert any(u["issue_type"] == "query_drift" for u in m["uncertainties"])
 
 
+def test_preprint_linkage_erratum_and_ris_bib_audit() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        (in_dir / "case.json").write_text(json.dumps({
+            "case_id": "MDB-ADV-3",
+            "query_plan": {"concepts": ["zeolite membrane"], "year_range": [2022, 2025], "target_databases": ["arxiv_local", "scopus_local", "crossref_local"]},
+        }), encoding="utf-8")
+        (in_dir / "arxiv.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+            '<title>arXiv Query: ti:"zeolite membrane"</title>'
+            '<entry><id>http://arxiv.org/abs/2405.01234v1</id><published>2024-05-01T00:00:00Z</published>'
+            '<title>Zeolite Membrane Separation Under Steam</title><author><name>Chen, W.</name></author></entry></feed>',
+            encoding="utf-8",
+        )
+        (in_dir / "scopus.ris").write_text(
+            "TY  - JOUR\nTI  - Zeolite Membrane Separation Under Steam\nAU  - Chen, W.\n"
+            "JO  - J. Membr. Sci.\nPY  - 2024\nDO  - 10.1016/j.memsci.2024.100\nER  -\n",
+            encoding="utf-8",
+        )
+        (in_dir / "crossref.json").write_text(json.dumps({
+            "message": {
+                "query": {"query.bibliographic": "zeolite membrane"},
+                "items": [
+                    {
+                        "DOI": "10.1016/j.memsci.2024.101",
+                        "title": ["Erratum: Zeolite Membrane Separation Under Steam"],
+                        "author": [{"family": "Chen", "given": "W."}],
+                        "container-title": ["J. Membr. Sci."],
+                        "published-print": {"date-parts": [[2024]]},
+                        "type": "erratum",
+                        "update-to": [{"DOI": "10.1016/j.memsci.2024.100", "type": "erratum", "label": "Erratum"}],
+                    }
+                ],
+            }
+        }), encoding="utf-8")
+        out_p = tmp / "merge3.json"
+        p = run_py(MERGER, ["--input-dir", str(in_dir), "--out", str(out_p)])
+        assert p.returncode == 0, p.stderr
+        m = json.loads(out_p.read_text(encoding="utf-8"))
+        assert m["merge_summary"]["raw_total_records"] == 3
+        assert m["merge_summary"]["duplicates_merged_count"] == 1
+        assert m["merge_summary"]["merged_unique_records"] == 2
+        assert len(m["preprint_published_linkage"]) == 1
+        assert len(m["erratum_correction_links"]) == 1
+        target_rec = next(r for r in m["merged_records"] if r["doi"] == "10.1016/j.memsci.2024.100")
+        assert target_rec["has_erratum_or_correction"] is True
+        audit = m["database_bias_and_dedup_audit"]
+        assert audit["dedup_tier_breakdown"]["fuzzy_title_author_year"] == 1
+        assert audit["erratum_correction_link_count"] == 1
+
+
+def test_retraction_in_directionality_and_malformed_resilience() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        (in_dir / "case.json").write_text(json.dumps({"case_id": "MDB-R2-DIR"}), encoding="utf-8")
+        (in_dir / "pubmed.xml").write_text(
+            '<PubmedArticleSet><PubmedArticle><MedlineCitation>'
+            '<PMID>11111</PMID><Article><Journal><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue>'
+            '<Title>Nature</Title></Journal><ArticleTitle>Target Paper</ArticleTitle></Article>'
+            '<CommentsCorrectionsList><CommentsCorrections RefType="RetractionIn"><RefSource>Nature 2025</RefSource><PMID>22222</PMID></CommentsCorrections></CommentsCorrectionsList>'
+            '</MedlineCitation></PubmedArticle>'
+            '<PubmedArticle><MedlineCitation><PMID>22222</PMID><Article><Journal><JournalIssue><PubDate><Year>2025</Year></PubDate></JournalIssue>'
+            '<Title>Nature</Title></Journal><ArticleTitle>Notice of Retraction: Target Paper</ArticleTitle></Article></MedlineCitation></PubmedArticle>'
+            '</PubmedArticleSet>',
+            encoding="utf-8",
+        )
+        (in_dir / "corrupt.xml").write_text("<PubmedArticleSet><bad></PubmedArticleSet>", encoding="utf-8")
+        out_p = tmp / "r2.json"
+        p = run_py(MERGER, ["--input-dir", str(in_dir), "--out", str(out_p)])
+        assert p.returncode == 0, p.stderr
+        m = json.loads(out_p.read_text(encoding="utf-8"))
+        target_p = next(r for r in m["merged_records"] if r["pmid"] == "11111")
+        notice_p = next(r for r in m["merged_records"] if r["pmid"] == "22222")
+        assert target_p["retracted_flag"] is True
+        assert notice_p["retracted_flag"] is False
+        assert any(u["issue_type"] == "source_degradation" for u in m["uncertainties"])
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_positive_and_negatives()
     test_transitive_xml_openalex_cjk_and_query_drift()
     test_pubmed_retraction_concept_drift_and_author_conflict()
+    test_preprint_linkage_erratum_and_ris_bib_audit()
+    test_retraction_in_directionality_and_malformed_resilience()

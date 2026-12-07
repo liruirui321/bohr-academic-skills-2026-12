@@ -1,17 +1,17 @@
 {
-  "taxonomy_version": "1.0.0",
+  "taxonomy_version": "2.0.0",
   "categories": [
     {
       "code": "query_synonym_miss",
-      "label_zh": "检索词未覆盖同义表达或缩写变体",
+      "label_zh": "检索词未覆盖同义表达、缩写变体或跨语种词形",
       "required_evidence": ["query_string", "missing_synonym_in_reference_title_or_abstract"],
-      "recovery_action": "Add verified controlled vocabulary (MeSH/Emtree) or domain synonyms with OR clauses."
+      "recovery_action": "Add verified controlled vocabulary (MeSH/Emtree) or domain synonyms with OR clauses inside core PICO AND-intersection."
     },
     {
       "code": "field_restriction_too_narrow",
       "label_zh": "检索字段限定过窄（如仅检索标题未检摘要/关键词）",
       "required_evidence": ["attributed_field", "reference_term_location"],
-      "recovery_action": "Expand search field from Title-only to Title/Abstract/Keywords."
+      "recovery_action": "Expand search field from Title-only to Title/Abstract/Keywords without unfielded fulltext noise."
     },
     {
       "code": "time_window_truncation",
@@ -21,9 +21,21 @@
     },
     {
       "code": "source_db_not_indexed",
-      "label_zh": "目标来源库未收录或本地语料未导入该来源",
+      "label_zh": "目标来源库未收录、预印本过滤排除或本地语料未导入该来源",
       "required_evidence": ["attributed_source", "reference_venue_or_publisher"],
-      "recovery_action": "Query complementary database (e.g., EuropePMC + Crossref + publisher feed) or log external gap."
+      "recovery_action": "Query complementary database (EuropePMC + Crossref + preprint feed) or chase via 1-hop citation snowballing."
+    },
+    {
+      "code": "language_filter_leakage",
+      "label_zh": "语言过滤拦截（如限 English 导致非英文核心文献漏检）",
+      "required_evidence": ["language_filter", "reference_language"],
+      "recovery_action": "Lift language filter or add translated core PICO terms for bilingual title/abstract screening."
+    },
+    {
+      "code": "preprint_filter_leakage",
+      "label_zh": "预印本过滤拦截（排除 arXiv/bioRxiv/medRxiv 导致新近文献漏检）",
+      "required_evidence": ["exclude_preprints", "reference_venue_or_doi_prefix"],
+      "recovery_action": "Include preprints under strict Title/Abstract PICO bounds and mark peer-review status."
     },
     {
       "code": "identifier_anomaly_or_conflict",

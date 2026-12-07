@@ -1,40 +1,17 @@
 {
-  "_synthetic_notice": "100% synthetic illustration for challenge-80dd5ddc v2.0.0; not an official test case.",
   "case_id": "SYN-KB-01",
   "status": "partial",
-  "status_reason": "Synthetic example: Q-001 resolved with version-conflict attribution; Q-002 supported in Chinese notes; Q-003 abstained due to missing evidence in KB.",
+  "status_reason": "Synthetic example: Q-001 resolved with version-conflict attribution; Q-002 abstained due to missing evidence in KB.",
   "result": {
     "file_inventory": [
-      {"path": "case.json", "file_type": "json", "size_bytes": 460, "sha256_prefix": "aaaa000011112222", "read_status": "readable", "version_tag": "unversioned", "family_key": "case"},
-      {"path": "notes/lab_notes_cn.md", "file_type": "md", "size_bytes": 96, "sha256_prefix": "dddd000011112222", "read_status": "readable", "version_tag": "unversioned", "family_key": "lab_notes_cn"},
-      {"path": "notes/protocol_v1.md", "file_type": "md", "size_bytes": 120, "sha256_prefix": "bbbb000011112222", "read_status": "readable", "version_tag": "v1", "family_key": "protocol"},
-      {"path": "notes/protocol_v2.md", "file_type": "md", "size_bytes": 130, "sha256_prefix": "cccc000011112222", "read_status": "readable", "version_tag": "v2", "family_key": "protocol"},
-      {"path": "notes/protocol_v2_copy.md", "file_type": "md", "size_bytes": 130, "sha256_prefix": "cccc000011112222", "read_status": "readable", "version_tag": "v2", "family_key": "protocol"}
+      {"path": "case.json", "file_type": "json", "size_bytes": 400, "sha256_prefix": "aaaa000011112222", "read_status": "readable", "version_tag": "unversioned"},
+      {"path": "notes/protocol_v1.md", "file_type": "md", "size_bytes": 120, "sha256_prefix": "bbbb000011112222", "read_status": "readable", "version_tag": "v1"},
+      {"path": "notes/protocol_v2.md", "file_type": "md", "size_bytes": 130, "sha256_prefix": "cccc000011112222", "read_status": "readable", "version_tag": "v2"}
     ],
-    "duplicate_groups": [
-      {"duplicate_group_id": "DUP-001", "sha256_prefix": "cccc000011112222", "paths": ["notes/protocol_v2.md", "notes/protocol_v2_copy.md"]}
-    ],
-    "alias_equivalence_map": [
-      {"canonical_path": "notes/protocol_v2.md", "aliases": ["notes/protocol_v2_copy.md"], "sha256_prefix": "cccc000011112222", "equivalence_type": "exact_sha256"}
-    ],
+    "duplicate_groups": [],
     "version_families": [
-      {
-        "family_key": "protocol",
-        "has_conflict": true,
-        "members": [
-          {"path": "notes/protocol_v1.md", "version_tag": "v1", "sha256_prefix": "bbbb000011112222"},
-          {"path": "notes/protocol_v2.md", "version_tag": "v2", "sha256_prefix": "cccc000011112222"}
-        ]
-      }
+      {"family_key": "protocol", "members": [{"path": "notes/protocol_v1.md", "version_tag": "v1"}, {"path": "notes/protocol_v2.md", "version_tag": "v2"}]}
     ],
-    "boundary_diagnostics": {
-      "total_files": 5,
-      "readable_files": 5,
-      "unreadable_or_restricted": [],
-      "needs_ocr": [],
-      "encrypted": [],
-      "empty_or_parse_error": []
-    },
     "qa_answers": [
       {
         "question_id": "Q-001",
@@ -48,14 +25,6 @@
       },
       {
         "question_id": "Q-002",
-        "answer_status": "supported",
-        "answer_text": "催化载体采用介孔二氧化硅 SBA-15。",
-        "citations": [
-          {"source_file": "notes/lab_notes_cn.md", "version_tag": "unversioned", "sha256_prefix": "dddd000011112222", "locator": "line=1-1", "verbatim_excerpt": "催化载体采用介孔二氧化硅 SBA-15"}
-        ]
-      },
-      {
-        "question_id": "Q-003",
         "answer_status": "insufficient_evidence_in_kb",
         "answer_text": "Cannot determine XRD instrument serial number from the local knowledge base.",
         "citations": [],
@@ -64,11 +33,10 @@
     ]
   },
   "evidence": [
-    {"element_id": "Q-001", "source_document_id": "notes/protocol_v2.md", "locator": "line=1-2", "verbatim_excerpt": "Annealing temperature: 520 C"},
-    {"element_id": "Q-002", "source_document_id": "notes/lab_notes_cn.md", "locator": "line=1-1", "verbatim_excerpt": "催化载体采用介孔二氧化硅 SBA-15"}
+    {"element_id": "Q-001", "source_document_id": "notes/protocol_v2.md", "locator": "line=1-2", "verbatim_excerpt": "Annealing temperature: 520 C"}
   ],
   "uncertainties": [
     {"issue_type": "version_conflict", "description": "protocol_v1 (450 C) conflicts with protocol_v2 (520 C).", "manual_review_target": "notes/protocol_v2.md"},
-    {"issue_type": "insufficient_evidence", "description": "XRD serial number absent from local KB.", "manual_review_target": "Q-003"}
+    {"issue_type": "insufficient_evidence", "description": "XRD serial number absent from local KB.", "manual_review_target": "Q-002"}
   ]
 }

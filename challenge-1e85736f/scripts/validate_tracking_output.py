@@ -40,7 +40,7 @@ def collect_corpus_strings(input_dir: Path | None, analysis_data: dict[str, Any]
         chunks.append(json.dumps(analysis_data, ensure_ascii=False))
     if input_dir and input_dir.exists():
         for p in sorted(input_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml"):
+            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".ndjson", ".txt", ".md", ".csv", ".tsv", ".xml", ".bib", ".ris"):
                 try:
                     chunks.append(p.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
@@ -153,6 +153,16 @@ def validate(
             elif ikey in seen_idemp:
                 errors.append(f"Duplicate idempotency_key in alerts: {ikey}")
             seen_idemp.add(ikey)
+        digest = body.get("monitoring_digest")
+        if isinstance(digest, dict):
+            if digest.get("total_actionable_alerts") is not None and digest.get("total_actionable_alerts") != len(alerts):
+                errors.append("monitoring_digest.total_actionable_alerts != len(alerts)")
+            if (
+                isinstance(digest.get("new_alerts_to_send"), int)
+                and isinstance(digest.get("suppressed_already_notified"), int)
+                and digest["new_alerts_to_send"] + digest["suppressed_already_notified"] != len(alerts)
+            ):
+                errors.append("monitoring_digest alert sum != len(alerts)")
 
     # 7. Delayed backfill integrity: delayed_ingest_backfill must not have alert_emitted=True labeled as new_discovery
     if isinstance(tracked, list):

@@ -1,85 +1,71 @@
 ---
 name: search-coverage-omission-analyzer
-version: 1.0.0
+version: 2.0.0
 description: >-
-  Source-bound scientific search coverage and omission analysis skill (challenge-0467f5db).
-  Freezes an auditable known-reference denominator, aligns Crossref/EuropePMC/publisher/local
-  search rounds by DOI/PMID/PMCID/arXiv and normalized title-author-year keys, computes exact
-  coverage and round-by-round marginal gain, classifies every omitted item with query/field/
-  time-window/source evidence, detects empty synonym-spinning ("补检空转"), and separates
-  organizer-local incremental import states from query gains without fabricating live remote
-  coverage or missing citations.
+  Source-bound scientific search recall and omission audit skill (challenge-0467f5db).
+  Freezes known-reference and anchor/seed denominators, builds PICO/concept query-gap
+  matrices, quantifies order-independent unique marginal recall per database and
+  1-hop backward/forward citation-snowballing vs keyword blindspots, attributes
+  language/date-window/preprint/field/synonym leakage, proposes precision-guarded
+  refined queries, and validates outputs without deadlocking.
 ---
 
 # Search Coverage & Omission Analyzer (`challenge-0467f5db`)
 
-Follow this 5-step protocol for every case (`/input/case.json`, `/input/task.md`, and supplied source documents, Crossref/EuropePMC/publisher payloads, reference graphs, query logs, and incremental import state files). Work under `/app/work`, write final deliverables to `/app/output` (including `result.json` with `case_id` and all `output_contract` fields), and never fabricate remote live coverage or missing literature.
+Audit `/input` (`case.json`, `task.md`, Crossref/EuropePMC/publisher payloads, `.bib`/`.ris`/`.csv`/`.pdf`, retained reference graphs, query logs, and `incremental_import_states`). Work under `/app/work` and deliver `/app/output/result.json` (matching `case_id` and `output_contract`). Never define the denominator from retrieved hits, drop missed references, claim omission dropped on zero-hit spin, or fabricate live remote coverage.
 
 ---
 
-## Step 1 — Inspect Input Boundary, Sources & Contract
+## Step 1 — Inventory & Deterministic Recall Pre-Flight (`< 2s`)
 
-Run the zero-dependency coverage analyzer first to inventory `/input`:
+Run the zero-dependency analyzer first (auto-discovers `/input` or `./input` if `--input-dir` is omitted):
 ```bash
-python3 -B /skills/weekly-skill/scripts/analyze_coverage.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/analyze_coverage.py \
   --input-dir /input \
   --out /app/work/coverage_analysis.json \
   --md-out /app/work/coverage_report.md
 ```
-Confirm from `/app/work/coverage_analysis.json`:
-- `case_id`, `output_contract`, and the specific research scope, databases, fields, and time windows defined in `task.md` and `case.json`.
-- Actual local files discovered (PDFs, Crossref/EuropePMC/publisher JSON/XML, retained reference graphs, query iteration logs, and any `incremental_import_state` manifests).
-- **Never assume live network reachability** unless explicitly authorized and observed; clearly distinguish local frozen corpora/responses from live remote databases.
+Inspect `/app/work/coverage_analysis.json`:
+- Verify `case_id`, `output_contract`, `local_boundary` (`live_remote_coverage: "not_checked_offline"`), and `pdf_previews` (`needs_ocr`).
+- Confirm `reference_set_summary` (`raw_reference_count`, `eligible_reference_count`, `duplicate_count`, `retracted_or_unavailable_count`, `anchor_seed_count`).
 
 ---
 
-## Step 2 — Freeze & Deduplicate the Known-Reference Denominator
+## Step 2 — Anchor Recall, PICO Gap Matrix & Per-DB Marginal Contribution
 
-1. **Never define the denominator from search results ("以结果定义分母")**: construct `frozen_reference_set` strictly from supplied reference lists, review bibliographies, expert seed sets, or retained reference graphs.
-2. Normalize identifiers (`doi`, `pmid`, `pmcid`, `arxiv_id`) and compute a fallback fingerprint `(norm_title, first_author_surname, year)`.
-3. Flag and preserve—never silently drop—anomalous items:
-   - `retracted` or `withdrawn`
-   - `unavailable_fulltext` / `paywalled`
-   - `identifier_conflict` (e.g., DOI points to different title/year than citation record)
-   - `duplicate_in_reference_set` (deduplicate into `eligible_reference_count` while logging `raw_reference_count` and merge reason)
-   - `missing_metadata`
-4. Keep every omitted item in the denominator (or explicitly separated in `ineligible_excluded` with documented exclusion rationale). Never mark an unfound item as "irrelevant" just because queries missed it.
-
----
-
-## Step 3 — Align Search Rounds, Measure Coverage & Detect Empty Spin
-
-1. Align each search round (`query_rounds[]`) and any `incremental_import_states[]` against `frozen_reference_set` using explicit match tiers (`exact_doi`, `exact_pmid`, `exact_pmcid`, `exact_arxiv`, `title_author_year_match`, `unmatched`).
-2. Compute deterministic counts:
-   - `covered_count + omitted_count == eligible_reference_count`
-   - `coverage_rate = covered_count / eligible_reference_count`
-   - `omission_rate = omitted_count / eligible_reference_count`
-3. Track per-round marginal gain (`new_unique_hits`, `duplicate_hits_already_covered`, `cumulative_coverage_rate`):
-   - If a supplementary query round yields `new_unique_hits == 0` (`is_empty_spin: true`), **flag it honestly as zero marginal gain**—never claim omission decreased ("补检空转").
-   - Separate hits gained via `incremental_import_state` (organizer-local corpus ingestion) from hits gained via query reformulation.
+1. **Frozen Denominator & Anchor/Seed Recall (`anchor_seed_recall`)**:
+   - Preserve `covered_count + omitted_count == eligible_reference_count` (`Tier 1 DOI`, `Tier 2 PMID/PMCID/arXiv`, `Tier 3 title+first_author+year`). Flag identifier conflicts (`sim < 0.55`) and retracted/unavailable records in `uncertainties[]` without silently deleting them.
+   - Report `anchor_recall_rate` (`anchor_covered / anchor_total`) and `omitted_anchor_ids[]` separately.
+2. **PICO / Concept Facet Matrix (`pico_concept_coverage_matrix`)**:
+   - Evaluate hit coverage per PICO/concept facet (`expected_ref_count`, `covered_ref_count`, `facet_recall_rate`, `missing_terms_in_queries`).
+3. **Order-Independent Database Contribution (`database_contribution_matrix`) & Round Progression**:
+   - Report each `source_db`'s `db_recall_rate`, `unique_covered_count`, `unique_marginal_recall`, `leave_one_out_recall_drop`, and `precision_proxy`.
+   - Separate `incremental_import` gains from query gains; flag any `supplemental_query` with `new_unique_hits == 0` as `is_empty_spin: true` (`reported_omission_decreased: false`).
 
 ---
 
-## Step 4 — Classify Every Omission & Design Targeted Recovery
+## Step 3 — Citation-Snowballing Blindspots & Leakage Attribution
 
-For every missed reference item (`omitted_items[]`), assign a root-cause category from [miss-taxonomy.json](references/miss-taxonomy.json) (`query_synonym_miss`, `field_restriction_too_narrow`, `time_window_truncation`, `source_db_not_indexed`, `identifier_anomaly_or_conflict`, `retracted_or_unavailable`, `screening_false_exclusion`, `incremental_import_pending`, `other`) and bind it to:
-- Specific `query_id`, `search_field` (e.g., `title_only` vs `title_abstract_keywords`), `time_window`, and `source_db` that failed to retrieve it.
-- Concrete, non-vague `root_cause_evidence` copied from the actual query parameters and reference metadata.
-- Actionable `targeted_supplemental_query` (or explicit `stopping_criterion_met` / `manual_review_target` when residual omissions cannot be resolved within local authorized sources).
-
-Assemble `/app/output/result.json` with `case_id`, `output_contract` fields, `result`, `evidence[]` (verbatim excerpts grounded in input sources), `status`, `status_reason`, and `uncertainties[]`.
+1. **Snowballing vs. Keyword Blindspots (`snowballing_analysis`)**:
+   - Using keyword-covered hits as seeds over the local citation graph, quantify 1-hop `backward_snowball_recoverable_count`, `forward_snowball_recoverable_count`, `combined_keyword_plus_snowball_recall`, `keyword_blindspot_rescue_rate`, and `unreached_by_keyword_and_snowball_ids`.
+2. **Omission & Leakage Classification (`omitted_items[]` + `leakage_attribution`)**:
+   - Classify every omitted item using [miss-taxonomy.json](references/miss-taxonomy.json) (`query_synonym_miss`, `field_restriction_too_narrow`, `time_window_truncation`, `source_db_not_indexed`, `language_filter_leakage`, `preprint_filter_leakage`, `identifier_anomaly_or_conflict`, `retracted_or_unavailable`, `screening_false_exclusion`, `incremental_import_pending`).
+   - Bind each to `attributed_query_id`, `attributed_field`, `attributed_source`, `leakage_axis`, and verbatim `root_cause_evidence`.
+3. **Precision-Guarded Refined Queries (`refined_query_proposals`)**:
+   - Propose targeted Boolean/fielded queries keeping core PICO `AND`-intersection intact and restricting new synonyms to `[Title/Abstract]` (`estimated_noise_risk`, `precision_guard_strategy`) so recall rises without precision blow-up.
 
 ---
 
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
+## Step 4 — Status Discipline, Evidence Grounding & Non-Deadlocking Validation
 
+- Set `status: "success"` on clean solvable local benchmarks (zero retracted/unavailable/conflict/empty-spin/OCR/pending-import blockers); use `"partial"` only when genuine anomalies or missing/scanned materials limit completeness.
+- Ground every `evidence[].verbatim_excerpt` in `/input` or `coverage_analysis.json`, then run the validator once:
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_coverage_output.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_coverage_output.py \
   --case-json /input/case.json \
   --analysis-json /app/work/coverage_analysis.json \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (denominator mismatch, missing omitted-item attribution, false omission reduction on zero-hit spin, ungrounded `verbatim_excerpt`, fabricated live remote coverage claim, or placeholder text) until exit code `0`.
-
-For matching rules, miss taxonomy details, and stopping rules, read [coverage-omission-playbook.md](references/coverage-omission-playbook.md).
+- **Exit `1`**: Hard contract/integrity failure (wrong `case_id`, denominator tampering, false spin reduction, ungrounded quote, placeholder text) — fix and re-run once. **Exit `0` with `warnings[]`**: Advisory V2 enrichment hints only.
+- See [coverage-omission-playbook.md](references/coverage-omission-playbook.md) for matching tiers and stopping criteria.

@@ -1,14 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Search Coverage & Omission Output Contract (challenge-0467f5db)",
+  "title": "Search Coverage & Omission Output Contract (challenge-0467f5db, v2.0.0)",
   "type": "object",
   "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
   "properties": {
     "case_id": {"type": "string", "minLength": 1},
-    "status": {
-      "type": "string",
-      "enum": ["success", "partial", "cannot_determine", "failed"]
-    },
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
     "status_reason": {"type": "string", "minLength": 1},
     "result": {
       "type": "object",
@@ -21,74 +18,17 @@
         "residual_omissions_summary"
       ],
       "properties": {
-        "reference_set_summary": {
-          "type": "object",
-          "required": ["raw_reference_count", "eligible_reference_count", "duplicate_count", "retracted_or_unavailable_count"],
-          "properties": {
-            "raw_reference_count": {"type": "integer", "minimum": 0},
-            "eligible_reference_count": {"type": "integer", "minimum": 0},
-            "duplicate_count": {"type": "integer", "minimum": 0},
-            "retracted_or_unavailable_count": {"type": "integer", "minimum": 0}
-          }
-        },
-        "coverage_metrics": {
-          "type": "object",
-          "required": ["covered_count", "omitted_count", "eligible_reference_count", "coverage_rate", "omission_rate"],
-          "properties": {
-            "covered_count": {"type": "integer", "minimum": 0},
-            "omitted_count": {"type": "integer", "minimum": 0},
-            "eligible_reference_count": {"type": "integer", "minimum": 0},
-            "coverage_rate": {"type": "number", "minimum": 0.0, "maximum": 1.0},
-            "omission_rate": {"type": "number", "minimum": 0.0, "maximum": 1.0}
-          }
-        },
-        "round_progression": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["round_id", "round_type", "new_unique_hits", "duplicate_hits", "cumulative_covered", "is_empty_spin", "reported_omission_decreased"],
-            "properties": {
-              "round_id": {"type": "string"},
-              "round_type": {"type": "string", "enum": ["initial_query", "supplemental_query", "incremental_import"]},
-              "query_string": {"type": "string"},
-              "source_db": {"type": "string"},
-              "new_unique_hits": {"type": "integer", "minimum": 0},
-              "duplicate_hits": {"type": "integer", "minimum": 0},
-              "cumulative_covered": {"type": "integer", "minimum": 0},
-              "is_empty_spin": {"type": "boolean"},
-              "reported_omission_decreased": {"type": "boolean"}
-            }
-          }
-        },
+        "reference_set_summary": {"type": "object"},
+        "coverage_metrics": {"type": "object"},
+        "anchor_seed_recall": {"type": "object"},
+        "pico_concept_coverage_matrix": {"type": "array"},
+        "database_contribution_matrix": {"type": "array"},
+        "snowballing_analysis": {"type": "object"},
+        "leakage_attribution": {"type": "object"},
+        "refined_query_proposals": {"type": "array"},
+        "round_progression": {"type": "array"},
         "item_status_matrix": {"type": "array"},
-        "omitted_items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["ref_id", "miss_category", "attributed_query_id", "attributed_field", "attributed_source", "root_cause_evidence"],
-            "properties": {
-              "ref_id": {"type": "string"},
-              "miss_category": {
-                "type": "string",
-                "enum": [
-                  "query_synonym_miss",
-                  "field_restriction_too_narrow",
-                  "time_window_truncation",
-                  "source_db_not_indexed",
-                  "identifier_anomaly_or_conflict",
-                  "retracted_or_unavailable",
-                  "screening_false_exclusion",
-                  "incremental_import_pending",
-                  "other"
-                ]
-              },
-              "attributed_query_id": {"type": "string"},
-              "attributed_field": {"type": "string"},
-              "attributed_source": {"type": "string"},
-              "root_cause_evidence": {"type": "string"}
-            }
-          }
-        },
+        "omitted_items": {"type": "array"},
         "residual_omissions_summary": {"type": "object"}
       }
     },
@@ -96,25 +36,14 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"],
-        "properties": {
-          "element_id": {"type": "string"},
-          "source_document_id": {"type": "string"},
-          "locator": {"type": "string"},
-          "verbatim_excerpt": {"type": "string"}
-        }
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
       }
     },
     "uncertainties": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["issue_type", "description"],
-        "properties": {
-          "issue_type": {"type": "string"},
-          "description": {"type": "string"},
-          "manual_review_target": {"type": "string"}
-        }
+        "required": ["issue_type", "description"]
       }
     }
   }

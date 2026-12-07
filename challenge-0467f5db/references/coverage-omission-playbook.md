@@ -1,34 +1,25 @@
-# Search Coverage & Omission Analysis Playbook (`challenge-0467f5db`)
+# Search Coverage & Omission Analysis Playbook (`challenge-0467f5db`, v2.0.0)
 
 ## 1. Core Invariants (Four Anti-Patterns Blocked)
 
 1. **Never define the denominator from retrieved results ("以结果定义分母")**:
-   - `eligible_reference_count` must come exclusively from the frozen known-reference set (`reference_set` / review bibliography / retained reference graph / seed list).
+   - `eligible_reference_count` comes exclusively from `frozen_reference_set` (seed sets, reviews, retained reference graphs).
    - `covered_count + omitted_count == eligible_reference_count` is enforced deterministically.
 2. **Never discard missed reference items as "irrelevant" ("把没找到当作不相关")**:
-   - Every item in `frozen_reference_set` receives a status: `covered`, `omitted`, or `ineligible_with_reason` (e.g., explicitly retracted/out-of-scope per case criteria).
+   - Every item in `frozen_reference_set` receives `covered` or `omitted` status and explicit anchor/seed tagging (`is_anchor`).
 3. **Never give vague omission attributions ("归因泛泛")**:
-   - Each item in `omitted_items[]` must pinpoint at least one concrete mechanism: `query_id`, `search_field`, `time_window`, `source_db`, or `identifier_issue`, backed by verbatim query/metadata evidence.
+   - Pinpoint `attributed_query_id`, `attributed_field`, `attributed_source`, `leakage_axis`, and verbatim `root_cause_evidence`.
 4. **Never report empty synonym-spinning as omission reduction ("补检空转")**:
-   - Each supplementary search round logs `new_unique_hits`, `duplicate_hits`, and `cumulative_coverage_rate`.
-   - If `new_unique_hits == 0`, `is_empty_spin` is `true` and omission has **not** decreased.
+   - If `new_unique_hits == 0` in a `supplemental_query`, `is_empty_spin` must be `true` and `reported_omission_decreased` `false`.
 
-## 2. Reference Set Freezing & Matching Tiers
+## 2. Recall Audit Extensions (V2)
 
-- **Tier 1 (`exact_doi`)**: Case-insensitive stripped DOI (`https://doi.org/` prefix removed, trimmed).
-- **Tier 2 (`exact_pmid` / `exact_pmcid` / `exact_arxiv`)**: Canonicalized numeric/string IDs.
-- **Tier 3 (`title_author_year_match`)**: Lowercased alphanumeric title (stop-punctuation stripped) + normalized first-author surname + exact publication year (`±1` year flagged as `year_drift_warning`).
-- **Conflict Handling**: If a Tier-1 ID matches a record whose normalized title similarity is `< 0.55`, do **not** auto-merge; flag `identifier_anomaly_or_conflict` in `uncertainties[]`.
+- **Anchor / Seed-Set Recall (`anchor_seed_recall`)**: Report `anchor_covered / anchor_total` separately so missing a landmark paper is never masked by high overall recall.
+- **PICO / Concept Facet Matrix (`pico_concept_coverage_matrix`)**: Map query terms against PICO/concept facets to detect missing concept blocks or unqueried synonyms.
+- **Per-Database Unique Contribution (`database_contribution_matrix`)**: Order-independent `db_recall_rate`, `unique_covered_count`, `unique_marginal_recall`, `leave_one_out_recall_drop`, and `precision_proxy`.
+- **Citation Snowballing vs. Keyword Blindspots (`snowballing_analysis`)**: Traverse 1-hop backward references and forward citations from keyword-covered hits across the local `reference_graph` to quantify `keyword_blindspot_rescue_rate` and `unreached_by_keyword_and_snowball_ids`.
+- **Leakage Attribution & Precision-Guarded Queries**: Attribute `time_window`, `language_filter`, `preprint_filter`, `search_field`, `vocabulary_synonym`, `database_coverage`, `screening_filter`, and `incremental_import` leakage, and propose precision-guarded Boolean expansions (keeping core PICO `AND` intersection + `[Title/Abstract]` scoping).
 
-## 3. Incremental Import States vs. Query Gains
+## 3. Clean vs. Partial Status Rules
 
-In organizer-local source-bound cases, input payloads may contain `incremental_import_state` snapshots (e.g., Wave 1 local batch vs. Wave 2 imported Crossref/EuropePMC/publisher records).
-- Always separate **corpus expansion via local import** (`source_import_gain`) from **search-strategy improvement via query reformulation** (`query_strategy_gain`).
-- Never claim global live remote coverage or latest-publication novelty when operating solely on frozen local files.
-
-## 4. Stopping Criteria for Supplementary Search
-
-Stop supplementary rounds and document residual omissions when any of the following hold:
-1. All recoverable categories (`query_synonym_miss`, `field_restriction_too_narrow`, `time_window_truncation`) have been tested and marginal gain drops to `0` across two distinct strategy axes.
-2. Remaining omissions belong exclusively to `source_db_not_indexed`, `retracted_or_unavailable`, or `incremental_import_pending` outside the authorized local corpus.
-3. Execution or query budget defined by `case.json` is reached.
+- Set `status: "success"` when local inputs are readable, denominator is non-zero, and no anomalies (`retracted_or_unavailable`, `identifier_anomaly_or_conflict`, `empty_spin_round`, `scanned_pdf_needs_ocr`, `incremental_import_pending`) block complete audit. Always state `live_remote_coverage: "not_checked_offline"` in `local_boundary` without falsely marking clean local cases as `"partial"`.

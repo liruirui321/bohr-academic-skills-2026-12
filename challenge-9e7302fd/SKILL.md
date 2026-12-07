@@ -1,81 +1,65 @@
 ---
 name: methodology-stats-reviewer
-version: 1.0.0
+version: 2.0.0
 description: >-
-  Source-bound research methodology and statistical review skill
-  (challenge-9e7302fd). Audits study design, variable definitions, statistical
-  methods/assumptions, sample size/power, and result reporting across the 6
-  required facets; runs deterministic CI/p-value/percentage math checks;
-  separates not_reported from methodological_error; calibrates severity with
-  explicit rationale; and enforces verbatim source grounding.
+  Source-bound research methodology and statistical review skill (challenge-9e7302fd).
+  Performs full-text sentence indexing with PDF hyphenation cleanup, audits
+  experimental design/controls/confounders/randomization/blinding, detects
+  train-test data leakage, batch effects, pseudoreplication, p-hacking, and
+  uncorrected multiplicity, runs deterministic CI/df/percentage checks plus
+  pure-stdlib CSV/table recalculations, guards third-party/control/exploratory
+  statements against false positives, and validates with a non-deadlocking auditor.
 ---
 
-# Research Methodology & Statistical Review Protocol (`challenge-9e7302fd`)
+# Research Methodology & Statistical Review (`challenge-9e7302fd`)
 
-Follow this 4-step workflow for every case (`/input/case.json`, `/input/task.md`, and raw materials such as `.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.json`). Deliver an itemized, author-actionable review checklist in `/app/output/result.json` (plus optional `/app/output/review_report.md`). Never fabricate missing statistics, p-values, or unreadable PDF text.
+Conduct a source-bound, sentence-grounded **Methodology & Statistical Review (研究方法与统计审查)** over `/input` (`case.json`, `task.md`, `.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.tsv`, `.json`). Deliver an itemized, severity-ranked review checklist in `/app/output/result.json` plus every file/field in `case.json`'s `output_contract`. Never substitute prose summaries for located defects or fabricate unreadable pages/statistics.
 
 ---
 
-## Step 1 — Deterministic Extraction & Statistical Math Pre-Flight
+## Step 1 — Full-Text Indexing & Statistical Recalculation Pre-Flight (`< 2s`)
 
-Run the zero-dependency inspector into `/app/work/inspection.json` and `/app/work/source_index.json`:
+Run the zero-dependency inspector once (auto-discovers `/input`, `/app/input`, `./input`, or cwd):
 ```bash
-python3 -B /skills/weekly-skill/scripts/inspect_methodology_stats.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/inspect_methodology_stats.py \
   --case-json /input/case.json \
-  --task-md /input/task.md \
   --out /app/work/inspection.json
 ```
-Review `inspection.json` carefully:
-- Lock `case_id`, `output_contract`, and file extraction status (`scanned_pages`, `extraction_warnings`). If statistical tables or PDF pages are unreadable/missing, record them in `uncertainties` and `unchecked_items`—never invent numbers.
-- Inspect automated methodological cues:
-  - `design_cues`: study design type, control/blinding/randomization indicators.
-  - `variable_and_missing_cues`: cutoffs, unit conversions, missing-data handling (`complete-case`, `LOCF`, `imputation`).
-  - `stat_method_cues`: tests, repeated-measures/clustering keywords, multiple-comparison corrections.
-  - `power_sample_cues`: sample size calculation parameters (`alpha`, `power`, effect size), dropout/ITT/PP notes.
-  - `math_consistency_alerts`: deterministic flags where a reported point estimate lies outside its own 95% CI, a ratio 95% CI spans `1.0` while claiming `p < 0.05`, or reported `k/n (pct%)` mismatches arithmetic.
+Inspect `/app/work/inspection.json` and `/app/work/source_index.json` before drafting findings:
+1. **Coverage & Extraction Honesty**: Check `coverage_inventory` (`total_sentences`, `truncation_applied: false`) and `has_incomplete_extraction` (`scanned_pages`). If pages/tables are unreadable, set `status.code = "partial"` and list gaps in `uncertainties` + `unchecked_items`.
+2. **Design, Leakage & Pseudoreplication Cues**: Inspect `design_cues`, `causal_overclaim_cues`, `data_leakage_and_batch_cues`, `pseudoreplication_and_multiplicity_cues`, `cross_section_n_tracking`, and `attribution_and_control_guards`.
+3. **Math & Programmatic Data Recalculation**: Inspect `math_consistency_alerts` (`ESTIMATE_OUTSIDE_CI`, `CI_CROSSES_NULL_WITH_SIG_P`, `DF_SAMPLE_SIZE_MISMATCH`, `PERCENTAGE_ARITHMETIC_MISMATCH`, `SKEWED_NONNEGATIVE_PARAMETRIC_FLAG`) and `recalculation_checks` (recomputed Welch/paired `t`, Fisher exact `p`, OR, train/test subject overlap, and batch confounding on any `.csv`/`.tsv` in `/input`).
 
 ---
 
-## Step 2 — Five Methodological Dimensions & Six General Facets
+## Step 2 — Five Methodological Dimensions × Six General Facets
 
-Evaluate **all 5 methodological dimensions** AND **all 6 general review facets** (`factual_verification`, `citation_support`, `method_design`, `statistical_reporting`, `argument_chain`, `academic_norms`):
-
-1. **`study_design` (`method_design`)**: Does the design answer the research question? Are control groups, randomization/blinding, confounding control, and primary endpoints properly established and pre-specified?
-2. **`variable_definition` (`method_design`)**: Are exposure, outcome, covariates, cutoffs, units, and missing-data rules consistent between Methods and Results? Does variable type match the chosen statistical model (e.g., avoid OLS on binary/survival outcomes without justification)?
-3. **`statistical_methods` (`method_design` / `statistical_reporting`)**: Do tests match data distribution, independence/pairing/clustering structure, multiple comparisons (`Bonferroni`/`FDR`/`Holm`), interaction checks, and sensitivity analyses?
-4. **`sample_size_power` (`method_design` / `statistical_reporting`)**: Are power assumptions (effect size source, `alpha`, `1-beta`) reported and coherent with actual enrolled/analyzed `N` and attrition?
-5. **`result_reporting` (`statistical_reporting` / `factual_verification`)**: Are effect sizes + 95% CIs, exact p-values, test statistics + degrees of freedom, and Table/Figure/Text numbers mutually consistent and aligned with reporting standards (`CONSORT`/`STROBE`/`PRISMA`/`ARRIVE`)?
-6. **Cross-cutting checks**: `citation_support`, `argument_chain` (e.g., overclaiming beyond statistical evidence), and `academic_norms` (ethics/IRB, data/code/statistical script availability, COI).
+Audit **all 5 dimensions** AND **all 6 general facets** (`factual_verification`, `citation_support`, `method_design`, `statistical_reporting`, `argument_chain`, `academic_norms`):
+1. **`study_design` (`method_design`)**: Design-to-question match, randomization sequence/concealment, blinding, concurrent vs historical controls, confounder adjustment, immortal-time/selection bias, and causal overclaiming on observational data.
+2. **`variable_definition` (`method_design`)**: Exposure/outcome/covariate definitions, cutoff stability, missing-data handling (`complete-case`/`LOCF`/`MI`), model-to-outcome fit (no OLS on binary/survival), **train-test data leakage** (pre-split scaling/SMOTE/feature selection, subject-level overlap), and **batch effects**.
+3. **`statistical_methods` (`method_design` / `statistical_reporting`)**: Independence/pairing/clustering, **pseudoreplication** (technical/cell/ROI replicates treated as independent `n`), skewness vs parametric tests, **multiple-testing correction** (`Bonferroni`/`Holm`/`FDR`), p-hacking spin (`p=0.06` claimed effective), and sensitivity checks.
+4. **`sample_size_power` (`method_design` / `statistical_reporting`)**: A priori `alpha`, `1-beta`, effect-size source, enrolled vs analyzed `N` reconciliation across sections/tables, and attrition/ITT/PP consistency.
+5. **`result_reporting` (`statistical_reporting` / `factual_verification` / `citation_support` / `academic_norms`)**: Effect sizes + 95% CIs, exact `p`-values, `t(df)`/`F` vs `N`, Table/Text/CSV recalculated parity, reporting guidelines (`CONSORT`/`STROBE`/`ARRIVE`), ethics/IRB, and code/data availability.
 
 ---
 
-## Step 3 — Separate `not_reported` vs `methodological_error` & Calibrate Severity
+## Step 3 — Separate `not_reported` vs Errors, Guard False Positives & Calibrate Severity
 
-Every item in `result.findings` MUST include:
-- **Exact Locator**: `file`, `section`, `page` (if `.pdf`), `paragraph`/`table`, and `locator_string`.
-- **Verbatim Quote**: `source_quote` copied strictly from `/app/work/source_index.json`.
-- **Gap Classification (`reporting_gap_type`)**:
-  - `not_reported` (pairs with `category: "insufficient_evidence"`): paper omitted a required parameter (e.g., alpha/power, missing-data strategy, exact p-value) — **DO NOT label omission as a mathematical error (`factual_error`)**.
-  - `methodological_error` / `reporting_contradiction` (pairs with `category: "factual_error"`): verified wrong test (e.g., unpaired test on paired data, pseudoreplication), CI/p-value contradiction, point estimate outside CI, or table/text numeric mismatch.
-  - `compliance_issue`: missing guideline/ethics/COI/registration disclosure.
-  - `advisory` (`acceptable_with_caveat`): valid practice that could be strengthened (NEVER mark `critical`, and do NOT flag acceptable methods as fatal errors).
-- **Calibrated Severity (`critical` | `major` | `minor` | `info`)**: justify why via `severity_rationale` (impact on primary conclusion, validity/bias, or reproducibility—never label everything `major` or `critical`).
-- **Actionable Recommendation**: name the exact section/table/model and concrete fix (e.g., "Replace independent t-test in Methods para 2 with paired t-test or mixed-effects model accounting for subject ID...").
-
-Write `/app/output/result.json` with `case_id`, `result`, `evidence`, `status`, `uncertainties`, `changes`, and all `output_contract` fields.
+- **Guard False Positives**: Never flag cited third-party work, negative/sham/placebo controls, explicit limitations, non-parametric tests on skewed data, or explicitly labeled exploratory subgroup analyses as author defects.
+- **Separate Gap Types**: Use `reporting_gap_type: "not_reported"` (`category: "insufficient_evidence"`) for omitted parameters; reserve `methodological_error` / `reporting_contradiction` (`category: "factual_error"`) for verified wrong tests, data leakage, pseudoreplication, or math/recalculation contradictions; use `advisory` (`severity != "critical"`) for optional improvements.
+- **Severity-Ranked Defect Output**: Populate `result.findings[]` ranked by `severity` (`critical` -> `major` -> `minor` -> `info`) with `severity_rationale`, exact `location` (`file`, `section`, `page`, `paragraph`/`sentence`, `locator_string`), verbatim `source_quote`, `judgment_basis`, and concrete **remediation recipe** naming the exact section/table/model to revise. Set `status.code = "success"` on clean complete inputs (`"partial"` only when materials are missing/unreadable).
 
 ---
 
-## Step 4 — Deterministic Math, Grounding & Contract Audit
+## Step 4 — Non-Deadlocking Deterministic Audit
 
-Run the auditor until exit code `0`:
+Run the auditor **once** after writing `/app/output/result.json` (and any extra `output_contract` files):
 ```bash
-python3 -B /skills/weekly-skill/scripts/audit_methodology_output.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_methodology_output.py \
   --case-json /input/case.json \
   --inspection-json /app/work/inspection.json \
   --out-dir /app/output \
   --out /app/work/audit_report.json
 ```
-Resolve any non-zero error (`MISSING_DIMENSION_COVERAGE`, `QUOTE_NOT_FOUND_IN_SOURCE`, `SWAPPED_METRIC`, `NOT_REPORTED_MISLABELED_AS_ERROR`, `VAGUE_OR_EMPTY_RECOMMENDATION`, `ADVISORY_CANNOT_BE_CRITICAL`) before completing.
-
-For detailed statistical rubrics and calibration rules, see [methodology-stats-playbook.md](references/methodology-stats-playbook.md).
+- **Exit `1` (`critical_errors`)**: Missing/invalid `result.json`, empty `result` or missing `output_contract` file, `case_id` mismatch, or unreplaced placeholder — fix immediately and re-run once. **Exit `0` (`warnings[]`)**: Advisory style/locator/quote/math diagnostics without retry deadlock.
+- See [methodology-stats-playbook.md](references/methodology-stats-playbook.md) and [output-schema.json](references/output-schema.json).

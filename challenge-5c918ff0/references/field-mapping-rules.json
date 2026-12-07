@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1.0",
+  "schema_version": "1.2.0",
   "source_precedence": [
     "publisher_local",
     "crossref_local",
@@ -26,13 +26,18 @@
     "abstract": ["abstract", "abstractText", "AB", "summary", "abstract_inverted_index", "摘要"]
   },
   "database_query_syntaxes": {
-    "pubmed": {"title_abs": "{term}[tiab]", "mesh": "{term}[mh]", "year": "{y0}:{y1}[dp]"},
-    "europepmc": {"title_abs": "TITLE_ABS:\"{term}\"", "year": "PUB_YEAR:[{y0} TO {y1}]"},
-    "crossref": {"query": "query.bibliographic={term}", "year": "filter=from-pub-date:{y0},until-pub-date:{y1}"},
-    "openalex": {"query": "search={term}", "year": "filter=publication_year:{y0}-{y1}"},
-    "arxiv": {"title_abs": "(ti:\"{term}\" OR abs:\"{term}\")"},
-    "scopus": {"title_abs": "TITLE-ABS-KEY(\"{term}\")", "year": "PUBYEAR > {y0_minus_1} AND PUBYEAR < {y1_plus_1}"},
-    "cnki": {"title_abs": "(TI='{term}' OR AB='{term}')", "year": "YE='{y0}-{y1}'"}
+    "pubmed": {"title_abs": "({term}[tiab] OR {term}[mh])", "year": "{y0}:{y1}[dp]", "pagination": "esearch_retstart_retmax"},
+    "europepmc": {"title_abs": "TITLE_ABS:\"{term}\"", "year": "PUB_YEAR:[{y0} TO {y1}]", "pagination": "cursorMark"},
+    "crossref": {"query": "query.bibliographic={term}", "year": "filter=from-pub-date:{y0}-01-01,until-pub-date:{y1}-12-31", "pagination": "deep_paging_cursor"},
+    "openalex": {"query": "filter=title_and_abstract.search:{term}", "year": "publication_year:{y0}-{y1}", "pagination": "cursor_paging"},
+    "arxiv": {"title_abs": "(ti:\"{term}\" OR abs:\"{term}\")", "year": "submittedDate:[{y0}01010000 TO {y1}12312359]", "pagination": "start_max_results"},
+    "scopus": {"title_abs": "TITLE-ABS-KEY(\"{term}\")", "year": "PUBYEAR > {y0_minus_1} AND PUBYEAR < {y1_plus_1}", "pagination": "cursor_or_start_count"},
+    "cnki": {"title_abs": "(TI='{term}' OR AB='{term}')", "year": "YE='{y0}-{y1}'", "pagination": "page_offset"},
+    "embase": {"title_abs": "('{term}':ti,ab,kw)", "year": "[{y0}-{y1}]/py", "pagination": "session_paging"}
+  },
+  "linkage_relations": {
+    "preprint_published": ["is-preprint-of", "has-preprint", "preprint_of", "published_version"],
+    "erratum_retraction": ["erratum", "correction", "erratum_for", "erratumin", "erratumfor", "retractionin", "retractionof", "expression_of_concern", "update_to"]
   },
   "missing_semantics": {
     "missing_in_source": "Field absent or explicitly empty/NA in the raw source payload.",

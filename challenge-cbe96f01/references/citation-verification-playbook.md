@@ -1,46 +1,32 @@
-# Citation & Fact Verification Playbook (`challenge-cbe96f01`, V2)
+# Citation & Fact Verification Playbook (`challenge-cbe96f01`)
 
-## 1. Core Principle: Citation Presence != Claim Support
-A manuscript can list a syntactically valid bibliography entry (numbered `[k]`, author-year `(Smith, 2020)`, or `.bib` `@article`) while still committing a citation or factual error:
-1. **Over-claim (`partial_support`)**: Cited paper shows in-vitro or correlation results, manuscript claims clinical efficacy or causation.
-2. **Misdirection (`unsupported`)**: Cited paper reports the opposite direction, or measures a different metric/species/cutoff.
-3. **Unverifiable External Source (`unable_to_determine`)**: External paper text is absent from inputs and offline tools cannot retrieve it -> MUST be labeled `verification_status: "pending_review"` (`待复核`), NEVER guessed.
-4. **Full Alignment (`full_support`)**: Provided source excerpt supports the exact claim, magnitude, direction, and scope.
-
----
-
-## 2. Source Reliability Tiers & Version/Retraction Checks
-- **Tier 1 (Peer-reviewed primary / official dataset / guideline)**: Check version, errata, corrigenda.
-- **Tier 2 (Preprints: arXiv / bioRxiv / medRxiv / SSRN / Research Square)**: Valid to cite as *unreviewed preprints*, defective if presented as settled peer-reviewed consensus or if superseded.
-- **Tier 3 (Secondary review / textbook / news / unverified blog)**: Flag when a quantitative empirical claim relies solely on a secondary citation instead of the primary study.
-- **Retraction / Expression of Concern / Withdrawn**: Immediately flag `critical` `factual_error` if a cited work carries a retraction/withdrawal notice without explicit discussion.
+## 1. Atomic Claim Decomposition & 4-State Support Matrix
+Break compound or multi-citation sentences (`"X reduces Y by 20% in patients [1,2]"`) into atomic `(claim, cited_ref)` pairs before judging support:
+1. **`full_support`**: Provided source matches claim entity, scope, numeric/unit values, statistical direction, and attribution.
+2. **`partial_support`**: Source supports part of the claim, or the manuscript inflates scope (`in vitro` / murine / subgroup -> human clinical / overall), drops boundary conditions, or relies on secondary citation laundering (`"as cited in [1]"`).
+3. **`unsupported`**: Source reports the opposite direction (`direction_flip`), incompatible metric/unit/`p`-value (`numeric_mismatch`), wrong author/year (`citation_misattribution`), unrelated topic, or is marked `RETRACTED` / `Withdrawn`.
+4. **`unable_to_determine`**: External paper full text is absent from `/input/` -> MUST be marked `verification_status: "pending_review"` (`待复核`), NEVER guessed.
 
 ---
 
-## 3. Mandatory 6-Facet Coverage Matrix
-
-| Facet Key | Scope | Minimum Check |
-| --- | --- | --- |
-| `factual_verification` | Dates, entities, source tiers, cross-section numbers (`N`, `%`, units) | Cross-check Abstract vs Methods vs Results vs Tables via `numeric_cross_check_table` |
-| `citation_support` | In-text `[k]` and `(Author, Year)` vs Bibliography & `.bib` & local sources | 4-state verdict (`full_support`/`partial_support`/`unsupported`/`unable_to_determine`), orphan & uncited checks |
-| `method_design` | Cited protocols, baselines, control specs | Verify cited methods match manuscript's actual usage |
-| `statistical_reporting` | Reported p-values, CIs, test stats vs tables/citations | Flag contradictions between text claims and tabulated statistics |
-| `argument_chain` | Inference from cited facts/data to conclusion | Spot logical leaps, circular citations, missing caveats |
-| `academic_norms` | Authorship, duplicate publication signals, Data/Code, Ethics/IRB, COI | Check presence and internal consistency of norm statements |
+## 2. Parity & Source Reliability Checks
+- **Numeric / Unit / Statistical-Direction Parity**: Compare magnitudes, percentages, `p`-values, `N`/`n`, units (`mg/kg` vs `ug/kg`), and effect polarity (`increase`/`significant` vs `decrease`/`null`/`non-significant`) between claim and cited source, and across Abstract / Methods / Results / Tables.
+- **Scope Inflation**: Flag transitions from cell culture, animal models (`mouse`, `murine`, `rat`), pilot studies, or subgroup/correlation results to broad human clinical or causal claims.
+- **Citation Misattribution & Reference Integrity**: Flag orphan `[N]` citations missing from Bibliography, uncited references, and `(Author, Year)` mismatches against the bibliography.
+- **Retraction, Erratum & Preprint Tiering**: Flag `RETRACTED` / `Withdrawn` / `Erratum` / `Corrigendum` signals without disclosure, and preprints (`bioRxiv`, `medRxiv`, `arXiv`, `SSRN`) presented as settled peer-reviewed consensus.
+- **Secondary Citation Laundering**: Flag indirect citations (`"cited in"`, `"reviewed in"`, `"quoted by"`, `"apud"`, `"转引自"`) that attribute primary empirical claims to a secondary source without consulting the primary paper.
 
 ---
 
-## 4. Category & Severity Calibration
-
-| Category | Meaning | Allowed Severities |
-| --- | --- | --- |
-| `factual_error` | Verified contradiction with source text, numbers, bibliography, or retraction notice | `critical`, `major`, `minor` |
-| `insufficient_evidence` | Missing citation, unprovided source (`pending_review`), over-claim beyond citation, unstated caveat | `major`, `minor`, `info` (or `critical` only if primary thesis lacks any evidence) |
-| `compliance_issue` | Missing/contradictory Ethics, COI, Data/Code Availability, duplicate submission indicators | `critical`, `major`, `minor` |
-| `advisory` | Helpful refinement where current text is not factually wrong or non-compliant | `minor`, `info` (NEVER `critical`) |
+## 3. Mandatory 6-Facet Coverage & Category/Severity Calibration
+Cover `factual_verification`, `citation_support`, `method_design`, `statistical_reporting`, `argument_chain`, and `academic_norms`:
+- `factual_error` (`critical`/`major`/`minor`): verified contradiction in numbers, direction, attribution, or retraction notice.
+- `insufficient_evidence` (`critical` only if core thesis unsupported; else `major`/`minor`/`info`): missing citation, unprovided source (`pending_review`), scope inflation, or secondary laundering.
+- `compliance_issue` (`critical`/`major`/`minor`): missing/contradictory Ethics/IRB, COI, Data/Code Availability, or duplicate submission.
+- `advisory` (`minor`/`info`, NEVER `critical`): non-defective clarity/completeness improvement.
 
 ---
 
-## 5. Non-Deadlocking Validator Policy (`audit_citation_output.py`)
-- **Blocking (`critical_errors[]`, exit `1`)**: ONLY missing/invalid `result.json`, empty `result` or missing/empty `output_contract` path/field, missing/mismatched `case_id` when `case.json` provides one, and unreplaced placeholders (`TODO`, `TBD`, `FIXME`, `lorem ipsum`, `placeholder`, `[insert...`).
-- **Advisory (`warnings[]`, exit `0`)**: Quote substring mismatches, page bounds, missing facets, `unable_to_determine` not marked `pending_review`, vague recommendations, or status/uncertainty mismatches. Review warnings thoughtfully without entering retry loops.
+## 4. Honest Status & Reproducible Locators
+- Set `status.code = "success"` when all materials in `/input/` are readable and all cited claims are verifiable offline (even if defects are found). Use `"partial"` only when input extraction is incomplete (e.g., scanned PDFs) or cited sources are `unable_to_determine`.
+- Every finding MUST provide `file`, `section`, `page` (`1`-indexed int for PDF, else `null`), `paragraph`, canonical `locator_string` (`paper.pdf#P4:Sec:Results:paragraph3`), and exact verbatim `source_quote` present in `source_index.json`.

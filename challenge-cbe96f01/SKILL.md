@@ -1,119 +1,66 @@
 ---
 name: citation-fact-verifier
-version: 2.0.0
+version: 1.1.0
 description: >-
-  Bilingual (CN+EN) source-bound citation support, fact reliability, numerical
-  consistency, and academic-norm verification skill for challenge-cbe96f01.
-  Auto-discovers /input/ or workspace files, builds claim-citation & numeric
-  cross-check tables, separates citation presence from semantic support
-  (full_support/partial_support/unsupported/unable_to_determine -> pending_review),
-  grounds every finding with verbatim locators, and validates output_contract
-  without retry deadlocks.
+  Source-bound citation verification, atomic claim decomposition, and scientific
+  fact/norm audit skill (challenge-cbe96f01). Decomposes sentences into atomic
+  claims, checks quote/paraphrase/numeric/unit/statistical-direction parity,
+  catches scope inflation, misattribution, retracted/preprint misuse, and
+  secondary citation laundering, and marks unprovided sources pending_review.
 ---
 
-# Citation & Fact Verification Protocol | 引用与事实核验规范 (`challenge-cbe96f01`)
+# Citation & Fact Verification Protocol (`challenge-cbe96f01`)
 
-**Scope & Red Lines (边界与底线)**:
-- Focus strictly on **citation support, source reliability, verbatim evidence localization, numerical/methodological/statistical consistency, argument chain, and academic norms**. Do NOT rewrite/polish the paper or fabricate missing citations, external full text, or unverified numbers.
-- **Zero-Fabrication Rule (严禁编造)**: Never guess unprovided external reference content (`unable_to_determine` -> MUST set `verification_status: "pending_review"` / `待复核`). Never extrapolate unreadable/scanned PDF pages.
-- **No Retry Bloat (零死循环)**: Run the inspector once, author grounded deliverables once, and run the non-deadlocking auditor once (fix only `critical_errors` if any; inspect advisory `warnings` without looping).
+Follow this 4-step source-bound workflow on `/input/case.json`, `/input/task.md`, and local materials (`.pdf`, `.docx`, `.txt`, `.md`, `.bib`, `.ris`, `.tex`, `.json`, `.jsonl`, `.csv`, `.tsv`). Never fabricate missing citations, external full texts, or unverified quotes.
 
----
+## Step 1 — Deterministic Extraction & Atomic Claim Decomposition
 
-## Step 1 — Deterministic Extraction & Cross-Check Pre-Flight | 确定性提取与交叉预检
-
-Run `inspect_citation_case.py` (auto-discovers `/input`, `/app/input`, `./input`, or cwd; tolerates missing `case.json`; uses `pdftotext` + `fitz`/PyMuPDF fallback with hyphenation cleanup):
-
+Run the pre-flight inspector to emit `/app/work/inspection.json` and `/app/work/source_index.json`:
 ```bash
-python3 -B /skills/weekly-skill/scripts/inspect_citation_case.py
+python3 -B /skills/weekly-skill/scripts/inspect_citation_case.py \
+  --case-json /input/case.json \
+  --task-md /input/task.md \
+  --out /app/work/inspection.json
 ```
+Review `inspection.json` before making judgments:
+- Confirm `case_id`, `output_contract`, and `files[].extraction_status`: if any PDF has `scanned_pages` or unreadable/empty text, log exact pages in `uncertainties` and `unchecked_items`—never guess unreadable text.
+- Inspect `atomic_claims`, `citation_claim_alignments`, `cross_section_numeric_conflicts`, `source_reliability_cues`, and `norms_audit`:
+  - **Atomic decomposition**: split multi-citation (`[1,2]`, `[1–3]`) and multi-clause sentences into single claim-to-reference pairs.
+  - **Numeric/unit/direction parity**: catch flipped signs/effects (increase vs decrease, null vs significant), wrong `%`/`p`-values/`N`/units, and Abstract-vs-Methods-vs-Table contradictions.
+  - **Scope & attribution checks**: catch `in vitro`/animal/subgroup-to-human/overall scope inflation, `(Author, Year)` or `[N]` misattribution, `RETRACTED`/`Withdrawn`/`Erratum`/preprint-as-settled misuse, and secondary citation laundering (`as cited in`, `reviewed in`).
 
-Or pass explicit overrides when running in a custom layout (e.g., `--input-dir input --out work/inspection.json`). Read `inspection.json` and `source_index.json` before forming any judgment:
-1. **Contract & Materials (输入与契约)**: Check `case_id`, `output_contract`, `review_facets`, and `files` (`extraction_status`, `scanned_pages`). If any PDF is scanned/empty or unreadable, record exact page/file gaps in `uncertainties` and `result.unchecked_items`, and set `status.code` to `"partial"` or `"unable_to_determine"`.
-2. **Citation Audit (`citation_audit`)**: Review `orphan_numeric_citations` (`[k]`), `uncited_references`, `author_year_orphan_citations` (`(Smith, 2020)`), `uncited_author_year_refs`, and `.bib` entries (`bib_entries_count`).
-3. **Claim-Citation Cross-Check (`claim_citation_cross_check`)**: Inspect pre-linked claims alongside matched bibliography entries, matched local reference excerpts, and `reliability_flags` (`preprint`, `retracted`, `withdrawn`, `erratum_or_corrigendum`).
-4. **Numeric Cross-Check (`numeric_cross_check_table`)**: Compare `N/n`, `%`, `p`-values, `CI`s, and units across `Abstract`, `Methods`, `Results`, `Tables`, `Figures`, and `References` (flag `sample_size_mismatch_suspected`).
+## Step 2 — Six-Facet Coverage & Four-State Citation Verdict
 
----
+Inspect `/app/work/source_index.json` (and raw files) across **all 6 facets** plus task `review_facets`:
+1. **`citation_support`**: assign `citation_support_verdict` per atomic claim:
+   - `full_support`: source matches claim scope, numeric/unit values, statistical direction, and attribution.
+   - `partial_support`: source supports part of claim, or claim over-generalizes/inflates scope or drops conditions.
+   - `unsupported`: source contradicts claim (flipped direction/metric/entity) or cites retracted/misattributed work.
+   - `unable_to_determine`: full text of cited external work is absent from `/input/` -> MUST set `verification_status: "pending_review"` and never guess support.
+2. **`factual_verification`**: source reliability tier (peer-reviewed vs preprint vs secondary vs retracted/erratum) and cross-section numeric consistency.
+3. **`method_design`**: verify cited protocols, organisms/cohorts, baselines, and controls match actual usage.
+4. **`statistical_reporting`**: verify reported `p`-values, CIs, sample sizes, and significance phrasing against tables/captions/sources.
+5. **`argument_chain`**: detect causal leaps, circular citations, subgroup-to-overall generalizations, and missing controls.
+6. **`academic_norms`**: verify authorship/attribution, Ethics/IRB, COI, Data/Code availability, and Funding statements.
 
-## Step 2 — Six-Facet Audit & Four-State Citation Alignment | 六维核验与四态引用对齐
+## Step 3 — Grounded Reporting, Severity & Honest Status
 
-Read full chunks in `source_index.json` (and raw files when tables/context require closer reading). Cover **all 6 required facets** plus any task-specific `review_facets` from `case.json`/`task.md`:
+Every item in `result.findings` MUST satisfy:
+- **Exact Locator**: `location` has `file`, `section`, `page` (integer for PDFs, else `null`), `paragraph`, and canonical `locator_string` (`file#P3:Sec:Results:paragraph2`).
+- **Verbatim Quote**: `source_quote` MUST be an exact substring from `/app/work/source_index.json`.
+- **Category & Severity**: separate `factual_error`, `insufficient_evidence`, `compliance_issue`, `advisory`, `passed`; `advisory` cannot be `critical`; justify severity in `severity_rationale`; supply specific actionable `recommendation`.
+- **Honest `status.code`**: use `"success"` when all local materials are readable and all cited claims are resolvable from `/input/` (even when defects are found); use `"partial"` only when extraction is incomplete or external sources are `unable_to_determine`.
 
-| Facet (`facet`) | Core Checks (核心核查要点) |
-| --- | --- |
-| `citation_support` (引用支持) | Separate **"citation exists"** from **"source supports the claim"**:<br>• `full_support`: local source directly supports claim scope, magnitude, and direction.<br>• `partial_support`: source supports only part of claim, or claim over-generalizes / drops boundary conditions (`结论超出引文范围`).<br>• `unsupported`: local source contradicts claim or measures a different entity/endpoint.<br>• `unable_to_determine`: cited external source is absent from inputs -> MUST set `verification_status: "pending_review"` and list in `pending_review_items`. |
-| `factual_verification` (事实验证) | Check source reliability tier (peer-reviewed vs unreviewed preprint `bioRxiv`/`medRxiv`/`arXiv`/`SSRN` presented as consensus vs secondary review) and retraction/erratum/version mismatches; verify entities, dates, and cross-section numbers (`N`, `%`, units). |
-| `method_design` (方法设计) | Verify cited protocols, baselines, controls, and cohorts match how the manuscript actually implements them. |
-| `statistical_reporting` (统计报告) | Cross-check reported `p`-values, CIs, test names, and sample sizes across prose, tables, and captions. |
-| `argument_chain` (论证链) | Spot logical leaps, circular citations, ungrounded causal claims (`correlation -> causation`), and cherry-picked comparisons. |
-| `academic_norms` (学术规范) | Verify Authorship/CRediT, duplicate publication cues, Data/Code Availability, Ethics/IRB approval, Funding, and Conflict of Interest (COI) statements. |
+Write `/app/output/result.json` with `case_id`, `result`, `evidence`, `status`, `uncertainties`, `changes`, and all `output_contract` fields.
 
-### High-Frequency Failure Modes (`task.md` 对照表)
+## Step 4 — Deterministic Grounding & Contract Audit
 
-| Failure Mode (常见失误) | Required Guardrail (强制处置) |
-| --- | --- |
-| Confusing valid bibliography entry with claim support | Check semantic alignment in local source text; distinguish `full_support` vs `partial_support` vs `unsupported`. |
-| Guessing support for external unprovided citations | Mark `citation_support_verdict: "unable_to_determine"`, `verification_status: "pending_review"`, add to `pending_review_items` & `uncertainties`. |
-| Missing retraction / preprint / erratum status | Inspect `source_reliability_cues` & `reliability_flags`; flag retracted core sources as `critical` `factual_error`. |
-| Unreproducible or fabricated quotes/locators | Copy `source_quote` verbatim from `source_index.json` with exact `file#P{page}:Sec:{section}:{kind}{index}`. |
-| Cross-section numerical contradictions missed | Audit `numeric_cross_check_table` across Abstract, Methods, Results, Tables, and References; quote both conflicting locations. |
-
----
-
-## Step 3 — Verbatim Grounding, Categorization & Output Contract | 原文定位、四分定性与契约交付
-
-Every item in `result.findings` MUST enforce strict grounding:
-- **Exact Locator (`location`)**: `{file, section, page (int or null), paragraph, locator_string}` (copied from `source_index.json`).
-- **Verbatim Quote (`source_quote`)**: Exact substring copied from `source_index.json` (never paraphrase inside quotes or alter numbers/citations).
-- **Four-Way Category (`category`)**:
-  - `factual_error`: verified contradiction with source text, numbers, bibliography, or retraction/erratum notice.
-  - `insufficient_evidence`: missing citation, unprovided external source (`unable_to_determine -> pending_review`), or claim exceeding provided evidence.
-  - `compliance_issue`: missing or contradictory Ethics/IRB, COI, Data/Code Availability, or authorship/duplicate-submission norm.
-  - `advisory`: constructive non-defect improvement suggestion (NEVER assign `critical` severity).
-  - `passed`: verified compliant item (may also be summarized in `result.passed_items`).
-- **Severity (`severity` + `severity_rationale`)**: `critical` (invalidates primary claim / retracted core source / major data contradiction), `major` (unsupported key claim / over-claim / major norm gap), `minor` (localized typo / orphan citation), `info` (verified advisory).
-- **Actionable `recommendation`**: Name the exact target sentence/table/section and specify the concrete correction or missing evidence required.
-
-### Deliverable Output (`/app/output/result.json` + Dynamic `output_contract`)
-Write `/app/output/result.json` (or `./output/result.json` locally when `/app` does not exist):
-```json
-{
-  "case_id": "<exact case_id from case.json if present>",
-  "result": {
-    "summary": {"overall_assessment": "...", "counts_by_category": {}},
-    "findings": [],
-    "facet_coverage": {
-      "factual_verification": "checked|issue_found",
-      "citation_support": "checked|issue_found",
-      "method_design": "checked|issue_found",
-      "statistical_reporting": "checked|issue_found",
-      "argument_chain": "checked|issue_found",
-      "academic_norms": "checked|issue_found"
-    },
-    "passed_items": [],
-    "pending_review_items": [],
-    "unchecked_items": []
-  },
-  "evidence": [],
-  "status": {"code": "success|partial|unable_to_determine", "reason": "..."},
-  "uncertainties": [],
-  "changes": []
-}
-```
-- **Dynamic `output_contract`**: Inspect `case.json`'s `output_contract` and populate **every required field and every required output path** (e.g., custom `.md`/`.json` report paths) with real content and zero placeholders (`TODO`, `TBD`, `FIXME`, `lorem ipsum`, `placeholder`, `[insert...]`).
-
----
-
-## Step 4 — Final Sanity Audit | 终检校验
-
-Run the non-deadlocking auditor once to confirm `critical_errors == []` (exit `0`):
-
+Run the auditor until exit code `0`:
 ```bash
-python3 -B /skills/weekly-skill/scripts/audit_citation_output.py
+python3 -B /skills/weekly-skill/scripts/audit_citation_output.py \
+  --case-json /input/case.json \
+  --inspection-json /app/work/inspection.json \
+  --out-dir /app/output \
+  --out /app/work/audit_report.json
 ```
-
-- Exit `1` (`critical_errors` non-empty): fix only missing/invalid `result.json`, empty deliverable, `case_id` mismatch, missing `output_contract` path/field, or unreplaced placeholders, then re-run once.
-- Exit `0`: inspect `warnings[]` (advisory diagnostics for quote matching, page bounds, or `pending_review` alignment) without retry loops.
-
-References: [citation-verification-playbook.md](references/citation-verification-playbook.md) · [output-schema.json](references/output-schema.json) · [synthetic_walkthrough.md](examples/synthetic_walkthrough.md).
+Fix any flagged failure before completion. See [citation-verification-playbook.md](references/citation-verification-playbook.md), [output-schema.json](references/output-schema.json), and [config-schema.json](references/config-schema.json).

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """
-Unit, >=8 negative integrity, and Harbor compliance tests for challenge-0467f5db.
-Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_coverage_skill.py
+Unit, V2 domain-capability, >=10 negative integrity, and Harbor compliance tests
+for challenge-0467f5db.
+Run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m pytest -p no:cacheprovider github_repo/challenge-0467f5db/tests -v
 """
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 import json
 import re
 import subprocess
@@ -18,8 +21,14 @@ ANALYZER = SKILL_DIR / "scripts" / "analyze_coverage.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_coverage_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-B", str(script), *args],
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def test_harbor_compliance() -> None:
@@ -36,7 +45,11 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    fm_match = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
+    sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    sm_lines = sm_text.splitlines()
+    assert 65 <= len(sm_lines) <= 90, f"SKILL.md line count {len(sm_lines)} outside [65, 90]"
+    assert len(sm_text.encode("utf-8")) <= 6500, "SKILL.md > 6500 bytes"
+    fm_match = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
         assert k in fm_match.group(1), f"Frontmatter missing {k}"
@@ -44,6 +57,97 @@ def test_harbor_compliance() -> None:
         json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert len(gh) == 1 and gh[0].endswith("/challenge-0467f5db")
+
+    for pyf in sorted((SKILL_DIR / "scripts").glob("*.py")):
+        tree = ast.parse(pyf.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            mods: list[str] = []
+            if isinstance(node, ast.Import):
+                mods = [a.name.split(".")[0] for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                mods = [node.module.split(".")[0]]
+            for top in mods:
+                if top in {"__future__", *sys.builtin_module_names}:
+                    continue
+                spec = importlib.util.find_spec(top)
+                assert spec is not None and "site-packages" not in str(spec.origin or ""), f"Non-stdlib import {top} in {pyf.name}"
+
+
+def test_v2_recall_snowball_leakage_and_db_contributions() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-V2-RECALL",
+            "pico": {"population": ["PEMFC", "proton exchange"], "intervention": ["PtCo", "catalyst sintering"]},
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "reference_set": [
+                {"ref_id": "R1", "title": "Proton Exchange Membrane Fuel Cell Kinetics", "doi": "10.9999/v2.1", "authors": ["Zhang, W."], "year": 2022, "is_anchor": True, "facets": ["population:PEMFC"]},
+                {"ref_id": "R2", "title": "PtCo Catalyst Sintering Dynamics", "pmid": "8880002", "authors": ["Li, M."], "year": 2021, "is_anchor": True, "facets": ["intervention:PtCo"]},
+                {"ref_id": "R3", "title": "Anode Ionomer Degradation in PEMFC", "doi": "10.9999/v2.3", "authors": ["Chen, K."], "year": 2018, "facets": ["population:PEMFC"]},
+                {"ref_id": "R4", "title": "Preprint PtCo Alloy Durability Study", "doi": "10.1101/2023.01.01", "venue": "bioRxiv", "is_preprint": True, "authors": ["Park, S."], "year": 2023, "facets": ["intervention:PtCo"]},
+                {"ref_id": "R5", "title": "质子交换膜衰减机理综述", "doi": "10.9999/v2.5", "language": "zh", "authors": ["Wang, L."], "year": 2022, "facets": ["population:PEMFC"]},
+                {"ref_id": "R6", "title": "Membrane Crossover Impedance Model", "doi": "10.9999/v2.6", "abstract": "proton exchange crossover analysis", "authors": ["Kim, J."], "year": 2022, "facets": ["population:PEMFC"]},
+            ],
+            "reference_graph": [
+                {"source": "R1", "target": "R3", "type": "cites"},
+                {"source": "R4", "target": "R2", "type": "cites"},
+            ],
+            "search_rounds": [
+                {
+                    "round_id": "Q-CR",
+                    "round_type": "initial_query",
+                    "query_string": "proton exchange",
+                    "source_db": "crossref_local",
+                    "search_field": "title_only",
+                    "time_window": "2020-2024",
+                    "language_filter": "English",
+                    "exclude_preprints": True,
+                    "results": [
+                        {"id": "C1", "title": "Proton Exchange Membrane Fuel Cell Kinetics", "doi": "10.9999/v2.1", "year": 2022},
+                        {"id": "NOISE-1", "title": "Unrelated Solar Battery", "doi": "10.9999/noise", "year": 2022},
+                    ],
+                },
+                {
+                    "round_id": "Q-EPMC",
+                    "round_type": "supplemental_query",
+                    "query_string": "PtCo catalyst sintering",
+                    "source_db": "europepmc_local",
+                    "search_field": "title_abstract",
+                    "time_window": "2020-2024",
+                    "language_filter": "English",
+                    "exclude_preprints": True,
+                    "results": [
+                        {"id": "E1", "title": "Proton Exchange Membrane Fuel Cell Kinetics", "doi": "10.9999/v2.1", "year": 2022},
+                        {"id": "E2", "title": "PtCo Catalyst Sintering Dynamics", "pmid": "8880002", "year": 2021},
+                    ],
+                },
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
+        ana_p = tmp / "ana.json"
+        p = run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(ana_p)])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_p.read_text(encoding="utf-8"))
+
+        assert ana["anchor_seed_recall"]["anchor_total"] == 2
+        assert ana["anchor_seed_recall"]["anchor_recall_rate"] == 1.0
+        db_map = {d["source_db"]: d for d in ana["database_contribution_matrix"]}
+        assert db_map["crossref_local"]["unique_covered_count"] == 0
+        assert db_map["europepmc_local"]["unique_covered_count"] == 1
+        assert db_map["europepmc_local"]["unique_ref_ids"] == ["R2"]
+        sb = ana["snowballing_analysis"]
+        assert sb["backward_snowball_recoverable_count"] == 1 and sb["backward_snowball_ids"] == ["R3"]
+        assert sb["forward_snowball_recoverable_count"] == 1 and sb["forward_snowball_ids"] == ["R4"]
+        assert sb["combined_keyword_plus_snowball_count"] == 4
+        om_map = {o["ref_id"]: o for o in ana["omitted_candidates"]}
+        assert om_map["R3"]["miss_category"] == "time_window_truncation"
+        assert om_map["R4"]["leakage_axis"] == "preprint_filter"
+        assert om_map["R5"]["leakage_axis"] == "language_filter"
+        assert om_map["R6"]["miss_category"] == "field_restriction_too_narrow"
+        assert len(ana["refined_query_proposals"]) >= 3
+        assert len(ana["pico_concept_coverage_matrix"]) >= 2
 
 
 def test_positive_and_negatives() -> None:
@@ -139,8 +243,11 @@ def test_positive_and_negatives() -> None:
             ],
         }
         (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
+        # Advisory missing V2 fields -> exit 0 with warnings[] (non-deadlocking)
         vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(analysis_path), "--out-dir", str(out_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
+        v_rep = json.loads(vp.stdout)
+        assert v_rep["valid"] is True and len(v_rep["warnings"]) >= 1
 
         def expect_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_result))
@@ -160,9 +267,9 @@ def test_positive_and_negatives() -> None:
         expect_fail("N9_placeholder_text", lambda d: d.__setitem__("status_reason", "TODO verify remaining omitted items"))
         expect_fail("N10_duplicate_matrix_id", lambda d: d["result"]["item_status_matrix"].append(dict(d["result"]["item_status_matrix"][0])))
 
-        print("ALL challenge-0467f5db TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
-
 
 if __name__ == "__main__":
     test_harbor_compliance()
+    test_v2_recall_snowball_leakage_and_db_contributions()
     test_positive_and_negatives()
+    print("ALL challenge-0467f5db V2 TESTS PASSED")

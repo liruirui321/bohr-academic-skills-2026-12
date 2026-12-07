@@ -160,12 +160,23 @@ def validate(
             if ds in ("rate_limited", "unavailable", "schema_changed", "partial_timeout"):
                 degraded_seen = True
 
-    # 8. Field conflicts & boundary declaration
+    # 8. Field conflicts, audit & boundary declaration
     bdec = body.get("boundary_declaration", {})
     if not isinstance(bdec, dict) or bdec.get("global_novelty_claim") is True:
         errors.append("boundary_declaration must set global_novelty_claim=False")
     if merge_data and merge_data.get("field_conflicts") and not body.get("field_conflicts"):
         errors.append("Detected cross-DB field conflicts must be preserved in field_conflicts")
+    audit = body.get("database_bias_and_dedup_audit")
+    if isinstance(audit, dict) and isinstance(audit.get("dedup_tier_breakdown"), dict):
+        tiers = audit["dedup_tier_breakdown"]
+        tier_sum = sum(
+            int(tiers.get(k, 0))
+            for k in ("exact_doi", "exact_pmid", "exact_pmcid", "exact_arxiv_id", "fuzzy_title_author_year")
+        )
+        if isinstance(ms.get("duplicates_merged_count"), int) and tier_sum != ms["duplicates_merged_count"]:
+            errors.append(
+                f"dedup_tier_breakdown sum ({tier_sum}) != duplicates_merged_count ({ms['duplicates_merged_count']})"
+            )
 
     # 9. Evidence grounding
     evidence = res.get("evidence", [])

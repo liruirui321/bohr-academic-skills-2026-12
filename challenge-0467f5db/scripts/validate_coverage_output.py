@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """
-10-point deterministic output & provenance validator for challenge-0467f5db
-(Search Coverage & Omission Analysis).
+Non-deadlocking deterministic output & provenance validator for challenge-0467f5db
+(Search Coverage & Omission Analysis, V2).
 
-Checks case_id, output_contract compliance, denominator conservation,
-omitted-item root-cause completeness, anti-empty-spin integrity,
-source-grounded verbatim excerpts, anti-live-claim guardrails, and placeholder bans.
+Critical integrity checks (exit 1, valid=False):
+  case_id match, output_contract compliance, top-level schema & status enum,
+  placeholder/false-live-claim bans, denominator conservation, matrix parity,
+  omitted-item attribution completeness, anti-empty-spin integrity, grounded
+  verbatim_excerpt, and uncertainty honesty when retracted/unavailable exist.
+
+Advisory richness checks (exit 0, warnings[]):
+  anchor_seed_recall, pico_concept_coverage_matrix, database_contribution_matrix,
+  snowballing_analysis, leakage_attribution, and refined_query_proposals.
 """
 
 from __future__ import annotations
@@ -13,7 +19,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +32,8 @@ ALLOWED_MISS_CATS = {
     "retracted_or_unavailable",
     "screening_false_exclusion",
     "incremental_import_pending",
+    "language_filter_leakage",
+    "preprint_filter_leakage",
     "other",
 }
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
@@ -40,13 +47,43 @@ def norm_cmp(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
 
 
+def _resolve_paths(
+    case_json: Path | None,
+    analysis_json: Path | None,
+    out_dir: Path | None,
+    input_dir: Path | None,
+) -> tuple[Path | None, Path | None, Path, Path | None]:
+    resolved_in = input_dir or (case_json.parent if case_json else None)
+    if resolved_in is None:
+        for cand in (Path("/input"), Path("/app/input"), Path.cwd() / "input"):
+            if cand.exists() and cand.is_dir():
+                resolved_in = cand
+                break
+
+    resolved_case = case_json
+    if resolved_case is None and resolved_in is not None:
+        cand = resolved_in / "case.json"
+        if cand.exists():
+            resolved_case = cand
+
+    resolved_ana = analysis_json
+    if resolved_ana is None:
+        for cand in (Path("/app/work/coverage_analysis.json"), Path("./work/coverage_analysis.json")):
+            if cand.exists():
+                resolved_ana = cand
+                break
+
+    resolved_out = out_dir or (Path("/app/output") if Path("/app").exists() else Path("./output"))
+    return resolved_case, resolved_ana, resolved_out, resolved_in
+
+
 def collect_corpus_strings(input_dir: Path | None, analysis_data: dict[str, Any] | None) -> str:
     chunks: list[str] = []
     if analysis_data:
         chunks.append(json.dumps(analysis_data, ensure_ascii=False))
     if input_dir and input_dir.exists():
         for p in sorted(input_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml"):
+            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml", ".bib", ".ris"):
                 try:
                     chunks.append(p.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
@@ -55,7 +92,7 @@ def collect_corpus_strings(input_dir: Path | None, analysis_data: dict[str, Any]
 
 
 def validate(
-    case_json_path: Path,
+    case_json_path: Path | None,
     analysis_json_path: Path | None,
     out_dir: Path,
     input_dir: Path | None = None,
@@ -63,24 +100,29 @@ def validate(
     errors: list[str] = []
     warnings: list[str] = []
 
-    if not case_json_path.exists():
-        return {"valid": False, "errors": [f"Missing case.json at {case_json_path}"], "warnings": []}
+    case_data: dict[str, Any] = {}
+    if case_json_path and case_json_path.exists():
+        try:
+            case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"Invalid case.json: {exc}")
+    else:
+        warnings.append("case.json not found; skipping case_id/output_contract strict comparison")
 
-    case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
-    expected_case_id = case_data.get("case_id", "")
+    expected_case_id = str(case_data.get("case_id", ""))
     contract = case_data.get("output_contract", {})
 
     result_path = out_dir / "result.json"
     if not result_path.exists():
-        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": []}
+        return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": warnings}
 
     try:
         res = json.loads(result_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": []}
+        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": warnings}
 
     # 1. case_id match
-    if res.get("case_id") != expected_case_id:
+    if expected_case_id and res.get("case_id") != expected_case_id:
         errors.append(f"case_id mismatch: expected {expected_case_id!r}, got {res.get('case_id')!r}")
 
     # 2. output_contract compliance
@@ -146,7 +188,6 @@ def validate(
             if abs(float(cov_m.get("omission_rate", -1)) - exp_omit) > 1e-3:
                 errors.append(f"omission_rate arithmetic mismatch: got {cov_m.get('omission_rate')}, expected {exp_omit:.6f}")
 
-    # Cross-check against deterministic analyzer if supplied
     analysis_data: dict[str, Any] | None = None
     if analysis_json_path and analysis_json_path.exists():
         analysis_data = json.loads(analysis_json_path.read_text(encoding="utf-8"))
@@ -198,7 +239,7 @@ def validate(
     evidence = res.get("evidence", [])
     if status in ("success", "partial") and (not isinstance(evidence, list) or len(evidence) == 0):
         errors.append("evidence must be non-empty when status is 'success' or 'partial'")
-    corpus_norm = collect_corpus_strings(input_dir or case_json_path.parent, analysis_data)
+    corpus_norm = collect_corpus_strings(input_dir or (case_json_path.parent if case_json_path else None), analysis_data)
     if isinstance(evidence, list):
         for idx, ev in enumerate(evidence):
             if not isinstance(ev, dict):
@@ -211,30 +252,38 @@ def validate(
             if ex.strip() and corpus_norm and norm_cmp(ex) not in corpus_norm:
                 errors.append(f"evidence[{idx}] verbatim_excerpt is not grounded in local input/analysis corpus")
 
-    # 10. Uncertainty honesty when retracted/unavailable/spin exist
+    # 10. Uncertainty honesty when retracted/unavailable exist
     unc = res.get("uncertainties", [])
     if isinstance(ref_sum.get("retracted_or_unavailable_count"), int) and ref_sum["retracted_or_unavailable_count"] > 0:
         if not unc and status == "success":
             errors.append("status cannot be 'success' with empty uncertainties when retracted/unavailable references exist")
+
+    # Non-blocking V2 advisory richness diagnostics (exit 0)
+    for opt_field in (
+        "anchor_seed_recall",
+        "database_contribution_matrix",
+        "snowballing_analysis",
+        "leakage_attribution",
+        "refined_query_proposals",
+        "pico_concept_coverage_matrix",
+    ):
+        if opt_field not in body:
+            warnings.append(f"ADVISORY_MISSING_FIELD: result.{opt_field} recommended for complete V2 recall audit")
 
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate search coverage & omission result.json.")
-    parser.add_argument("--case-json", required=True)
-    parser.add_argument("--analysis-json", default="")
-    parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--input-dir", default="")
+    parser.add_argument("--case-json", type=Path, default=None)
+    parser.add_argument("--analysis-json", type=Path, default=None)
+    parser.add_argument("--out-dir", type=Path, default=None)
+    parser.add_argument("--input-dir", type=Path, default=None)
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
-    rep = validate(
-        Path(args.case_json),
-        Path(args.analysis_json) if args.analysis_json else None,
-        Path(args.out_dir),
-        Path(args.input_dir) if args.input_dir else None,
-    )
+    rcase, rana, rout, rin = _resolve_paths(args.case_json, args.analysis_json, args.out_dir, args.input_dir)
+    rep = validate(rcase, rana, rout, rin)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")

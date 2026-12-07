@@ -1,5 +1,15 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "publication_stages": ["published", "online_first", "preprint", "erratum", "retracted", "unknown"],
+  "cutoff_delta_tags": [
+    "new_since_last_run",
+    "superseded_preprint",
+    "retraction_or_erratum_alert",
+    "delayed_ingest_backfill",
+    "old_literature_noise",
+    "duplicate_suppressed",
+    "stale_unverified"
+  ],
   "update_classes": {
     "new_discovery": {
       "alert_priority": "high",
@@ -9,7 +19,7 @@
     "version_update": {
       "alert_priority": "medium",
       "emit_alert": true,
-      "description": "Existing canonical paper upgraded from preprint to published version, vN to vN+1, or materially updated."
+      "description": "Existing canonical paper upgraded from preprint to online_first/published version, vN to vN+1, or materially updated."
     },
     "retraction_or_erratum": {
       "alert_priority": "critical",
@@ -24,17 +34,17 @@
     "old_literature_noise": {
       "alert_priority": "none",
       "emit_alert": false,
-      "description": "Stale record predating watermark on both publication and index dates, or out of window."
+      "description": "Stale or reissued record predating watermark or falling outside window."
     },
     "duplicate_suppressed": {
       "alert_priority": "none",
       "emit_alert": false,
-      "description": "Already present in prior_snapshot with identical version/status or duplicate across feeds."
+      "description": "Already present in prior_snapshot with identical version/status, cross-feed duplicate, or superseded preprint."
     },
     "unclassified_or_error": {
       "alert_priority": "review",
       "emit_alert": false,
-      "description": "Record with missing/corrupt dates, identifier conflict, or source fetch error requiring review."
+      "description": "Record with missing/corrupt dates, identifier conflict, or source fetch error requiring review (stale_unverified)."
     }
   }
 }

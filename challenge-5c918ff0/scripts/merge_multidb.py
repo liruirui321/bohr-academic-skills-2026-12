@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Zero-dependency (Python 3.9+ stdlib) multi-database search normalizer,
-cross-DB query syntax adapter/auditor, transitive deduplicator, conflict logger,
-and provenance merger for challenge-5c918ff0.
+cross-DB query syntax adapter/auditor, transitive deduplicator, preprint/erratum
+linker, database bias auditor, conflict logger, and provenance merger for
+challenge-5c918ff0.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import json
 import re
 import shutil
 import subprocess
+import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,9 @@ CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
 WS_RE = re.compile(r"\s+")
 NA_TOKENS = {"", "na", "n/a", "nan", "null", "none", "-", "--", "unknown", "missing"}
+PREPRINT_VENUES = {"arxiv", "biorxiv", "medrxiv", "chemrxiv", "ssrn", "research square", "preprints"}
+ERRATUM_RE = re.compile(r"\b(?:erratum|corrigendum|published erratum|correction|expression of concern)\b", re.I)
+RETRACTION_TITLE_RE = re.compile(r"^\[?(?:retracted|withdrawn|retraction)\b", re.I)
 
 SOURCE_PRIORITY = {
     "publisher": 1,
@@ -55,7 +60,7 @@ CORE_PROFILE_FIELDS = ("doi", "pmid", "title", "authors", "journal", "year", "ab
 
 def base_db_name(source_db: str) -> str:
     s = source_db.lower().strip()
-    for b in ("publisher", "crossref", "europepmc", "pubmed", "openalex", "scopus", "arxiv", "cnki"):
+    for b in ("publisher", "crossref", "europepmc", "pubmed", "openalex", "scopus", "arxiv", "cnki", "embase"):
         if b in s:
             return b
     return s
@@ -214,6 +219,84 @@ def load_tabular(path: Path) -> list[dict[str, Any]]:
         return [dict(row) for row in csv.DictReader(fh, delimiter=delim)]
 
 
+def parse_ris_records(path: Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    cur: dict[str, Any] = {}
+    authors: list[str] = []
+    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.rstrip()
+        if not line:
+            continue
+        m = re.match(r"^([A-Z0-9]{2})\s{1,2}-\s?(.*)$", line)
+        if not m:
+            continue
+        tag, val = m.group(1), m.group(2).strip()
+        if tag == "TY":
+            cur = {"publication_type": val}
+            authors = []
+        elif tag == "ER":
+            if authors:
+                cur["authors"] = authors
+            if cur:
+                records.append(cur)
+            cur = {}
+            authors = []
+        elif tag in ("TI", "T1"):
+            cur["title"] = val
+        elif tag in ("AU", "A1"):
+            authors.append(val)
+        elif tag in ("JO", "JF", "T2"):
+            cur.setdefault("journal", val)
+        elif tag in ("PY", "Y1"):
+            cur["year"] = val
+        elif tag == "DO":
+            cur["doi"] = val
+        elif tag in ("AB", "N2"):
+            cur["abstract"] = val
+        elif tag == "AN":
+            cur["pmid"] = val
+        elif tag == "ID":
+            cur["id"] = val
+    if cur:
+        if authors:
+            cur["authors"] = authors
+        records.append(cur)
+    return records
+
+
+def parse_bib_records(path: Path) -> list[dict[str, Any]]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    records: list[dict[str, Any]] = []
+    for m in re.finditer(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", text):
+        etype, citekey = m.group(1).lower(), m.group(2)
+        start = m.end()
+        depth = 1
+        i = start
+        while i < len(text) and depth > 0:
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+            i += 1
+        body = text[start:i - 1] if depth == 0 else text[start:]
+        rec: dict[str, Any] = {"id": citekey, "publication_type": etype}
+        for fm in re.finditer(r"(\w+)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|\"([^\"]*)\"|(\d+))", body, re.DOTALL):
+            k = fm.group(1).lower()
+            v = (fm.group(2) or fm.group(3) or fm.group(4) or "").strip()
+            v = WS_RE.sub(" ", v)
+            if k in ("title", "journal", "booktitle", "year", "doi", "pmid", "eprint", "abstract"):
+                if k == "booktitle" and "journal" not in rec:
+                    rec["journal"] = v
+                elif k == "eprint":
+                    rec["arxiv_id"] = v
+                else:
+                    rec[k] = v
+            elif k == "author":
+                rec["authors"] = [a.strip() for a in re.split(r"\s+and\s+", v) if a.strip()]
+        records.append(rec)
+    return records
+
+
 def parse_xml_records(xml_path: Path) -> tuple[str, str, list[dict[str, Any]]] | None:
     try:
         root = ET.parse(str(xml_path)).getroot()
@@ -257,6 +340,14 @@ def parse_xml_records(xml_path: Path) -> tuple[str, str, list[dict[str, Any]]] |
                     authors.append(f"{ln}, {fn}".strip(", "))
                 elif cn:
                     authors.append(cn)
+            cc_list: list[dict[str, str]] = []
+            for cc in art.findall(".//MedlineCitation/CommentsCorrectionsList/CommentsCorrections"):
+                cc_list.append({
+                    "ref_type": cc.attrib.get("RefType", ""),
+                    "ref_source": (cc.findtext("RefSource") or "").strip(),
+                    "pmid": (cc.findtext("PMID") or "").strip(),
+                })
+            pt_join = "; ".join(ptypes)
             recs.append({
                 "id": pmid or f"PM-{len(recs) + 1}",
                 "pmid": pmid,
@@ -266,8 +357,13 @@ def parse_xml_records(xml_path: Path) -> tuple[str, str, list[dict[str, Any]]] |
                 "year": year,
                 "authors": authors,
                 "abstract": ab,
-                "publication_type": "; ".join(ptypes) if ptypes else "",
+                "publication_type": pt_join,
+                "publication_status": pub_status,
+                "comments_corrections": cc_list,
                 "retracted": any("retract" in p.lower() for p in ptypes) or ("retract" in pub_status.lower()),
+                "is_erratum": any(ERRATUM_RE.search(p) for p in ptypes) or any(
+                    c.get("ref_type", "").lower() in ("erratumfor", "corrigendumfor") for c in cc_list
+                ),
             })
         return "pubmed_local", qstr, recs
 
@@ -309,7 +405,6 @@ def normalize_authors(raw_val: Any) -> tuple[list[str], str]:
         out: list[str] = []
         for a in raw_val:
             if isinstance(a, dict):
-                # OpenAlex authorship format
                 if isinstance(a.get("author"), dict) and a["author"].get("display_name"):
                     out.append(str(a["author"]["display_name"]).strip())
                 else:
@@ -323,6 +418,66 @@ def normalize_authors(raw_val: Any) -> tuple[list[str], str]:
         parts = [x.strip() for x in re.split(r";|\band\b", raw_val) if x.strip()]
         return (parts, "present") if parts else ([], "unknown_unparsed")
     return [], "unknown_unparsed"
+
+
+def extract_relation_links(raw: dict[str, Any]) -> list[dict[str, str]]:
+    links: list[dict[str, str]] = []
+    # Crossref update-to
+    upd_to = raw.get("update-to")
+    if isinstance(upd_to, list):
+        for item in upd_to:
+            if isinstance(item, dict):
+                t_doi, _ = norm_doi(item.get("DOI") or item.get("doi"))
+                if t_doi:
+                    links.append({
+                        "relation_type": str(item.get("type") or item.get("label") or "update_to").lower(),
+                        "target_doi": t_doi,
+                        "target_pmid": "",
+                        "target_arxiv": "",
+                        "ref_source": str(item.get("label") or ""),
+                    })
+    # Crossref relation
+    rel = raw.get("relation")
+    if isinstance(rel, dict):
+        for rtype, entries in rel.items():
+            if isinstance(entries, list):
+                for ent in entries:
+                    if isinstance(ent, dict):
+                        val = str(ent.get("id") or "")
+                        t_doi, _ = norm_doi(val)
+                        t_arx, _, _ = norm_arxiv_id(val)
+                        if t_doi or t_arx:
+                            links.append({
+                                "relation_type": rtype.lower(),
+                                "target_doi": t_doi,
+                                "target_pmid": "",
+                                "target_arxiv": t_arx,
+                                "ref_source": "",
+                            })
+    # PubMed CommentsCorrectionsList
+    for cc in raw.get("comments_corrections") or []:
+        if isinstance(cc, dict):
+            rt = str(cc.get("ref_type") or "").strip()
+            tp, _ = norm_pmid(cc.get("pmid"))
+            if rt:
+                links.append({
+                    "relation_type": rt.lower(),
+                    "target_doi": "",
+                    "target_pmid": tp,
+                    "target_arxiv": "",
+                    "ref_source": str(cc.get("ref_source") or ""),
+                })
+    # Explicit preprint/published/erratum links
+    for key, rtype in (("published_doi", "is-preprint-of"), ("preprint_doi", "has-preprint"), ("erratum_for_doi", "erratum_for")):
+        if raw.get(key):
+            t_doi, _ = norm_doi(raw.get(key))
+            if t_doi:
+                links.append({"relation_type": rtype, "target_doi": t_doi, "target_pmid": "", "target_arxiv": "", "ref_source": ""})
+    if raw.get("preprint_arxiv_id"):
+        t_arx, _, _ = norm_arxiv_id(raw.get("preprint_arxiv_id"))
+        if t_arx:
+            links.append({"relation_type": "has-preprint", "target_doi": "", "target_pmid": "", "target_arxiv": t_arx, "ref_source": ""})
+    return links
 
 
 def normalize_source_record(raw: dict[str, Any], source_db: str, idx: int) -> dict[str, Any]:
@@ -397,12 +552,43 @@ def normalize_source_record(raw: dict[str, Any], source_db: str, idx: int) -> di
     pmcid, pmcid_status = norm_pmcid(raw.get("pmcid") or raw.get("PMCID") or ids_obj.get("pmcid"))
     arxiv_base, arxiv_raw_ver, arxiv_status = norm_arxiv_id(raw.get("arxiv_id") or raw.get("arxiv") or ids_obj.get("arxiv"))
 
+    relation_links = extract_relation_links(raw)
+    status_str = str(raw.get("status") or raw.get("publication_status") or "").lower()
     retracted = (
         bool(raw.get("retracted"))
         or bool(raw.get("is_retracted"))
-        or ("retract" in str(raw.get("status") or "").lower())
-        or bool(re.search(r"^\[?(?:retracted|withdrawn)\b", title, re.I))
+        or ("retract" in status_str)
+        or bool(RETRACTION_TITLE_RE.search(title))
+        or any(lnk.get("relation_type") in ("retraction", "retractionof") for lnk in relation_links)
     )
+    correction_or_erratum = (
+        bool(raw.get("is_erratum"))
+        or bool(ERRATUM_RE.search(pub_type))
+        or bool(ERRATUM_RE.search(status_str))
+        or bool(re.match(r"^(?:erratum|corrigendum|correction)\b[:\s]", title, re.I))
+        or any(lnk.get("relation_type") in ("erratum", "correction", "erratum_for", "erratumfor") for lnk in relation_links)
+    )
+
+    venue_low = journal.lower()
+    is_preprint_source = (
+        bool(arxiv_base)
+        or "preprint" in pub_type.lower()
+        or "posted-content" in pub_type.lower()
+        or any(pv in venue_low for pv in PREPRINT_VENUES)
+        or base_db_name(source_db) == "arxiv"
+    )
+    if retracted:
+        pub_stage = "retracted"
+    elif correction_or_erratum:
+        pub_stage = "erratum"
+    elif is_preprint_source:
+        pub_stage = "preprint"
+    elif "aheadofprint" in status_str or "online_first" in status_str or "early_access" in pub_type.lower():
+        pub_stage = "online_first"
+    elif journal or doi:
+        pub_stage = "published"
+    else:
+        pub_stage = "unknown"
 
     field_status = {
         "doi": doi_status,
@@ -431,8 +617,11 @@ def normalize_source_record(raw: dict[str, Any], source_db: str, idx: int) -> di
         "journal": journal,
         "year": year_val,
         "publication_type": pub_type,
+        "publication_stage": pub_stage,
         "abstract": abstract,
         "retracted_flag": retracted,
+        "correction_or_erratum_flag": correction_or_erratum,
+        "relation_links": relation_links,
         "field_status": field_status,
     }
 
@@ -467,7 +656,8 @@ def discover_inputs(input_dir: Path) -> dict[str, Any]:
         if ext == ".json":
             try:
                 obj = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
+                source_batches.append({"source_db": p.stem or rel, "query_string": "", "degradation_status": "schema_changed", "records": [], "parse_error": str(exc)})
                 continue
             if isinstance(obj, dict):
                 if "reference_graph" in p.name.lower() or "retained_edges" in obj:
@@ -475,9 +665,11 @@ def discover_inputs(input_dir: Path) -> dict[str, Any]:
                 elif "import" in p.name.lower() or "incremental_import_state" in obj:
                     import_states.append({"source_db": obj.get("source_db") or "organizer_local_import", "records": obj.get("records") or obj.get("results") or []})
                 elif isinstance(obj.get("message"), dict) and isinstance(obj["message"].get("items"), list):
-                    source_batches.append({"source_db": "crossref_local", "query_string": obj["message"].get("query", {}).get("search-terms", ""), "degradation_status": "offline_snapshot_only", "records": obj["message"]["items"]})
+                    q_meta = obj["message"].get("query", {})
+                    q_str = q_meta.get("search-terms") or q_meta.get("query.bibliographic") or ""
+                    source_batches.append({"source_db": "crossref_local", "query_string": q_str, "degradation_status": obj.get("degradation_status") or "offline_snapshot_only", "records": obj["message"]["items"]})
                 elif isinstance(obj.get("resultList"), dict) and isinstance(obj["resultList"].get("result"), list):
-                    source_batches.append({"source_db": "europepmc_local", "query_string": obj.get("request", {}).get("queryString", ""), "degradation_status": "offline_snapshot_only", "records": obj["resultList"]["result"]})
+                    source_batches.append({"source_db": "europepmc_local", "query_string": obj.get("request", {}).get("queryString", ""), "degradation_status": obj.get("degradation_status") or "offline_snapshot_only", "records": obj["resultList"]["result"]})
                 elif isinstance(obj.get("records"), list) or isinstance(obj.get("results"), list):
                     sdb = obj.get("source_db") or ("openalex_local" if "openalex" in p.stem.lower() else p.stem)
                     source_batches.append({"source_db": sdb, "query_string": obj.get("query_string") or "", "degradation_status": obj.get("degradation_status") or "offline_snapshot_only", "records": obj.get("records") or obj.get("results") or []})
@@ -495,8 +687,14 @@ def discover_inputs(input_dir: Path) -> dict[str, Any]:
             if parsed is not None:
                 sdb, qstr, recs = parsed
                 source_batches.append({"source_db": sdb, "query_string": qstr, "degradation_status": "offline_snapshot_only", "records": recs})
+            else:
+                source_batches.append({"source_db": p.stem or rel, "query_string": "", "degradation_status": "schema_changed", "records": []})
         elif ext in (".csv", ".tsv"):
             source_batches.append({"source_db": p.stem or "csv_export", "query_string": "", "degradation_status": "offline_snapshot_only", "records": load_tabular(p)})
+        elif ext == ".ris":
+            source_batches.append({"source_db": p.stem or "ris_export", "query_string": "", "degradation_status": "offline_snapshot_only", "records": parse_ris_records(p)})
+        elif ext == ".bib":
+            source_batches.append({"source_db": p.stem or "bibtex_export", "query_string": "", "degradation_status": "offline_snapshot_only", "records": parse_bib_records(p)})
         elif ext == ".pdf":
             pdf_previews.append(extract_pdf_preview(p))
 
@@ -513,42 +711,82 @@ def discover_inputs(input_dir: Path) -> dict[str, Any]:
     }
 
 
+def _translate_single_db(base_db: str, concepts: list[str], y0: int | None, y1: int | None) -> tuple[str, list[str], str]:
+    term_expr = " AND ".join(f'"{c}"' if " " in c else c for c in concepts)
+    encoded_terms = urllib.parse.quote_plus(" ".join(concepts))
+    has_yr = y0 is not None and y1 is not None
+
+    if base_db == "pubmed":
+        clauses = [f'("{c}"[tiab] OR "{c}"[mh])' if " " in c else f"({c}[tiab] OR {c}[mh])" for c in concepts]
+        q = " AND ".join(clauses) + (f" AND {y0}:{y1}[dp]" if has_yr else "")
+        return q, ["[tiab]", "[mh]", "[dp]", "[pt]"], "esearch_retstart_retmax"
+    if base_db == "europepmc":
+        q = " AND ".join(f'TITLE_ABS:"{c}"' for c in concepts) + (f" AND PUB_YEAR:[{y0} TO {y1}]" if has_yr else "")
+        return q, ["TITLE_ABS", "PUB_YEAR", "SRC", "FIRST_PDATE"], "cursorMark"
+    if base_db == "crossref":
+        q = f"query.bibliographic={encoded_terms}" + (f"&filter=from-pub-date:{y0}-01-01,until-pub-date:{y1}-12-31" if has_yr else "")
+        return q, ["query.bibliographic", "filter:from-pub-date", "filter:until-pub-date", "filter:type"], "deep_paging_cursor"
+    if base_db == "openalex":
+        oa_terms = urllib.parse.quote_plus(" AND ".join(f'"{c}"' if " " in c else c for c in concepts))
+        if has_yr:
+            q = f"filter=title_and_abstract.search:{oa_terms},publication_year:{y0}-{y1}"
+        else:
+            q = f"filter=title_and_abstract.search:{oa_terms}"
+        return q, ["title_and_abstract.search", "publication_year", "is_retracted", "primary_location.source.id"], "cursor_paging"
+    if base_db == "arxiv":
+        q = " AND ".join(f'(ti:"{c}" OR abs:"{c}")' for c in concepts)
+        if has_yr:
+            q += f" AND submittedDate:[{y0}01010000 TO {y1}12312359]"
+        return q, ["ti", "abs", "au", "cat", "submittedDate"], "start_max_results"
+    if base_db == "scopus":
+        q = f"TITLE-ABS-KEY({term_expr})" + (f" AND PUBYEAR > {y0 - 1} AND PUBYEAR < {y1 + 1}" if has_yr else "")
+        return q, ["TITLE-ABS-KEY", "PUBYEAR", "DOCTYPE", "LANGUAGE"], "cursor_or_start_count"
+    if base_db == "cnki":
+        q = " AND ".join(f"(TI='{c}' OR AB='{c}')" for c in concepts) + (f" AND YE='{y0}-{y1}'" if has_yr else "")
+        return q, ["TI", "AB", "KY", "YE", "AU"], "page_offset"
+    if base_db == "embase":
+        q = " AND ".join(f"('{c}':ti,ab,kw)" for c in concepts) + (f" AND [{y0}-{y1}]/py" if has_yr else "")
+        return q, [":ti,ab,kw", "/py", "/de"], "session_paging"
+    return term_expr, ["default_text"], "offset_limit"
+
+
 def build_query_adaptations(
     query_plan: dict[str, Any],
     source_execution_log: list[dict[str, Any]],
-) -> tuple[dict[str, str], list[dict[str, Any]]]:
+) -> tuple[dict[str, str], list[dict[str, Any]], list[dict[str, Any]]]:
     concepts = [str(c) for c in query_plan.get("concepts", []) if str(c).strip()]
     yr = query_plan.get("year_range") or []
     y0, y1 = (int(yr[0]), int(yr[1])) if isinstance(yr, list) and len(yr) == 2 else (None, None)
-    term_expr = " AND ".join(f'"{c}"' if " " in c else c for c in concepts) if concepts else ""
 
     adaptations: dict[str, str] = {}
+    matrix: list[dict[str, Any]] = []
     target_dbs = [str(d) for d in query_plan.get("target_databases", [])]
-    all_dbs = list(dict.fromkeys(target_dbs + [s["source_db"] for s in source_execution_log if not s.get("is_incremental_import")]))
+    observed_queries = {
+        s["source_db"]: s.get("query_string", "")
+        for s in source_execution_log
+        if not s.get("is_incremental_import")
+    }
+    all_dbs = list(dict.fromkeys(target_dbs + list(observed_queries.keys())))
+
     for db in all_dbs:
         b = base_db_name(db)
-        if not term_expr:
+        if not concepts:
             continue
-        if b == "pubmed":
-            q = " AND ".join(f"{c}[tiab]" for c in concepts) + (f" AND {y0}:{y1}[dp]" if y0 and y1 else "")
-        elif b == "europepmc":
-            q = " AND ".join(f'TITLE_ABS:"{c}"' for c in concepts) + (f" AND PUB_YEAR:[{y0} TO {y1}]" if y0 and y1 else "")
-        elif b == "crossref":
-            q = f"query.bibliographic={'+'.join(concepts)}" + (f"&filter=from-pub-date:{y0},until-pub-date:{y1}" if y0 and y1 else "")
-        elif b == "openalex":
-            q = f"search={'+'.join(concepts)}" + (f"&filter=publication_year:{y0}-{y1}" if y0 and y1 else "")
-        elif b == "arxiv":
-            q = " AND ".join(f'(ti:"{c}" OR abs:"{c}")' for c in concepts)
-        elif b == "scopus":
-            q = f"TITLE-ABS-KEY({term_expr})" + (f" AND PUBYEAR > {y0 - 1} AND PUBYEAR < {y1 + 1}" if y0 and y1 else "")
-        elif b == "cnki":
-            q = " AND ".join(f"(TI='{c}' OR AB='{c}')" for c in concepts) + (f" AND YE='{y0}-{y1}'" if y0 and y1 else "")
-        else:
-            q = term_expr
+        q, fields_sup, paging = _translate_single_db(b, concepts, y0, y1)
         adaptations[db] = q
+        obs = observed_queries.get(db, "")
+        matrix.append({
+            "source_db": db,
+            "base_db": b,
+            "native_query": q,
+            "fields_supported": fields_sup,
+            "year_filter_applied": bool(y0 and y1),
+            "pagination_strategy": paging,
+            "observed_query": obs,
+        })
 
     drift_issues: list[dict[str, Any]] = []
-    seen_dbs = {s["source_db"] for s in source_execution_log if not s.get("is_incremental_import")}
+    seen_dbs = set(observed_queries.keys())
     for req_db in target_dbs:
         if req_db not in seen_dbs:
             drift_issues.append({
@@ -565,6 +803,7 @@ def build_query_adaptations(
         qstr = s.get("query_string", "")
         if not qstr:
             continue
+        qlow = qstr.lower()
         if b != "scopus" and "TITLE-ABS-KEY" in qstr:
             drift_issues.append({
                 "issue_type": "query_drift",
@@ -572,17 +811,37 @@ def build_query_adaptations(
                 "description": f"Database {db} used incompatible Scopus syntax 'TITLE-ABS-KEY' instead of native {b} syntax.",
                 "manual_review_target": f"source:{db}",
             })
-        elif b != "pubmed" and any(tag in qstr.lower() for tag in ("[tiab]", "[mh]", "[title/abstract]", "[mesh]")):
+        elif b != "pubmed" and any(tag in qlow for tag in ("[tiab]", "[mh]", "[title/abstract]", "[mesh]", "[dp]")):
             drift_issues.append({
                 "issue_type": "query_drift",
                 "source_db": db,
                 "description": f"Database {db} used incompatible PubMed field tag in query instead of native {b} syntax.",
                 "manual_review_target": f"source:{db}",
             })
+        elif b != "europepmc" and ("title_abs:" in qlow or "pub_year:" in qlow):
+            drift_issues.append({
+                "issue_type": "query_drift",
+                "source_db": db,
+                "description": f"Database {db} used incompatible EuropePMC field tag instead of native {b} syntax.",
+                "manual_review_target": f"source:{db}",
+            })
+        elif b != "openalex" and "title_and_abstract.search" in qlow:
+            drift_issues.append({
+                "issue_type": "query_drift",
+                "source_db": db,
+                "description": f"Database {db} used incompatible OpenAlex filter field instead of native {b} syntax.",
+                "manual_review_target": f"source:{db}",
+            })
+        elif b != "arxiv" and ("submitteddate:" in qlow or re.search(r'\bti:"', qlow)):
+            drift_issues.append({
+                "issue_type": "query_drift",
+                "source_db": db,
+                "description": f"Database {db} used incompatible arXiv query syntax instead of native {b} syntax.",
+                "manual_review_target": f"source:{db}",
+            })
         elif concepts:
-            q_low = qstr.lower()
             c_toks = [tok for c in concepts for tok in re.findall(r"[a-z0-9\u4e00-\u9fff]+", c.lower()) if len(tok) >= 2]
-            if c_toks and not any(tok in q_low for tok in c_toks):
+            if c_toks and not any(tok in qlow for tok in c_toks):
                 drift_issues.append({
                     "issue_type": "query_drift",
                     "source_db": db,
@@ -590,7 +849,7 @@ def build_query_adaptations(
                     "manual_review_target": f"source:{db}",
                 })
 
-    return adaptations, drift_issues
+    return adaptations, matrix, drift_issues
 
 
 def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: float = 0.55) -> dict[str, Any]:
@@ -638,17 +897,32 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
             if isinstance(raw, dict):
                 all_records.append(normalize_source_record(raw, sdb, r_idx))
 
-    query_adaptations, drift_issues = build_query_adaptations(inv["query_plan"], source_execution_log)
+    query_adaptations, query_translation_matrix, drift_issues = build_query_adaptations(inv["query_plan"], source_execution_log)
     uncertainties.extend(drift_issues)
 
     merged_records: list[dict[str, Any]] = []
     field_conflicts: list[dict[str, Any]] = []
     seen_id: dict[tuple[str, str], dict[str, Any]] = {}
+    id_origin_db: dict[tuple[str, str], str] = {}
     duplicates_merged = 0
+    dedup_tiers = {
+        "exact_doi": 0,
+        "exact_pmid": 0,
+        "exact_pmcid": 0,
+        "exact_arxiv_id": 0,
+        "fuzzy_title_author_year": 0,
+        "transitive_hub_merges": 0,
+    }
+    raw_stage_map: dict[str, str] = {}
 
     for rec in all_records:
+        raw_key = f"{rec['source_db']}:{rec['raw_record_id']}"
+        raw_stage_map[raw_key] = rec["publication_stage"]
+
         target: dict[str, Any] | None = None
         match_basis = ""
+        matched_tier = ""
+        is_transitive = False
         for k in ("doi", "pmid", "pmcid", "arxiv_id"):
             val = rec.get(k, "")
             if val and (k, val) in seen_id:
@@ -662,18 +936,25 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
                     })
                 else:
                     target = cand
-                    match_basis = f"exact_{k}:{val}"
+                    matched_tier = f"exact_{k}"
+                    match_basis = f"{matched_tier}:{val}"
+                    if id_origin_db.get((k, val)) != cand["source_dbs"][0]:
+                        is_transitive = True
                 break
 
         if not target and rec["norm_title"]:
             for cand in merged_records:
+                # Never fuzzy-merge an erratum/correction notice into an original paper
+                if rec["correction_or_erratum_flag"] != cand.get("correction_or_erratum_flag", False):
+                    continue
                 sim = title_jaccard(rec["norm_title"], cand["norm_title"])
                 if sim >= title_threshold:
                     a_ok = not rec["first_author_surname"] or not cand["first_author_surname"] or rec["first_author_surname"] == cand["first_author_surname"]
                     y_ok = rec["year"] is None or cand["year"] is None or abs(rec["year"] - cand["year"]) <= 1
                     if a_ok and y_ok:
                         target = cand
-                        match_basis = f"fuzzy_title_author_year:sim={sim:.2f}"
+                        matched_tier = "fuzzy_title_author_year"
+                        match_basis = f"{matched_tier}:sim={sim:.2f}"
                         break
 
         if target is None:
@@ -682,7 +963,7 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
             merged_obj = {
                 "canonical_id": cid,
                 "source_dbs": [rec["source_db"]],
-                "raw_record_ids": [f"{rec['source_db']}:{rec['raw_record_id']}"],
+                "raw_record_ids": [raw_key],
                 "merge_bases": [],
                 "doi": rec["doi"],
                 "pmid": rec["pmid"],
@@ -695,8 +976,12 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
                 "journal": rec["journal"],
                 "year": rec["year"],
                 "publication_type": rec["publication_type"],
+                "publication_stages": [rec["publication_stage"]],
                 "abstract": rec["abstract"],
                 "retracted_flag": rec["retracted_flag"],
+                "correction_or_erratum_flag": rec["correction_or_erratum_flag"],
+                "has_erratum_or_correction": rec["correction_or_erratum_flag"],
+                "relation_links": list(rec["relation_links"]),
                 "field_provenance": fp,
                 "field_status": dict(rec["field_status"]),
             }
@@ -704,19 +989,32 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
             for k in ("doi", "pmid", "pmcid", "arxiv_id"):
                 if rec.get(k):
                     seen_id[(k, rec[k])] = merged_obj
+                    id_origin_db[(k, rec[k])] = rec["source_db"]
         else:
             duplicates_merged += 1
+            if matched_tier in dedup_tiers:
+                dedup_tiers[matched_tier] += 1
+            if is_transitive:
+                dedup_tiers["transitive_hub_merges"] += 1
             if rec["source_db"] not in target["source_dbs"]:
                 target["source_dbs"].append(rec["source_db"])
-            target["raw_record_ids"].append(f"{rec['source_db']}:{rec['raw_record_id']}")
+            target["raw_record_ids"].append(raw_key)
             target["merge_bases"].append(match_basis)
+            if rec["publication_stage"] not in target["publication_stages"]:
+                target["publication_stages"].append(rec["publication_stage"])
             if rec["retracted_flag"]:
                 target["retracted_flag"] = True
+            if rec["correction_or_erratum_flag"]:
+                target["correction_or_erratum_flag"] = True
+                target["has_erratum_or_correction"] = True
+            for lnk in rec["relation_links"]:
+                if lnk not in target["relation_links"]:
+                    target["relation_links"].append(lnk)
 
-            # Register any newly brought IDs for transitive multi-hop merging
             for k in ("doi", "pmid", "pmcid", "arxiv_id"):
                 if rec.get(k) and (k, rec[k]) not in seen_id:
                     seen_id[(k, rec[k])] = target
+                    id_origin_db[(k, rec[k])] = rec["source_db"]
 
             if rec["authors"] and not target["authors"]:
                 target["authors"] = rec["authors"]
@@ -782,10 +1080,87 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
                         "manual_review_target": f"record:{target['canonical_id']}:{f}",
                     })
 
-            # Preserve unknown_unparsed when target had missing_in_source
             for f, st in rec["field_status"].items():
                 if st == "unknown_unparsed" and target["field_status"].get(f) == "missing_in_source":
                     target["field_status"][f] = "unknown_unparsed"
+
+    # Build preprint_published_linkage & erratum_correction_links
+    doi_to_can = {m["doi"]: m for m in merged_records if m.get("doi")}
+    pmid_to_can = {m["pmid"]: m for m in merged_records if m.get("pmid")}
+    arxiv_to_can = {m["arxiv_id"]: m for m in merged_records if m.get("arxiv_id")}
+
+    preprint_published_linkage: list[dict[str, Any]] = []
+    erratum_correction_links: list[dict[str, Any]] = []
+    seen_ppl_keys: set[tuple[str, str]] = set()
+    seen_ecl_keys: set[tuple[str, str, str]] = set()
+
+    for m in merged_records:
+        # Case 1: merged record itself spans both preprint and published stages
+        stages = set(m.get("publication_stages", []))
+        if "preprint" in stages and ("published" in stages or "online_first" in stages):
+            pre_srcs = [rid.split(":", 1)[0] for rid in m["raw_record_ids"] if raw_stage_map.get(rid) == "preprint"]
+            pub_srcs = [rid.split(":", 1)[0] for rid in m["raw_record_ids"] if raw_stage_map.get(rid) in ("published", "online_first")]
+            key = (m["canonical_id"], m["canonical_id"])
+            if key not in seen_ppl_keys:
+                seen_ppl_keys.add(key)
+                preprint_published_linkage.append({
+                    "linkage_id": f"PPL-{len(preprint_published_linkage) + 1:03d}",
+                    "linkage_type": "merged_preprint_published_pair",
+                    "preprint_canonical_id": m["canonical_id"],
+                    "published_canonical_id": m["canonical_id"],
+                    "preprint_arxiv_id": m.get("arxiv_id", ""),
+                    "published_doi": m.get("doi", ""),
+                    "preprint_sources": pre_srcs,
+                    "published_sources": pub_srcs,
+                })
+
+        # Case 2: explicit relation links (preprint <-> published, erratum/retraction -> target)
+        for lnk in m.get("relation_links", []):
+            rtype = lnk.get("relation_type", "")
+            t_doi = lnk.get("target_doi", "")
+            t_pmid = lnk.get("target_pmid", "")
+            t_arx = lnk.get("target_arxiv", "")
+            target_can = doi_to_can.get(t_doi) or pmid_to_can.get(t_pmid) or arxiv_to_can.get(t_arx)
+            if rtype in ("is-preprint-of", "has-preprint", "preprint_of", "published_version"):
+                t_cid = target_can["canonical_id"] if target_can else (t_doi or t_arx)
+                pair_key = (min(m["canonical_id"], t_cid), max(m["canonical_id"], t_cid))
+                if pair_key not in seen_ppl_keys:
+                    seen_ppl_keys.add(pair_key)
+                    is_m_pre = "preprint" in stages
+                    preprint_published_linkage.append({
+                        "linkage_id": f"PPL-{len(preprint_published_linkage) + 1:03d}",
+                        "linkage_type": "linked_preprint_published_relation",
+                        "preprint_canonical_id": m["canonical_id"] if is_m_pre else t_cid,
+                        "published_canonical_id": t_cid if is_m_pre else m["canonical_id"],
+                        "preprint_arxiv_id": m.get("arxiv_id") or t_arx,
+                        "published_doi": (target_can.get("doi") if target_can and is_m_pre else m.get("doi")) or t_doi,
+                        "preprint_sources": m["source_dbs"] if is_m_pre else (target_can["source_dbs"] if target_can else []),
+                        "published_sources": (target_can["source_dbs"] if target_can and is_m_pre else m["source_dbs"]),
+                    })
+            elif rtype in ("erratum", "correction", "erratum_for", "erratumin", "erratumfor", "retractionin", "retractionof", "retraction", "expression_of_concern", "update_to"):
+                t_cid = target_can["canonical_id"] if target_can else ""
+                ekey = (m["canonical_id"], t_cid or t_doi or t_pmid, rtype)
+                if ekey not in seen_ecl_keys:
+                    seen_ecl_keys.add(ekey)
+                    erratum_correction_links.append({
+                        "link_id": f"ECL-{len(erratum_correction_links) + 1:03d}",
+                        "link_type": rtype,
+                        "source_canonical_id": m["canonical_id"],
+                        "target_canonical_id": t_cid,
+                        "target_doi": t_doi,
+                        "target_pmid": t_pmid,
+                        "ref_source": lnk.get("ref_source", ""),
+                    })
+                # PubMed RetractionIn / ErratumIn on record m means m itself is retracted/corrected by target notice;
+                # RetractionOf / ErratumFor / Crossref update-to on notice m means target_can is retracted/corrected.
+                if rtype == "retractionin":
+                    m["retracted_flag"] = True
+                elif rtype == "erratumin":
+                    m["has_erratum_or_correction"] = True
+                elif target_can is not None:
+                    target_can["has_erratum_or_correction"] = True
+                    if "retract" in rtype:
+                        target_can["retracted_flag"] = True
 
     # Per-DB coverage + missing field rates
     db_missing_counts: dict[str, dict[str, int]] = {}
@@ -813,10 +1188,22 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
         })
         db_stats[sdb]["raw_hits"] += entry["raw_hit_count"]
 
+    single_db_only_count = 0
+    cjk_record_count = 0
+    preprint_count = 0
+    published_count = 0
     for m in merged_records:
         m.pop("norm_title", None)
         m.pop("first_author_surname", None)
+        if CJK_RE.search(m.get("title", "")):
+            cjk_record_count += 1
+        stages = m.get("publication_stages", [])
+        if "preprint" in stages and "published" not in stages:
+            preprint_count += 1
+        if "published" in stages or "online_first" in stages:
+            published_count += 1
         if len(m["source_dbs"]) == 1:
+            single_db_only_count += 1
             sdb = m["source_dbs"][0]
             db_stats[sdb]["unique_only_hits"] += 1
         else:
@@ -824,6 +1211,31 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
                 db_stats[sdb]["shared_hits"] += 1
 
     source_coverage_summary = [{"source_db": k, **v} for k, v in db_stats.items()]
+
+    systematic_missing_by_db = {
+        c["source_db"]: [f for f, r in c["missing_field_rates"].items() if r >= 0.5]
+        for c in source_coverage_summary
+        if c["raw_hits"] > 0 and any(r >= 0.5 for r in c["missing_field_rates"].values())
+    }
+    database_bias_and_dedup_audit = {
+        "total_sources_queried": sum(1 for s in source_execution_log if not s.get("is_incremental_import")),
+        "incremental_import_sources_isolated": sum(1 for s in source_execution_log if s.get("is_incremental_import")),
+        "sources_degraded_count": sum(1 for s in source_execution_log if s.get("degradation_status") in ("rate_limited", "unavailable", "schema_changed", "partial_timeout")),
+        "query_drift_count": sum(1 for u in uncertainties if u.get("issue_type") == "query_drift"),
+        "dedup_tier_breakdown": dedup_tiers,
+        "unique_contribution_by_db": {c["source_db"]: c["unique_only_hits"] for c in source_coverage_summary},
+        "single_db_only_records": single_db_only_count,
+        "single_db_blind_spot_ratio": round(single_db_only_count / max(len(merged_records), 1), 3),
+        "preprint_count": preprint_count,
+        "published_count": published_count,
+        "preprint_share_ratio": round(preprint_count / max(len(merged_records), 1), 3),
+        "cjk_record_count": cjk_record_count,
+        "retracted_count": sum(1 for m in merged_records if m.get("retracted_flag")),
+        "erratum_or_correction_count": sum(1 for m in merged_records if m.get("has_erratum_or_correction") or m.get("correction_or_erratum_flag")),
+        "preprint_published_link_count": len(preprint_published_linkage),
+        "erratum_correction_link_count": len(erratum_correction_links),
+        "systematic_missing_fields_by_db": systematic_missing_by_db,
+    }
 
     # Reference graph grounding if provided
     ref_graph_summary: dict[str, Any] = {}
@@ -849,7 +1261,8 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
         "raw_total_records": len(all_records),
         "duplicates_merged_count": duplicates_merged,
         "merged_unique_records": len(merged_records),
-        "retracted_count": sum(1 for m in merged_records if m.get("retracted_flag")),
+        "retracted_count": database_bias_and_dedup_audit["retracted_count"],
+        "erratum_or_correction_count": database_bias_and_dedup_audit["erratum_or_correction_count"],
     }
 
     blocking_types = {"source_degradation", "identifier_conflict", "query_drift", "missing_requested_database"}
@@ -868,10 +1281,14 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
         "files_inventory": inv["files_inventory"],
         "pdf_previews": inv["pdf_previews"],
         "query_adaptations": query_adaptations,
+        "query_translation_matrix": query_translation_matrix,
         "reference_graph": ref_graph_summary,
         "merge_summary": merge_summary,
         "source_execution_log": source_execution_log,
         "source_coverage_summary": source_coverage_summary,
+        "database_bias_and_dedup_audit": database_bias_and_dedup_audit,
+        "preprint_published_linkage": preprint_published_linkage,
+        "erratum_correction_links": erratum_correction_links,
         "merged_records": merged_records,
         "field_conflicts": field_conflicts,
         "uncertainties": uncertainties,
@@ -880,11 +1297,13 @@ def analyze(input_dir: Path, title_threshold: float = 0.86, id_collision_floor: 
 
 def render_markdown(report: dict[str, Any]) -> str:
     ms = report["merge_summary"]
+    audit = report.get("database_bias_and_dedup_audit", {})
     lines = [
         f"# Multi-Database Federated Merge (`{report['case_id']}`)",
         "",
-        f"- Raw records across sources: **{ms['raw_total_records']}** | Merged duplicates: **{ms['duplicates_merged_count']}** | Unique records: **{ms['merged_unique_records']}**",
-        f"- Field conflicts detected: **{len(report['field_conflicts'])}** | Retracted flagged: **{ms.get('retracted_count', 0)}**",
+        f"- Raw records: **{ms['raw_total_records']}** | Merged duplicates: **{ms['duplicates_merged_count']}** | Unique: **{ms['merged_unique_records']}**",
+        f"- Conflicts: **{len(report['field_conflicts'])}** | Retracted: **{ms.get('retracted_count', 0)}** | Errata/Corrections: **{ms.get('erratum_or_correction_count', 0)}**",
+        f"- Single-DB Blind Spot Ratio: **{audit.get('single_db_blind_spot_ratio', 0.0)}** | Preprint-Published Links: **{audit.get('preprint_published_link_count', 0)}**",
         "",
         "## Source Coverage Summary",
         "| Source DB | Raw Hits | Unique-Only Hits | Shared Hits | Status |",

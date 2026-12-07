@@ -33,8 +33,15 @@
             "unclassified_or_error"
           ]
         },
+        "freshness_breakdown": {"type": "object"},
         "tracked_items": {"type": "array"},
+        "ranked_discoveries": {"type": "array"},
+        "topic_velocity": {"type": "array"},
+        "superseded_preprints": {"type": "array"},
+        "version_chains": {"type": "array"},
+        "false_freshness_guards": {"type": "array"},
         "alerts": {"type": "array"},
+        "monitoring_digest": {"type": "object"},
         "retry_ledger": {"type": "array"},
         "boundary_disclosure": {"type": "object"}
       }
