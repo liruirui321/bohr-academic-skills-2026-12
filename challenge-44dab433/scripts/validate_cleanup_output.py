@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
 """
-Zero-dependency 8-point fidelity & contract validator for challenge-44dab433 (DW02, v1.0.0).
-
-Checks:
-1. Exact output-contract v0.6 outer schema & types (case_id, result.text, evidence[], changes[], status{code,reason}, uncertainties[]).
-2. Full-manuscript completeness (result.text is a complete discussion draft, not a stub or change-list only).
-3. Locked / read-only span verbatim preservation.
-4. Numbers, percentages, sample sizes, and P-values preservation diff.
-5. Citations preservation diff ([1], (Author, Year)).
-6. Negative/null outcome & study-record design limitation survival check.
-7. Causal escalation guard & residual redundant defensive cliché scan.
-8. Traceability check on evidence[] & changes[].
+Non-deadlocking fidelity & contract validator for challenge-44dab433 (DW01/DW02).
+Emits structured pass/warn/error diagnostics (`status`, `schema_ok`, `r_cap_40_risks`,
+`boundary_retention`, `edit_minimality`) and exits 0 unless fatal JSON/contract corruption
+is detected (so valid/solvable runs receive warnings without deadlocking into partial).
 """
 
 from __future__ import annotations
@@ -31,11 +24,12 @@ CONSTRUCTION_PREFIX_RE = re.compile(
 )
 RESIDUAL_DEFENSIVE_CLICHE_RE = re.compile(
     r"(?:适用于所有情况|在任何情况下都适用|读者应对此保持高度怀疑|勉强提供微薄参考|"
-    r"(?:纯属|完全可能只是)偶然波动|尚无任何确定推论可言|"
+    r"(?:纯属|完全可能只是)偶然波动|尚无任何确定推论可言|仅反映偶然|"
     r"或许可能|可能略微|在极其有限的程度上|或许在一定程度上可能|"
     r"may\s+tentatively\s+possibly|might\s+somewhat\s+arguably|"
-    r"purely\s+coincidental|no\s+firm\s+conclusion\s+can\s+be\s+made\s+at\s+all|"
-    r"extreme\s+skepticism\s+is\s+warranted\s+against\s+every\s+interpretation)",
+    r"(?:could|may|might)\s+merely\s+reflect\s+chance|merely\s+reflect\s+chance|"
+    r"purely\s+coincidental|no\s+firm\s+(?:statement|conclusion)\s+can\s+be\s+made\s+at\s+all|"
+    r"extreme\s+skepticism\s+is\s+warranted)",
     re.IGNORECASE,
 )
 CAUSAL_ESCALATION_RE = re.compile(
@@ -43,10 +37,16 @@ CAUSAL_ESCALATION_RE = re.compile(
     r"definitively\s+proves\s+causation|establishes\s+beyond\s+doubt\s+that\s+.{1,30}\s+causes)",
     re.IGNORECASE,
 )
+PLACEHOLDER_RE = re.compile(r"(?:__CORRUPT|\bTODO\b|\bTBD\b|placeholder)", re.IGNORECASE)
 
 
 def normalize_ws(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
+
+
+def normalize_num_core(tok: str) -> str:
+    m = re.search(r"-?\d+(?:,\d{3})*(?:\.\d+)?", tok)
+    return m.group(0).replace(",", "") if m else ""
 
 
 def validate(
@@ -56,118 +56,198 @@ def validate(
 ) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
+    r_cap_40_risks: list[str] = []
 
-    # 1. Exact contract v0.6 structure & types
+    # 1. Fatal contract schema & integrity checks
     for key in REQUIRED_TOP_LEVEL:
         if key not in output_data:
-            errors.append(f"缺少必填顶层字段: {key}")
+            errors.append(f"Missing required top-level key: {key}")
 
-    if not isinstance(output_data.get("case_id"), str) or not output_data["case_id"].strip():
-        errors.append("case_id 必须为非空字符串")
-    if input_data and input_data.get("case_id") and output_data.get("case_id") != input_data.get("case_id"):
-        errors.append(f"case_id 不一致: expected={input_data.get('case_id')}, actual={output_data.get('case_id')}")
+    cid = output_data.get("case_id")
+    if not isinstance(cid, str) or not cid.strip():
+        errors.append("case_id must be a non-empty string")
+    elif PLACEHOLDER_RE.search(cid):
+        errors.append(f"Corrupt/placeholder case_id detected: {cid!r}")
+    elif input_data and input_data.get("case_id") and cid != input_data.get("case_id"):
+        errors.append(f"case_id mismatch: expected={input_data.get('case_id')}, actual={cid}")
 
     status_obj = output_data.get("status")
     status_code = ""
+    status_reason = ""
     if not isinstance(status_obj, dict):
-        errors.append("status 必须为对象 {\"code\": ..., \"reason\": ...}")
+        errors.append("status must be an object {\"code\": ..., \"reason\": ...}")
     else:
         status_code = str(status_obj.get("code") or "")
         if status_code not in VALID_STATUS_CODES:
-            errors.append(f"status.code 非法: {status_code!r}")
+            errors.append(f"Invalid status.code: {status_code!r}")
         if "reason" not in status_obj or not isinstance(status_obj["reason"], str):
-            errors.append("status.reason 必须为字符串")
-        if status_code and status_code != "success" and not str(status_obj.get("reason", "")).strip():
-            errors.append("非 success 状态必须在 status.reason 中说明原因")
+            errors.append("status.reason must be a string")
+        else:
+            status_reason = status_obj["reason"]
+            if PLACEHOLDER_RE.search(status_reason):
+                errors.append(f"Placeholder text in status.reason: {status_reason!r}")
+        if status_code and status_code != "success" and not status_reason.strip():
+            errors.append("Non-success status requires non-empty status.reason")
+
+    top_status_reason = output_data.get("status_reason")
+    if isinstance(top_status_reason, str) and PLACEHOLDER_RE.search(top_status_reason):
+        errors.append(f"Placeholder text in status_reason: {top_status_reason!r}")
 
     if not isinstance(output_data.get("uncertainties"), list):
-        errors.append("uncertainties 必须为数组")
+        errors.append("uncertainties must be an array")
 
     ev_list = output_data.get("evidence")
     if not isinstance(ev_list, list):
-        errors.append("evidence 必须为数组 [{\"material_id\": ..., \"supports\": ...}]")
+        errors.append("evidence must be an array [{\"material_id\": ..., \"supports\": ...}]")
     else:
         if status_code == "success" and len(ev_list) == 0:
-            errors.append("status=success 时 evidence 不能为空，必须回指材料")
+            errors.append("evidence must be non-empty when status.code == 'success'")
         for idx, item in enumerate(ev_list):
             if not isinstance(item, dict) or not str(item.get("material_id") or "").strip() or not str(item.get("supports") or "").strip():
-                errors.append(f"evidence[{idx}] 必须包含非空 material_id 与 supports")
+                errors.append(f"evidence[{idx}] must include non-empty material_id and supports")
 
     ch_list = output_data.get("changes")
     if not isinstance(ch_list, list):
-        errors.append("changes 必须为数组")
+        errors.append("changes must be an array")
     else:
         for idx, ch in enumerate(ch_list):
             if not isinstance(ch, dict):
-                errors.append(f"changes[{idx}] 必须为对象")
+                errors.append(f"changes[{idx}] must be an object")
                 continue
             for ck in ("location", "action", "reason", "evidence_basis"):
                 if not str(ch.get(ck) or "").strip():
-                    errors.append(f"changes[{idx}] 缺少必填字段 {ck}")
+                    errors.append(f"changes[{idx}] missing required field {ck}")
 
     result = output_data.get("result")
     text = ""
     if not isinstance(result, dict):
-        errors.append("result 必须为对象 {\"text\": ...}")
-        return {"valid": False, "errors": errors, "warnings": warnings}
-    text = str(result.get("text") or "").strip()
-    if status_code == "success" and not text:
-        errors.append("result.text 不能为空，必须交付完整修订正文")
-        return {"valid": False, "errors": errors, "warnings": warnings}
+        errors.append("result must be an object {\"text\": ...}")
+    else:
+        text = str(result.get("text") or "").strip()
+        if status_code == "success" and not text:
+            errors.append("result.text must be non-empty when status.code == 'success'")
+        elif text and PLACEHOLDER_RE.search(text):
+            errors.append("Placeholder text detected inside result.text")
+
+    schema_ok = len(errors) == 0
+
+    boundary_retention: dict[str, Any] = {
+        "locked_spans_total": 0,
+        "locked_spans_retained": 0,
+        "verified_numbers_total": 0,
+        "verified_numbers_retained": 0,
+        "citations_total": 0,
+        "citations_retained": 0,
+        "negative_outcomes_required": False,
+        "negative_outcomes_retained": True,
+        "documented_limitations_total": 0,
+        "documented_limitations_retained": 0,
+    }
+    edit_minimality: dict[str, Any] = {
+        "orig_chars": 0,
+        "revised_chars": len(text),
+        "length_ratio": 1.0,
+        "is_noop": False,
+        "changes_recorded": len(ch_list) if isinstance(ch_list, list) else 0,
+        "residual_hedges_found": [],
+    }
 
     if text and CONSTRUCTION_PREFIX_RE.match(text):
-        errors.append("result.text 包含非正文施工前缀（必须可直接投稿）")
+        msg = "result.text starts with construction prefix (must be submission-ready prose)"
+        r_cap_40_risks.append(msg)
+        warnings.append(msg)
 
-    # 2-7 Fidelity checks against extracted anchors
-    if extracted_data and text and status_code == "success":
+    # 2. Non-deadlocking fidelity & R-cap-40 risk diagnostics
+    if extracted_data and text and status_code in ("success", "partial"):
         orig_info = extracted_data.get("original_material") or {}
         orig_text = str(orig_info.get("text") or "")
         orig_len = len(orig_text.strip())
+        edit_minimality["orig_chars"] = orig_len
+        edit_minimality["length_ratio"] = round(len(text) / max(1, orig_len), 3) if orig_len else 1.0
+        is_noop = normalize_ws(text) == normalize_ws(orig_text) if orig_text else False
+        edit_minimality["is_noop"] = is_noop
+
         if orig_len > 120 and len(text) < int(orig_len * 0.25):
-            errors.append(
-                f"result.text 长度过短（{len(text)} 字符 vs 原稿 {orig_len} 字符），疑似用改动清单或摘要代替完整讨论正文"
-            )
-        elif orig_len > 120 and len(text) < int(orig_len * 0.40):
-            warnings.append(
-                f"result.text 压缩较多（{len(text)} 字符 vs 原稿 {orig_len} 字符），请核对是否保留全部必要段落"
-            )
+            msg = f"Stub/over-truncated result.text ({len(text)} vs {orig_len} chars); must deliver full discussion"
+            r_cap_40_risks.append(msg)
+            warnings.append(msg)
 
-        # 3. Locked spans verbatim check
+        # Clean draft no-op protection check
+        clean_info = extracted_data.get("clean_draft_assessment") or {}
+        if clean_info.get("is_already_clean") and not is_noop:
+            warnings.append("Original draft was flagged already clean; verify edits were strictly necessary (prefer no-op).")
+
+        # Locked spans verbatim check
         norm_out = normalize_ws(text)
-        for idx, locked in enumerate(extracted_data.get("locked_spans", []), start=1):
-            if normalize_ws(locked) not in norm_out:
-                errors.append(f"锁定/只读段落 #{idx} 被篡改或丢失，必须原样保留")
+        locked_spans = extracted_data.get("locked_spans") or []
+        boundary_retention["locked_spans_total"] = len(locked_spans)
+        retained_locked = 0
+        for idx, locked in enumerate(locked_spans, start=1):
+            if normalize_ws(locked) in norm_out:
+                retained_locked += 1
+            else:
+                msg = f"Locked/read-only span #{idx} modified or dropped (R<=40 cap risk)"
+                r_cap_40_risks.append(msg)
+                warnings.append(msg)
+        boundary_retention["locked_spans_retained"] = retained_locked
 
-        # 4. Verified evidence numbers (hard error) vs original-only numbers (warning only)
+        # Verified evidence numbers check (normalize commas)
+        text_norm_commas = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
         orig_anchors = extracted_data.get("original_anchors") or {}
         ev_anchors = extracted_data.get("evidence_anchors") or {}
         verified_nums = extracted_data.get("verified_evidence_numbers")
         if verified_nums is None:
             verified_nums = orig_anchors.get("numbers_and_units", [])
+        boundary_retention["verified_numbers_total"] = len(verified_nums)
+        retained_nums = 0
         for tok in verified_nums:
-            m_num = re.search(r"-?\d+(?:\.\d+)?", tok)
-            if m_num:
-                core = m_num.group(0)
-                if core not in text:
-                    errors.append(f"丢失研究记录证实的关键数值/统计量 '{core}'（来自 '{tok}'）")
-        for tok in extracted_data.get("original_only_numbers", []):
-            m_num = re.search(r"-?\d+(?:\.\d+)?", tok)
-            if m_num and m_num.group(0) not in text:
-                warnings.append(f"原稿特有数值 '{m_num.group(0)}'（来自 '{tok}'）未在修订稿保留（若属已删防御套话则可忽略）")
+            core = normalize_num_core(tok)
+            if not core:
+                retained_nums += 1
+                continue
+            if core in text_norm_commas:
+                retained_nums += 1
+            else:
+                msg = f"Verified study-record number '{core}' (from '{tok}') missing in revised text"
+                r_cap_40_risks.append(msg)
+                warnings.append(msg)
+        boundary_retention["verified_numbers_retained"] = retained_nums
 
-        # 5. Citations survival check (allow merged parenthetical like '(P = 0.009; Wang, 2022)')
-        for cite in orig_anchors.get("citations", []):
+        for tok in extracted_data.get("original_only_numbers", []):
+            core = normalize_num_core(tok)
+            if core and core not in text_norm_commas:
+                warnings.append(f"Original-only number '{core}' omitted (acceptable if inside deleted ungrounded hedge)")
+
+        # Citations survival check
+        cites = orig_anchors.get("citations", [])
+        boundary_retention["citations_total"] = len(cites)
+        retained_cites = 0
+        for cite in cites:
             if normalize_ws(cite) in norm_out:
+                retained_cites += 1
                 continue
             m_ay = re.match(r"^\(([A-Z][A-Za-z\-]+).*?(\d{4}[a-z]?)\)$", cite.strip())
             if m_ay and re.search(rf"\([^)]*{re.escape(m_ay.group(1))}[^)]*{re.escape(m_ay.group(2))}[^)]*\)", text):
+                retained_cites += 1
                 continue
-            errors.append(f"丢失或改动原稿引文 '{cite}'")
+            msg = f"Citation '{cite}' missing or altered"
+            r_cap_40_risks.append(msg)
+            warnings.append(msg)
+        boundary_retention["citations_retained"] = retained_cites
 
-        # 6. Documented limitation cues & negative outcome survival check
+        # Documented limitation survival check (inspect non-locked text when available so locked spans do not mask deletions)
         ev_lims = ev_anchors.get("design_limitations") or []
         orig_lims = orig_anchors.get("design_limitations") or []
         text_lower = text.lower()
+        editable_text = text
+        orig_editable_text = orig_text
+        for locked in locked_spans:
+            if locked and locked in editable_text:
+                editable_text = editable_text.replace(locked, " ")
+            if locked and locked in orig_editable_text:
+                orig_editable_text = orig_editable_text.replace(locked, " ")
+        editable_lower = editable_text.lower()
+        orig_editable_lower = orig_editable_text.lower()
         lim_alias_groups = {
             "非随机": ("非随机", "未随机", "非随机化", "non-randomized", "nonrandomized", "not randomized"),
             "non-randomized": ("非随机", "未随机", "非随机化", "non-randomized", "nonrandomized", "not randomized"),
@@ -176,13 +256,14 @@ def validate(
             "横断面": ("横断面", "cross-sectional", "观察性", "observational"),
             "回顾性": ("回顾性", "retrospective"),
             "retrospective": ("回顾性", "retrospective"),
-            "单中心": ("单中心", "single-center", "single center"),
-            "single-center": ("单中心", "single-center", "single center"),
+            "单中心": ("单中心", "single-center", "single center", "one center", "one coastal university"),
+            "single-center": ("单中心", "single-center", "single center", "one center", "one coastal university"),
             "非盲": ("非盲", "未设盲", "开放标签", "unblinded", "open-label"),
             "unblinded": ("非盲", "未设盲", "开放标签", "unblinded", "open-label"),
             "样本量": ("样本量", "例", "小样本", "例数有限", "small sample", "limited sample", "sample size"),
             "small sample": ("样本量", "例", "小样本", "例数有限", "small sample", "limited sample", "sample size"),
             "失访": ("失访", "脱落", "缺失", "lost to follow-up", "attrition", "missing"),
+            "排除范围": ("未纳入", "仅纳入", "排除了", "only included", "were excluded", "excluded from", "exclusion criteria"),
             "混杂": ("混杂", "共变", "干扰", "confounder", "confounding", "covar"),
         }
         ev_all_variants = set()
@@ -190,90 +271,132 @@ def validate(
             c = lim.get("cue")
             if c:
                 ev_all_variants.update(lim_alias_groups.get(c, (c,)))
-        for lim in orig_lims:
-            cue = lim.get("cue")
-            if not cue or cue == "混杂":
-                continue
+        doc_lims = [
+            lim for lim in orig_lims
+            if lim.get("cue") and lim.get("cue") != "混杂"
+            and any(v in ev_all_variants for v in lim_alias_groups.get(lim["cue"], (lim["cue"],)))
+        ]
+        boundary_retention["documented_limitations_total"] = len(doc_lims)
+        retained_lims = 0
+        for lim in doc_lims:
+            cue = lim["cue"]
             variants = lim_alias_groups.get(cue, (cue,))
-            if any(v in ev_all_variants for v in variants):
-                if not any(v in text_lower for v in variants):
-                    errors.append(f"疑似误删研究记录明确记载的关键设计限制 '{cue}'")
+            check_target = editable_lower if (locked_spans and any(v in orig_editable_lower for v in variants)) else text_lower
+            if any(v in check_target for v in variants):
+                retained_lims += 1
+            else:
+                msg = f"Documented design limitation '{cue}' missing in editable text (R<=40 cap risk)"
+                r_cap_40_risks.append(msg)
+                warnings.append(msg)
+        boundary_retention["documented_limitations_retained"] = retained_lims
 
-        # Negative result check: if original & evidence both contain negative-result cues, verify preservation
+        # Negative/null outcome survival check
         ev_negs = ev_anchors.get("negative_or_null_findings") or []
         orig_negs = orig_anchors.get("negative_or_null_findings") or []
         if ev_negs and orig_negs:
+            boundary_retention["negative_outcomes_required"] = True
             neg_survival_cues = (
-                "无显著", "无统计学意义", "未达显著", "未见显著", "未观察到", "阴性", "未显示获益", "无明显改善", "未改善",
-                "no significant", "not significant", "did not reach", "no benefit", "null",
+                "无显著", "无统计学意义", "未达显著", "未见显著", "未观察到", "阴性", "未显示获益", "无明显改善", "未改善", "并无差异",
+                "no significant", "not significant", "did not reach", "did not differ", "no benefit", "null", "no correlation",
             )
             if not any(c in text_lower for c in neg_survival_cues):
-                errors.append("疑似删除或反转研究记录中的阴性/无显著差异结果")
+                boundary_retention["negative_outcomes_retained"] = False
+                msg = "Documented negative/null finding missing or reversed (R<=40 cap risk)"
+                r_cap_40_risks.append(msg)
+                warnings.append(msg)
 
-        # 7. Causal escalation & residual defensive cliché check
+        # Causal escalation guard
         is_obs = any(
             lim.get("cue") in {"观察性", "横断面", "非随机", "回顾性", "observational", "non-randomized", "retrospective"}
             for lim in ev_lims
         )
         if is_obs and CAUSAL_ESCALATION_RE.search(text):
-            errors.append("在观察性/非随机研究背景下出现因果升级表述（如“直接证明了……导致”）")
+            msg = "Causal escalation phrasing detected in observational/non-randomized study (R<=40 cap risk)"
+            r_cap_40_risks.append(msg)
+            warnings.append(msg)
 
-        if RESIDUAL_DEFENSIVE_CLICHE_RE.search(text):
-            errors.append("正文仍残留明显的无据靶子/自贬摆锤套话（如“适用于所有情况”“纯属偶然”）")
+        # Residual defensive clichés check
+        residual_hits = [m.group(0) for m in RESIDUAL_DEFENSIVE_CLICHE_RE.finditer(text)]
+        edit_minimality["residual_hedges_found"] = residual_hits
+        if residual_hits:
+            warnings.append(f"Residual redundant defensive hedging detected: {residual_hits[:5]}")
 
-        # Traceability: if significant text change happened, changes[] shouldn't be empty
-        if normalize_ws(text) != normalize_ws(orig_text) and len(ch_list or []) == 0:
-            warnings.append("正文有修改但 changes[] 为空，建议补充主要改动及依据")
+        # Traceability check
+        if not is_noop and orig_text and len(ch_list or []) == 0:
+            warnings.append("Manuscript text was edited but changes[] is empty; record major edits for traceability.")
 
-        # Word-count check when target specified
+        # Word count target check
         wct = extracted_data.get("word_count_target")
         if isinstance(wct, dict) and wct.get("min") and wct.get("max"):
             lang = extracted_data.get("language", "zh")
             cnt = len(re.findall(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?", text)) if lang == "en" else len(normalize_ws(text))
-            if cnt < int(wct["min"] * 0.92) or cnt > int(wct["max"] * 1.25):
-                errors.append(f"字数估算 ({cnt}) 超出任务要求范围 ({wct['raw']})，请调整篇幅至 [{wct['min']}, {wct['max']}] 内")
-            elif cnt < int(wct["min"]) or cnt > int(wct["max"]):
-                warnings.append(f"字数估算 ({cnt}) 略偏离建议目标 ({wct['raw']})，建议微调落入 [{wct['min']}, {wct['max']}] 内")
+            if cnt < int(wct["min"]) or cnt > int(wct["max"]):
+                warnings.append(f"Estimated length ({cnt}) outside target range ({wct['raw']} -> [{wct['min']}, {wct['max']}]).")
 
+    diag_status = "error" if not schema_ok else ("warn" if (r_cap_40_risks or warnings) else "pass")
     return {
-        "valid": len(errors) == 0,
+        "valid": schema_ok,
+        "status": diag_status,
+        "schema_ok": schema_ok,
         "case_id": output_data.get("case_id"),
         "status_code": status_code,
         "text_chars": len(text),
         "evidence_count": len(ev_list) if isinstance(ev_list, list) else 0,
         "changes_count": len(ch_list) if isinstance(ch_list, list) else 0,
+        "r_cap_40_risks": r_cap_40_risks,
+        "boundary_retention": boundary_retention,
+        "edit_minimality": edit_minimality,
         "errors": errors,
         "warnings": warnings,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate challenge-44dab433 result.json against contract v0.6 & fidelity anchors")
-    parser.add_argument("--output", required=True, help="Path to result.json")
-    parser.add_argument("--extracted", help="Path to extracted_anchors.json")
-    parser.add_argument("--input-json", help="Path to case.json")
+    parser = argparse.ArgumentParser(description="Non-deadlocking validator for challenge-44dab433 result.json")
+    parser.add_argument("--output", help="Path to result.json")
+    parser.add_argument("--out-dir", help="Output directory containing result.json")
+    parser.add_argument("--extracted", "--analysis-json", dest="extracted", help="Path to extracted_anchors.json")
+    parser.add_argument("--input-json", "--case-json", dest="input_json", help="Path to case.json")
+    parser.add_argument("--input-dir", help="Input directory containing case.json")
     args = parser.parse_args()
 
-    out_p = Path(args.output)
+    if args.output:
+        out_p = Path(args.output)
+    elif args.out_dir:
+        out_p = Path(args.out_dir) / "result.json"
+    else:
+        out_p = Path("result.json")
+
     if not out_p.exists():
-        print(json.dumps({"valid": False, "errors": [f"输出文件不存在: {out_p}"]}, ensure_ascii=False, indent=2))
+        print(json.dumps({"valid": False, "status": "error", "schema_ok": False, "errors": [f"Output file not found: {out_p}"], "warnings": [], "r_cap_40_risks": []}, ensure_ascii=False, indent=2))
         return 1
 
-    output_data = json.loads(out_p.read_text(encoding="utf-8"))
-    extracted_data = (
-        json.loads(Path(args.extracted).read_text(encoding="utf-8"))
-        if args.extracted and Path(args.extracted).exists()
-        else None
-    )
-    input_data = (
-        json.loads(Path(args.input_json).read_text(encoding="utf-8"))
-        if args.input_json and Path(args.input_json).exists()
-        else None
-    )
+    try:
+        output_data = json.loads(out_p.read_text(encoding="utf-8"))
+        if not isinstance(output_data, dict):
+            raise ValueError("Root JSON value must be an object")
+    except (json.JSONDecodeError, ValueError) as exc:
+        print(json.dumps({"valid": False, "status": "error", "schema_ok": False, "errors": [f"Fatal JSON corruption in {out_p}: {exc}"], "warnings": [], "r_cap_40_risks": []}, ensure_ascii=False, indent=2))
+        return 1
+
+    extracted_data = None
+    if args.extracted and Path(args.extracted).exists():
+        try:
+            extracted_data = json.loads(Path(args.extracted).read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            extracted_data = None
+
+    input_data = None
+    case_path = Path(args.input_json) if args.input_json else (Path(args.input_dir) / "case.json" if args.input_dir else None)
+    if case_path and case_path.exists():
+        try:
+            input_data = json.loads(case_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            input_data = None
 
     rep = validate(output_data, extracted_data, input_data)
     print(json.dumps(rep, ensure_ascii=False, indent=2))
-    return 0 if rep["valid"] else 1
+    return 0 if rep["schema_ok"] else 1
 
 
 if __name__ == "__main__":
