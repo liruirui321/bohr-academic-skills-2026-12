@@ -3,68 +3,66 @@ name: latex-writing-compiler
 version: 2.1.0
 description: >-
   Source-grounded LaTeX Writing & Compilation skill (product-arena-07-865de7e4,
-  Writing 13). Performs deterministic static audits (braces, environments, duplicate
-  labels, undefined refs/cites, unescaped _/&/% outside math, tabular column parity,
-  package order) + .log/.blg root-cause parsing, runs multi-pass pdflatex/xelatex +
-  bibtex/biber when installed, and delivers editable .tex + /app/output/result.json
-  without fabricating compilation success.
+  Writing 13). Auto-discovers .tex/.bib/.cls/.sty/.log/.blg projects, pinpoints all
+  syntax, math, bare _/&/%, tabular-column, duplicate-label, package-order, graphic-path,
+  and cross-ref root causes in one pass, runs multi-pass pdflatex/xelatex/bibtex/biber
+  compilation with honest fallback diagnostics, and delivers editable .tex + result.json.
 ---
 
 # LaTeX Writing & Compilation (`product-arena-07-865de7e4`)
 
-Follow this 4-step protocol for `/input/case.json`, `/input/task.md`, and `.tex`/`.bib`/`.cls`/`.sty`/`.log`/`.blg` projects. Work under `/app/work`, write final deliverables to `/app/output` (`result.json` with exact `case_id`, `output_contract` fields, and editable `.tex`/`.bib`—zero unrequested sidecars), and never fabricate `compile_passed: true` or invent missing references.
+Follow this **4-step protocol** for any LaTeX writing, debugging, template-adaptation, or compilation task. Scripts auto-discover `/input`, `/app/input`, `./input`, `./materials`, or `.` when `--input-dir` or `--case-json` is omitted, and default outputs to `/app/output` (or `./output` locally). Never fabricate `compile_passed: true` or invent missing references/figures.
 
 ---
 
-## Step 1 — Audit Project Structure, Syntax & Logs
+## Step 1 — Audit Project Graph, Logs & Tooling (全量定位根因)
 
-Run the deterministic zero-dependency auditor:
+Run the zero-dependency auditor (flags optional via path auto-discovery):
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_and_compile_latex.py \
-  --input-dir /input --case-json /input/case.json --out /app/work/latex_audit.json
+  --out /app/work/latex_audit.json
 ```
 Inspect `latex_audit.json` for:
-1. **`project_inventory`** & **`tools_available`**: `main_tex`, `\input` subfiles, `.bib`, `.cls`/`.sty`, figures, and installed TeX binaries (`pdflatex`, `xelatex`, `lualatex`, `latexmk`, `bibtex`, `biber`).
-2. **`compile_diagnostics[]`**: unbalanced `{}` / `\begin{...}...\end{...}`, unclosed `\[...\]` / `\(...\)` / `$`, unescaped `_` or `&` or `%` outside math/tables, `tabular` column count mismatches, package load-order conflicts (`cleveref` before `hyperref`; `natbib` + `biblatex`), missing `\input`/figures, and all `.log`/`.blg` errors.
-3. **`cross_ref_and_bib_audit`**: `duplicate_labels`, `undefined_refs`, `undefined_cites`, `uncited_bib_keys`.
+- `project_inventory`: `main_tex`, `\input`/`\include` graph, `.bib`, `.cls`/`.sty`, `packages_order`, `tools_available`.
+- `compile_diagnostics[]`: unbalanced `{}` / `\begin...\end`, unclosed `\[...\]` / `\(...\)`, `$$...$$`, bare `_`/`&`/`%` outside math/tabular/comments, `tabular` column count mismatches (`p{}`, `*{n}{}`, `\multicolumn`), duplicate `\label`, package load-order (`cleveref` before `hyperref`; `natbib`+`biblatex`), engine mismatch (`fontspec`/`xeCJK`/`ctex` -> `xelatex`), missing `\input`/figures, and all `.log`/`.blg` errors.
+- `cross_ref_and_bib_audit`: `duplicate_labels`, `undefined_refs`, `undefined_cites`, `uncited_bib_keys` (ignoring BibTeX `@comment`/`@preamble`/`@string`).
 
 ---
 
-## Step 2 — Fix Source Root Causes in `/app/work/fixed_src`
+## Step 2 — Fix Source Root Causes in Clean Working Copy (改得对 · 保留事实)
 
-Copy the project to `/app/work/fixed_src` and apply targeted fixes preserving all source facts and numbers:
-1. **Preamble & Engine**: load `amsmath`, `geometry`, `graphicx`, `booktabs`, `tabularx`, `natbib`, `algorithm` before `hyperref`; load `cleveref` **after** `hyperref`. Use `xelatex` when `fontspec`/`xeCJK`/`ctex` is present.
-2. **Math, Special Chars & Tables**: replace `$$...$$` with `\[...\]` or `align`; escape literal `\_`, `\&`, `\%` in prose; match `tabular`/`tabularx` `&` column counts to column specs using `booktabs` instead of `\resizebox`.
-3. **Labels & Citations**: resolve duplicate `\label`s and typoed `\ref`/`\eqref`/`\cite` keys; log genuinely missing figures/`.bib`/`.cls` entries in `uncertainties[]` without inventing them.
+Copy the source project to `/app/work/fixed_src` (or `work/fixed_src`) and apply targeted fixes:
+1. **Preamble & Package Order**: Load `amsmath`, `amssymb`, `geometry`, `graphicx`, `booktabs`, `tabularx`, `natbib`, `algorithm` **before** `hyperref`; load `cleveref` **strictly after** `hyperref`. Use `xelatex` when `fontspec`/`xeCJK`/`ctex` is present.
+2. **Math, Escaping & Tables**: Replace `$$...$$` with `\[...\]`/`align`; escape literal `\_`, `\&`, `\%`; ensure `&` counts (with `\multicolumn`) match `tabular` column specs; prefer `booktabs` + `tabularx`/`p{...}` over `\resizebox`.
+3. **Cross-References & Missing Assets**: Deduplicate `\label` keys and align `\ref`/`\cite` against real `.bib` entries. If a cited key or figure is genuinely absent, **never invent it**—record it in `uncertainties[]` and `change_log[]`.
 
 ---
 
-## Step 3 — Multi-Pass Compile & Emit `/app/output/result.json`
+## Step 3 — Multi-Pass Compile & Emit Contract Deliverables (编译得通 · 交得可用)
 
-Run multi-pass compilation and contract emission:
+Run multi-pass compilation (`engine -> bibtex/biber -> engine -> engine`) and emit deliverables:
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_and_compile_latex.py \
-  --input-dir /app/work/fixed_src --case-json /input/case.json \
-  --compile --work-dir /app/work --out /app/work/latex_compile_audit.json \
-  --emit-result --out-dir /app/output
+  --input-dir /app/work/fixed_src --compile --work-dir /app/work \
+  --out /app/work/latex_compile_audit.json --emit-result --out-dir /app/output
 ```
-- **Honest compiler reporting**: set `compile_passed: true` only when the live compiler exited `0`, produced a non-empty `.pdf`, and left `0` `.log`/`.blg` errors. When TeX binaries are absent (`compiler_unavailable`), never fake `compile_passed: true`; set `status: "success"` if static audit cleanly verifies all `.tex`/`.bib` deliverables (`0` unresolved errors), or `"partial"` when unresolved errors/missing files remain.
-- Record every fix in `change_log[]`, verbatim `.tex`/`.log` excerpts in `evidence[]`, and exact `reproducible_build_recipe`.
+- Deliver `result.json` + all fixed `.tex`/`.bib` files (and `.pdf` when compiled) honoring every `case.json["output_contract"]` field, with symmetric top-level keys and zero unrequested `.tar.gz`/`.png` sidecars.
+- Set `compile_passed: true` and `status: "success"` (`uncertainties: []`) **only** when the live compiler exited `0`, produced non-empty `.pdf`, and left `0` errors/unresolved refs; if TeX binaries or third-party `.cls`/fonts are absent, set `status: "partial"` and record the gap honestly alongside `reproducible_build_recipe`.
 
 ---
 
-## Step 4 — Zero-Deadlock Validation Before Delivery
+## Step 4 — Verify Deliverables Without Deadlocks (复核交付)
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_latex_output.py \
-  --case-json /input/case.json --audit-json /app/work/latex_compile_audit.json \
-  --out-dir /app/output --out /app/work/validation_report.json
+  --audit-json /app/work/latex_compile_audit.json --out /app/work/validation_report.json
 ```
-Resolve any fatal `exit 1` error (missing/invalid `result.json`, wrong `case_id`, empty deliverable, missing required `output_contract` file, placeholder stub, or fabricated `compile_passed`); review advisory `warnings[]` (`exit 0`).
-
----
+- **Exit `1` (blocking)**: missing/invalid `result.json`, wrong `case_id`, empty deliverable, missing required `output_contract` file, or placeholder text (`TODO`/`TBD`/`FIXME`/`lorem ipsum`).
+- **Exit `0` (`warnings[]`)**: review brace/env balance or excerpt grounding warnings.
 
 ## Reference Map
-- [latex-playbook.md](references/latex-playbook.md): package-order matrix, `booktabs`/`tabularx` patterns, math/CJK rules.
-- [error-taxonomy.json](references/error-taxonomy.json): diagnostic categories & remediation rules.
-- [output-schema.json](references/output-schema.json): full `result.json` output contract schema.
+
+- [references/latex-playbook.md](references/latex-playbook.md): package-order matrix, `booktabs`/`tabularx`, math/CJK engine rules.
+- [references/error-taxonomy.json](references/error-taxonomy.json): diagnostic categories & remediation rules.
+- [references/output-schema.json](references/output-schema.json): full `result.json` schema.
+- Inline TeX (`latex_source`/`tex_content`) in `case.json` is automatically materialized when no `.tex` file is present.

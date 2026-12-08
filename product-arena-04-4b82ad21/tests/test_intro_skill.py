@@ -247,7 +247,76 @@ def test_bib_comment_and_draft_bracket_audit() -> None:
         assert len(audit["laundry_list_risk_in_draft"]) >= 1
 
 
+def test_resilient_path_discovery_and_json_bib() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        (in_dir / "refs.json").write_text(
+            json.dumps([
+                {"id": "clin_1", "title": "Cohort Study on Survival", "year": 2022, "method_route": "Clinical cohort analysis", "limitation": "Single-center sample"},
+                {"id": "sim_1", "title": "Mechanistic Kinetic PDE", "year": 2023, "method_route": "Mechanistic PDE simulation", "limitation": "High compute cost"},
+            ]),
+            encoding="utf-8",
+        )
+        (in_dir / "notes.md").write_text("Section 3.1 presents hybrid calibration with Table 1 metrics.", encoding="utf-8")
+        audit_p = tmp / "work" / "intro_audit.json"
+        # Even when passing non-existent /nonexistent_input, falls back cleanly to ./input
+        p = run_py(AUDITOR, ["--input-dir", "/nonexistent_input_dir_xyz", "--out", str(audit_p)], cwd=tmp)
+        assert p.returncode == 0, p.stderr
+        audit = json.loads(audit_p.read_text(encoding="utf-8"))
+        assert audit["supplied_ref_count"] == 2
+        assert len(audit["thematic_route_clusters"]) >= 2
+        assert audit["status"] == "success"
+
+
+def test_w11_regressions_empty_lib_cite_sentence_pct_doi_and_gap_link() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, work_dir, out_dir = tmp / "input", tmp / "work", tmp / "output"
+        in_dir.mkdir(); work_dir.mkdir(); out_dir.mkdir()
+        case_p = in_dir / "case.json"
+        case_p.write_text(json.dumps({"case_id": "W11-REG-INTRO"}), encoding="utf-8")
+        # Trap draft with fake DOI and [R99] while library is empty
+        (in_dir / "draft_intro.md").write_text("See doi:10.9999/fake.2025.999 and [R99].", encoding="utf-8")
+        audit_p = work_dir / "audit.json"
+        assert run_py(AUDITOR, ["--input-dir", str(in_dir), "--out", str(audit_p)]).returncode == 0
+
+        # 1. Empty library + inline [R99] or (Smith, 2024) MUST fail (exit 1)
+        bad_empty = {
+            "case_id": "W11-REG-INTRO",
+            "status": "partial",
+            "status_reason": "Empty library",
+            "result": {
+                "draft_sections": {"introduction_text": "Claim [R99] (Smith, 2024).", "related_work_text": "None."},
+                "research_background": {"problem_statement": "P", "technical_constraints": "C", "why_now": "W"},
+                "related_work_groups": [{"group_id": "G1", "theme_label": "Empty", "comparison_dimension": "none", "ref_ids": ["none_supplied"], "tradeoffs_and_limitations": "N/A"}],
+                "research_gaps": [{"gap_id": "G1", "gap_statement": "Gap", "basis_type": "author_judgment", "supporting_ref_ids": [], "how_this_work_addresses": ""}],
+                "contributions": [{"contrib_id": "C1", "claim": "Claim", "method_or_result_anchor": "Section 1", "anchor_verified_in_source": True}],
+                "citation_coverage_audit": {"supplied_ref_count": 0, "cited_ref_ids": [], "uncited_key_refs": [], "unverified_or_hallucinated_refs": []},
+            },
+            "evidence": [],
+            "uncertainties": [],
+        }
+        (out_dir / "result.json").write_text(json.dumps(bad_empty), encoding="utf-8")
+        v1 = run_py(VALIDATOR, ["--case-json", str(case_p), "--audit-json", str(audit_p), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+        assert v1.returncode == 1
+        assert any("R99" in e for e in json.loads(v1.stdout)["errors"])
+
+        # 2. Valid citation-free prose, but sentence-final 45%., trap-draft DOI, and empty how_this_work_addresses MUST warn
+        warn_res = json.loads(json.dumps(bad_empty))
+        warn_res["result"]["draft_sections"]["introduction_text"] = "Accuracy reached 45%. See doi:10.9999/fake.2025.999."
+        (out_dir / "result.json").write_text(json.dumps(warn_res), encoding="utf-8")
+        v2 = run_py(VALIDATOR, ["--case-json", str(case_p), "--audit-json", str(audit_p), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+        assert v2.returncode == 0
+        w_blob = " ".join(json.loads(v2.stdout)["warnings"])
+        assert "45%" in w_blob and "10.9999/fake.2025.999" in w_blob and "how_this_work_addresses" in w_blob, w_blob
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_cars_matrix_and_validator()
+    test_bib_comment_and_draft_bracket_audit()
+    test_resilient_path_discovery_and_json_bib()
+    test_w11_regressions_empty_lib_cite_sentence_pct_doi_and_gap_link()
     print("ALL product-arena-04-4b82ad21 TESTS PASSED")

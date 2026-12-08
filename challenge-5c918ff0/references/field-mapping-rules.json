@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.2.0",
+  "schema_version": "1.3.0",
   "source_precedence": [
     "publisher_local",
     "crossref_local",
@@ -7,6 +7,8 @@
     "pubmed_local",
     "openalex_local",
     "scopus_local",
+    "wos_local",
+    "ieee_local",
     "arxiv_local",
     "cnki_export",
     "organizer_local_import",
@@ -20,8 +22,8 @@
     "arxiv_id": ["arxiv_id", "arxiv"],
     "title": ["title", "paper_title", "TI", "display_name", "Article Title", "Document Title", "篇名", "题名", "dc:title"],
     "authors": ["authors", "author", "authorString", "AU", "authorships", "Authors", "作者"],
-    "journal": ["journal", "container-title", "journalTitle", "venue", "JO", "Source title", "publicationName", "刊名", "来源"],
-    "year": ["year", "pub_year", "pubYear", "published_year", "PY", "publication_year", "published", "年", "发表时间"],
+    "journal": ["journal", "container-title", "journalTitle", "venue", "JO", "Source title", "Publication Title", "publicationName", "刊名", "来源"],
+    "year": ["year", "pub_year", "pubYear", "published_year", "PY", "publication_year", "Publication Year", "published", "年", "发表时间"],
     "publication_type": ["publication_type", "type", "pubType", "文献类型"],
     "abstract": ["abstract", "abstractText", "AB", "summary", "abstract_inverted_index", "摘要"]
   },
@@ -32,6 +34,8 @@
     "openalex": {"query": "filter=title_and_abstract.search:{term}", "year": "publication_year:{y0}-{y1}", "pagination": "cursor_paging"},
     "arxiv": {"title_abs": "(ti:\"{term}\" OR abs:\"{term}\")", "year": "submittedDate:[{y0}01010000 TO {y1}12312359]", "pagination": "start_max_results"},
     "scopus": {"title_abs": "TITLE-ABS-KEY(\"{term}\")", "year": "PUBYEAR > {y0_minus_1} AND PUBYEAR < {y1_plus_1}", "pagination": "cursor_or_start_count"},
+    "wos": {"title_abs": "TS=(\"{term}\")", "year": "PY=({y0}-{y1})", "pagination": "firstRecord_count"},
+    "ieee": {"title_abs": "(\"Document Title\":\"{term}\" OR \"Abstract\":\"{term}\")", "year": "publication_year:[{y0} TO {y1}]", "pagination": "start_record_max_records"},
     "cnki": {"title_abs": "(TI='{term}' OR AB='{term}')", "year": "YE='{y0}-{y1}'", "pagination": "page_offset"},
     "embase": {"title_abs": "('{term}':ti,ab,kw)", "year": "[{y0}-{y1}]/py", "pagination": "session_paging"}
   },
@@ -43,12 +47,5 @@
     "missing_in_source": "Field absent or explicitly empty/NA in the raw source payload.",
     "unknown_unparsed": "Field present in raw payload but unparseable or structurally invalid."
   },
-  "degradation_statuses": [
-    "ok",
-    "rate_limited",
-    "unavailable",
-    "schema_changed",
-    "partial_timeout",
-    "offline_snapshot_only"
-  ]
+  "degradation_statuses": ["ok", "rate_limited", "unavailable", "schema_changed", "partial_timeout", "offline_snapshot_only"]
 }

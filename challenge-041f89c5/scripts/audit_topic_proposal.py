@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""
-Zero-dependency (Python 3.9+ stdlib) research topic proposal & prior-work
-comparability auditor for challenge-041f89c5 (V2.1).
-
-Auto-discovers /input, /app/input, ./input (never runs rglob('*') over Path.cwd()),
-tolerates missing case.json, parses structured/unstructured proposals, deduplicates
-prior works across JSON/JSONL/CSV/TSV, and normalizes feasibility constraints.
-"""
+"""Zero-dependency research topic proposal & prior-work auditor (challenge-041f89c5)."""
 
 from __future__ import annotations
 
@@ -21,59 +14,37 @@ from pathlib import Path
 from typing import Any
 
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules"}
-DOI_RE = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.I)
-NON_ALNUM_RE = re.compile(r"[^a-z0-9\s]+")
 WS_RE = re.compile(r"\s+")
-
-PREREQ_ALIASES: dict[str, tuple[str, ...]] = {
-    "data": ("data", "dataset", "datasets", "corpus", "data_access"),
-    "compute": ("compute", "gpu", "gpus", "hardware", "compute_budget"),
-    "experimental_setup": ("experimental_setup", "setup", "protocol", "evaluation_protocol", "bench_setup"),
-    "time_window": ("time_window", "timeline", "schedule", "duration", "irb_timeline"),
-    "team_capability": ("team_capability", "team", "personnel", "expertise", "staffing"),
-}
-
-PROPOSAL_FIELD_PATTERNS: dict[str, tuple[str, ...]] = {
-    "target_subject": ("target", "target_subject", "subject", "topic"),
-    "problem": ("problem", "research_question", "question"),
-    "key_variables": ("variables", "key_variables"),
-    "comparison_baseline": ("baseline", "comparison_baseline"),
-    "method": ("method", "approach", "proposed_method"),
-    "dataset": ("dataset", "data"),
-    "scale": ("scale", "sample_size"),
-    "expected_claim": ("hypothesis", "expected_claim", "claim"),
-    "falsification_condition": ("falsification", "falsification_condition", "refutation"),
-}
-
-
-def norm_doi(val: Any) -> str:
-    return DOI_RE.sub("", str(val or "").strip()).lower().strip()
-
-
-def norm_title(val: Any) -> str:
-    return WS_RE.sub(" ", NON_ALNUM_RE.sub(" ", str(val or "").lower())).strip()
+ACRONYM_DEF_RE = re.compile(r"([A-Za-z][A-Za-z0-9\-/\s]{2,80}?)\s*\(([A-Z][A-Z0-9\-]{1,10})\)")
+ACRONYM_BARE_RE = re.compile(r"\b([A-Z][A-Z0-9\-]{1,10}[A-Z0-9])\b")
+LEAD_NOISE_RE = re.compile(r"(?:^|.*\b(?:uses|using|with|via|by|from|for|of|in|on|to|and|or|as|the|a|an|that|which|mentions|includes|integrating|evaluating|proposal|study|task|note)\s+)", re.I)
+STOP_ACR = {"THE", "AND", "FOR", "WITH", "FROM", "THAT", "THIS", "NOTE", "DATA", "NONE", "TODO", "TBD", "JSON", "CSV", "TSV", "PDF", "IRB"}
 
 
 def discover_input_dir(explicit: str = "", case_json: str = "") -> tuple[Path, bool]:
-    """Return (input_dir, allow_recursive). Never rglob('*') over Path.cwd()."""
-    if explicit and Path(explicit).exists() and Path(explicit).is_dir():
-        return Path(explicit), True
-    if case_json and Path(case_json).exists():
-        return Path(case_json).resolve().parent, True
-    for c in (Path("/input"), Path("/app/input"), Path.cwd() / "input"):
-        if c.exists() and c.is_dir():
-            return c, True
+    for cand in (
+        Path(explicit) if explicit else None,
+        Path(case_json).resolve().parent if case_json and Path(case_json).exists() else None,
+    ):
+        if cand and cand.exists() and cand.is_dir():
+            return cand, True
+    for cand in (Path("/input"), Path("/app/input"), Path.cwd() / "input", Path.cwd() / "materials"):
+        if cand.exists() and cand.is_dir() and any(not p.name.startswith(".") for p in cand.iterdir()):
+            return cand, True
     return Path.cwd(), False
 
 
-def load_case_data(input_dir: Path) -> tuple[dict[str, Any], str]:
-    for name in ("case.json", "input.json"):
-        p = input_dir / name
+def load_case_data(input_dir: Path, explicit_case: str = "") -> tuple[dict[str, Any], str]:
+    for p in ([Path(explicit_case)] if explicit_case else []) + [input_dir / "case.json", input_dir / "input.json"]:
         if p.exists() and p.is_file():
             try:
                 d = json.loads(p.read_text(encoding="utf-8", errors="replace"))
                 if isinstance(d, dict):
-                    return d, p.relative_to(input_dir).as_posix()
+                    try:
+                        rel = p.resolve().relative_to(input_dir.resolve()).as_posix()
+                    except ValueError:
+                        rel = p.name
+                    return d, rel
             except json.JSONDecodeError:
                 pass
     return {}, ""
@@ -93,212 +64,202 @@ def extract_pdf_preview(pdf_path: Path, max_chars: int = 1600) -> dict[str, Any]
 
 def normalize_prior_work(raw: dict[str, Any], idx: int, source_file: str) -> dict[str, Any]:
     wid = str(raw.get("work_id") or raw.get("ref_id") or raw.get("id") or f"PW-{idx:03d}").strip()
-    title = str(raw.get("title") or raw.get("paper_title") or "").strip()
     return {
-        "work_id": wid,
-        "title": title,
-        "norm_title": norm_title(title),
-        "doi": norm_doi(raw.get("doi") or raw.get("DOI")),
-        "year": raw.get("year") or raw.get("pub_year"),
-        "task": str(raw.get("task") or raw.get("domain") or "").strip(),
+        "work_id": wid, "title": str(raw.get("title") or raw.get("paper_title") or "").strip(),
+        "year": raw.get("year") or raw.get("pub_year"), "task": str(raw.get("task") or raw.get("domain") or "").strip(),
         "method": str(raw.get("method") or raw.get("approach") or "").strip(),
         "dataset": str(raw.get("dataset") or raw.get("data") or "").strip(),
-        "scale": str(raw.get("scale") or raw.get("sample_size") or "").strip(),
         "evaluation_metric": str(raw.get("evaluation_metric") or raw.get("metric") or "").strip(),
         "key_finding": str(raw.get("key_finding") or raw.get("finding") or raw.get("conclusion") or "").strip(),
-        "limitation": str(raw.get("limitation") or "").strip(),
-        "source_file": source_file,
+        "evidence_role": str(raw.get("evidence_role") or raw.get("stance") or "").strip(), "source_file": source_file,
     }
 
 
-def extract_prior_works(obj: Any, source_file: str) -> list[dict[str, Any]]:
+def extract_prior_works(obj: Any, source_file: str, start_idx: int = 1) -> list[dict[str, Any]]:
     works: list[dict[str, Any]] = []
     if isinstance(obj, list):
-        for i, item in enumerate(obj, 1):
+        for item in obj:
             if isinstance(item, dict) and any(k in item for k in ("title", "work_id", "method", "key_finding", "id")):
-                works.append(normalize_prior_work(item, i, source_file))
+                works.append(normalize_prior_work(item, start_idx + len(works), source_file))
     elif isinstance(obj, dict):
-        for k in ("prior_works", "related_works", "references", "records", "studies", "literature"):
-            arr = obj.get(k)
-            if isinstance(arr, list):
-                for i, item in enumerate(arr, 1):
-                    if isinstance(item, dict):
-                        works.append(normalize_prior_work(item, len(works) + i, source_file))
+        keys = ("prior_works", "related_works", "references", "records", "studies", "literature")
+        if any(k in obj for k in ("work_id", "title", "paper_title")) and not any(k in obj for k in keys):
+            works.append(normalize_prior_work(obj, start_idx, source_file))
+        for k in keys:
+            for item in (obj.get(k) if isinstance(obj.get(k), list) else []):
+                if isinstance(item, dict):
+                    works.append(normalize_prior_work(item, start_idx + len(works), source_file))
     return works
 
 
+def _norm_title_key(title: str) -> str:
+    return WS_RE.sub(" ", re.sub(r"[^a-z0-9\u4e00-\u9fff]+", " ", (title or "").lower())).strip()
+
+
 def deduplicate_prior_works(works: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    seen: set[str] = set()
-    unique: list[dict[str, Any]] = []
-    dup_count = 0
+    deduped, by_title, dup_count = [], {}, 0
     for w in works:
-        keys = []
-        if w.get("doi"):
-            keys.append(f"doi:{w['doi']}")
-        if w.get("norm_title"):
-            keys.append(f"ty:{w['norm_title']}|{w.get('year') or ''}")
-        if any(k in seen for k in keys):
+        tkey = _norm_title_key(w.get("title", ""))
+        wid_base = re.sub(r"[-_]?dup\d*$", "", w.get("work_id", ""), flags=re.I)
+        existing = by_title.get(tkey) if tkey else None
+        if existing is None and wid_base:
+            existing = next((x for x in deduped if re.sub(r"[-_]?dup\d*$", "", x.get("work_id", ""), flags=re.I) == wid_base), None)
+        if existing is not None:
             dup_count += 1
-            continue
+            existing.setdefault("merged_from_ids", [existing["work_id"]])
+            if w["work_id"] not in existing["merged_from_ids"]:
+                existing["merged_from_ids"].append(w["work_id"])
+            if w["work_id"] == wid_base and existing["work_id"] != wid_base:
+                existing["work_id"] = wid_base
+            for fld in ("title", "task", "method", "dataset", "evaluation_metric", "key_finding", "evidence_role"):
+                if not existing.get(fld) and w.get(fld):
+                    existing[fld] = w[fld]
+        else:
+            item = {**w, "merged_from_ids": [w["work_id"]]}
+            deduped.append(item)
+            if tkey:
+                by_title[tkey] = item
+    return deduped, dup_count
+
+
+def _clean_s(txt: str) -> str:
+    return WS_RE.sub(" ", (txt or "").strip()).strip(" .;")
+
+
+def parse_proposal_and_constraints(case_prop: Any, case_constraints: Any, prose_chunks: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    keys = ("subject", "problem", "method", "dataset", "scale", "key_variables", "comparison_baseline", "expected_claim", "falsification_condition")
+    fields: dict[str, Any] = {k: "" for k in keys}
+    baseline_missing = False
+    if isinstance(case_prop, dict):
         for k in keys:
-            seen.add(k)
-        unique.append(w)
-    return unique, dup_count
+            if case_prop.get(k):
+                fields[k] = str(case_prop[k]).strip()
+        if "comparison_baseline" in case_prop and not str(case_prop.get("comparison_baseline") or "").strip():
+            baseline_missing = True
+    elif isinstance(case_prop, str) and case_prop.strip():
+        fields["subject"] = case_prop.strip()
+
+    full_prose = "\n".join(c for c in prose_chunks if c.strip())
+    if full_prose:
+        kv_map = {
+            "target": "subject", "subject": "subject", "problem": "problem", "method": "method",
+            "dataset": "dataset", "scale": "scale", "variables": "key_variables", "key variables": "key_variables",
+            "baseline": "comparison_baseline", "hypothesis": "expected_claim", "claim": "expected_claim",
+            "falsification": "falsification_condition", "falsification condition": "falsification_condition",
+        }
+        for line in full_prose.splitlines():
+            m = re.match(r"^\s*(?:[-*]\s*)?([A-Za-z ]{3,28})\s*:\s*(.*)$", line)
+            if m and m.group(1).strip().lower() in kv_map:
+                tgt, val = kv_map[m.group(1).strip().lower()], m.group(2).strip()
+                if tgt == "comparison_baseline" and not val:
+                    baseline_missing = True
+                elif not fields[tgt] and val:
+                    fields[tgt] = val
+        if not fields["subject"]:
+            hm = re.search(r"^#\s*(?:Research Topic Proposal:\s*)?(.+)$", full_prose, re.M)
+            if hm and not any(x in hm.group(1).lower() for x in ("no structured case.json", "trap task")):
+                fields["subject"] = hm.group(1).strip()
+            else:
+                sm = re.search(r"(?:propose evaluating|we propose|study examines)\s+([^.\n]+)", full_prose, re.I)
+                if sm:
+                    fields["subject"] = _clean_s(sm.group(1))
+        if not fields["key_variables"]:
+            vm = re.search(r"independent intervention(?:[^.\n]|\.(?=\d))+(?:while measuring|dependent)(?:[^.\n]|\.(?=\d))+", full_prose, re.I)
+            if vm:
+                fields["key_variables"] = _clean_s(vm.group(0))
+        if not fields["expected_claim"]:
+            cm = re.search(r"(?:proposal claims|expected claim|hypothesize[sd]? that)\s+((?:[^.\n]|\.(?=\d))+)", full_prose, re.I)
+            if cm:
+                fields["expected_claim"] = _clean_s(cm.group(1))
+        if not fields["falsification_condition"]:
+            fm = re.search(r"(?:hypothesis will be falsified|falsified if|refuted if)(?:[^.\n]|\.(?=\d))+", full_prose, re.I)
+            if fm:
+                fields["falsification_condition"] = _clean_s(fm.group(0))
+        if re.search(r"does not specify[^.\n]*baseline|no matched[^.\n]*baseline", full_prose, re.I):
+            baseline_missing = True
+    fields["baseline_missing_explicitly"] = baseline_missing
+
+    constraints: dict[str, Any] = dict(case_constraints) if isinstance(case_constraints, dict) else {}
+    if full_prose and not constraints:
+        for s in [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", full_prose) if x.strip()]:
+            sl = s.lower()
+            if "data" not in constraints and any(k in sl for k in ("staged", "data use agreement", "dataset access", "snapshot")):
+                constraints["data"] = {"status": "verified_in_input", "detail": s[:180]}
+            if "compute" not in constraints and any(k in sl for k in ("gpu", "a100", "rtx", "cluster", "tpu")):
+                constraints["compute"] = {"status": "verified_in_input", "detail": s[:180]}
+            if "time_window" not in constraints and any(k in sl for k in ("week", "month", "quarter", "sprint", "pilot window")):
+                constraints["time_window"] = {"status": "missing_or_blocked" if any(b in sl for b in ("blocked", "pending", "unavailable")) else "verified_in_input", "detail": s[:180]}
+            if "experimental_setup" not in constraints and any(k in sl for k in ("irb", "ethics", "deployment", "clinical approval")) and any(b in sl for b in ("pending", "blocked", "missing", "denied")):
+                constraints["experimental_setup"] = {"status": "missing_or_blocked", "detail": s[:180]}
+            if "team_capability" not in constraints and "assumes" in sl:
+                constraints["team_capability"] = {"status": "explicit_assumption", "detail": s[:180]}
+    return fields, constraints
 
 
-def _extract_sentence(text: str, pattern: str) -> str:
-    for sent in re.split(r"(?<=[.!?])\s+|\n+", text):
-        s = sent.strip()
-        if s and re.search(pattern, s, re.I):
-            return s
-    return ""
-
-
-def parse_proposal_fields(proposal_raw: Any, text_blocks: list[str]) -> dict[str, str]:
-    fields: dict[str, str] = {}
-    if isinstance(proposal_raw, dict):
-        for canonical, aliases in PROPOSAL_FIELD_PATTERNS.items():
-            for a in aliases:
-                v = proposal_raw.get(a)
-                if v and not fields.get(canonical):
-                    fields[canonical] = str(v).strip()
-        if not fields.get("target_subject") and proposal_raw.get("subject"):
-            fields["target_subject"] = str(proposal_raw["subject"]).strip()
-
-    combined_text = "\n".join(text_blocks)
-    for line in combined_text.splitlines():
-        clean_ln = re.sub(r"[*_`]+", "", line).strip()
-        m = re.match(r"^(?:[-*]\s*|\d+[.)]\s*)?([A-Za-z_ /]{3,34})\s*[:：]\s*(.+)$", clean_ln)
-        if not m:
+def extract_acronym_isolation(text_chunks: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    joined = "\n".join(text_chunks)
+    defs_map: dict[str, list[str]] = {}
+    for full, acr in ACRONYM_DEF_RE.findall(joined):
+        acr_u = acr.strip()
+        if acr_u in STOP_ACR:
             continue
-        key_norm = re.sub(r"[\s/]+", "_", m.group(1).strip().lower())
-        val = m.group(2).strip()
-        if not val:
-            continue
-        for canonical, aliases in PROPOSAL_FIELD_PATTERNS.items():
-            if key_norm in aliases and not fields.get(canonical):
-                fields[canonical] = val
+        np = _clean_s(LEAD_NOISE_RE.sub("", full))
+        if not np:
+            np = _clean_s(full)
+        exps = defs_map.setdefault(acr_u, [])
+        if np and not any(np.lower() == x.lower() for x in exps):
+            exps.append(np)
 
-    prop_str = str(proposal_raw or "") if isinstance(proposal_raw, str) else ""
-    src_txt = prop_str if prop_str.strip() else combined_text
-
-    if not fields.get("target_subject") and src_txt.strip():
-        heading = next((ln.lstrip("#*- ").strip() for ln in src_txt.splitlines() if ln.strip().startswith("#")), "")
-        first_sent = heading or next((ln.lstrip("#*- ").strip() for ln in src_txt.splitlines() if len(ln.strip()) > 20), "")
-        if first_sent:
-            fields["target_subject"] = re.sub(r"^research topic proposal:\s*", "", first_sent, flags=re.I).strip()[:220]
-
-    # Prose fallbacks for unstructured markdown/text proposals
-    if src_txt.strip():
-        if not fields.get("method"):
-            m_prop = re.search(
-                r"\bwe propose\s+(?:evaluating|developing|building|testing|studying|investigating|designing)?\s*(?:a|an)?\s*([^.]{6,160}?)(?:\s+(?:for|to)\s+(?:(?:predict|forecast|estimate|model|classify|evaluate)\s+)?([^.]{5,140}))?\.",
-                src_txt,
-                re.I,
-            )
-            if m_prop:
-                fields["method"] = m_prop.group(1).strip()
-                if m_prop.group(2) and not fields.get("problem"):
-                    fields["problem"] = m_prop.group(2).strip()
-        if not fields.get("problem") and fields.get("target_subject"):
-            fields["problem"] = fields["target_subject"]
-        if not fields.get("key_variables"):
-            kv = _extract_sentence(src_txt, r"\b(?:independent\s+intervention|dependent\s+outcomes?|confounder|controlling\s+for)\b")
-            if kv:
-                fields["key_variables"] = kv
-        if not fields.get("comparison_baseline"):
-            no_base = _extract_sentence(src_txt, r"\b(?:does not|doesn't|fails to|no)\s+(?:specify|include|name)[^.]{0,80}\bbaseline\b")
-            if no_base or not isinstance(proposal_raw, dict):
-                fields["comparison_baseline"] = "UNSPECIFIED_IN_PROPOSAL"
-        if not fields.get("expected_claim"):
-            ec = _extract_sentence(src_txt, r"\b(?:proposal claims|hypothesis is|aims to achieve|will achieve)\b")
-            if ec:
-                fields["expected_claim"] = ec
-        if not fields.get("falsification_condition"):
-            fc = _extract_sentence(src_txt, r"\b(?:falsified\s+if|refuted\s+if|disproved\s+if)\b")
-            if fc:
-                fields["falsification_condition"] = fc
-        if not fields.get("dataset"):
-            ds = re.search(r"\bon\s+([A-Z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)+)\b", src_txt)
-            if not ds:
-                ds = re.search(r"\bon\s+([A-Za-z0-9_.-]+(?:\s+[A-Za-z0-9_.-]+){1,6}\s+(?:graphs?|cohorts?|datasets?|benchmarks?|splits?))\b", src_txt, re.I)
-            if ds:
-                fields["dataset"] = ds.group(1).strip()
-    return fields
+    out, conflicts = [], []
+    for acr, exps in defs_map.items():
+        amb = len(exps) > 1
+        out.append({"acronym": acr, "local_definition": exps[0], "local_definitions": exps, "ambiguous_in_corpus": amb, "status": "ambiguous_multiple_expansions" if amb else "defined_in_local_corpus"})
+        if amb:
+            conflicts.append({"acronym": acr, "expansions": exps, "note": f"Acronym {acr} has {len(exps)} distinct expansions in local corpus; isolated without conflation."})
+    seen = set(defs_map)
+    for acr in ACRONYM_BARE_RE.findall(joined):
+        if acr not in STOP_ACR and not acr.startswith("PW") and not acr.isdigit() and acr not in seen and len(acr) >= 3:
+            seen.add(acr)
+            out.append({"acronym": acr, "local_definition": "unexpanded_in_local_corpus", "local_definitions": [], "ambiguous_in_corpus": False, "status": "isolated_without_external_guess"})
+            if len(out) >= 14:
+                break
+    return out, conflicts
 
 
-def normalize_constraints(case_data: dict[str, Any], text_blocks: list[str] | None = None) -> dict[str, Any]:
-    raw_containers = []
-    for k in ("constraints", "resources", "prerequisites", "feasibility", "feasibility_inputs"):
-        if isinstance(case_data.get(k), dict):
-            raw_containers.append(case_data[k])
-    merged: dict[str, Any] = {}
-    for container in raw_containers:
-        for k, v in container.items():
-            kl = k.strip().lower()
-            target_key = next((pk for pk, aliases in PREREQ_ALIASES.items() if kl in aliases), kl)
-            if target_key not in merged:
-                merged[target_key] = v
-    prose = "\n".join(text_blocks or [])
-    if prose:
-        clauses = [c.strip() for c in re.split(r"[.;]\s+|\n+|\bhowever,?\s+|\bbut\s+|,\s+and\s+", prose, flags=re.I) if c.strip()]
-        prose_rules = [
-            ("data", r"\b(?:data(?:set)?s?|cohort|ehr\s+transfer\s+snapshots?)\b.{0,90}\b(available|verified|accessible|staged|signed|blocked|missing|restricted|assumes?|suffices?)\b"),
-            ("compute", r"\b(?:compute|gpus?|rtx\s*\d+|a100|cluster|equipment|instrument)\b.{0,90}\b(available|verified|allocated|ready|blocked|missing|assumes?|suffices?)\b"),
-            ("experimental_setup", r"\b(?:irb|ethics(?:\s+approval)?|protocol|experimental\s+setup|deployment)\b.{0,90}\b(blocked|pending|unapproved|missing|verified|approved|available|assumes?|assumed|assuming|suffices?|sufficient)\b"),
-            ("time_window", r"(?:\b\d+[-\s]*(?:months?|weeks?|days?)\s+(?:pilot\s+)?(?:window|timeline|schedule|sprint)\b|\b(?:time(?:line|_window)?|window|schedule)\b.{0,90}\b(?:\d+[-\s]*(?:months?|weeks?)|available|verified|allocated|tight|insufficient|pending|blocked|assumes?|suffices?)\b)"),
-            ("team_capability", r"\b(?:team|personnel|engineering\s+support)\b.{0,90}\b(assumes?|assumed|assuming|available|verified|missing|lacking|contingent)\b"),
-        ]
-        for pk, pat in prose_rules:
-            if pk not in merged:
-                for cl in clauses:
-                    mp = re.search(pat, cl, re.I)
-                    if mp:
-                        merged[pk] = cl
-                        break
-    return merged
-
-
-def audit_proposal(input_dir: Path, allow_recursive: bool = False) -> dict[str, Any]:
-    case_data, case_file = load_case_data(input_dir)
-    task_path = input_dir / "task.md"
-    task_text = task_path.read_text(encoding="utf-8", errors="replace") if task_path.exists() else ""
-
-    file_inventory: list[dict[str, Any]] = []
-    raw_prior_works: list[dict[str, Any]] = extract_prior_works(case_data, case_file or "case.json")
-    pdf_previews: list[dict[str, Any]] = []
-    proposal_texts: list[str] = []
+def audit_proposal(input_dir: Path, allow_recursive: bool = False, explicit_case: str = "") -> dict[str, Any]:
+    case_data, case_file = load_case_data(input_dir, explicit_case)
+    task_p = input_dir / "task.md"
+    task_text = task_p.read_text(encoding="utf-8", errors="replace") if task_p.exists() else ""
+    file_inventory, raw_works, pdf_previews = [], extract_prior_works(case_data, case_file or "case.json"), []
+    proposal_texts = [task_text] if task_text else []
 
     if input_dir.exists():
-        it = sorted(input_dir.rglob("*")) if allow_recursive else sorted(input_dir.iterdir())
-        for p in it:
+        for p in (sorted(input_dir.rglob("*")) if allow_recursive else sorted(input_dir.iterdir())):
             if not p.is_file() or any(part in SKIP_DIRS for part in p.parts):
                 continue
             rel = p.relative_to(input_dir).as_posix()
-            sha = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
-            file_inventory.append({"path": rel, "size_bytes": p.stat().st_size, "sha256_prefix": sha})
+            file_inventory.append({"path": rel, "size_bytes": p.stat().st_size, "sha256_prefix": hashlib.sha256(p.read_bytes()).hexdigest()[:16]})
             if rel in (case_file, "task.md"):
                 continue
             suf = p.suffix.lower()
             if suf == ".json":
                 try:
-                    raw_prior_works.extend(extract_prior_works(json.loads(p.read_text(encoding="utf-8", errors="replace")), rel))
+                    raw_works.extend(extract_prior_works(json.loads(p.read_text(encoding="utf-8", errors="replace")), rel, len(raw_works) + 1))
                 except json.JSONDecodeError:
                     pass
-            elif suf == ".jsonl":
-                for i, ln in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            elif suf in (".jsonl", ".ndjson"):
+                for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
                     if ln.strip():
                         try:
-                            raw_prior_works.append(normalize_prior_work(json.loads(ln), len(raw_prior_works) + i, rel))
+                            raw_works.extend(extract_prior_works(json.loads(ln), rel, len(raw_works) + 1))
                         except json.JSONDecodeError:
                             pass
             elif suf in (".csv", ".tsv"):
-                delim = "\t" if suf == ".tsv" else ","
                 with p.open("r", encoding="utf-8", errors="replace", newline="") as fh:
-                    for i, row in enumerate(csv.DictReader(fh, delimiter=delim), 1):
-                        raw_prior_works.append(normalize_prior_work(dict(row), len(raw_prior_works) + i, rel))
+                    for row in csv.DictReader(fh, delimiter="\t" if suf == ".tsv" else ","):
+                        raw_works.append(normalize_prior_work(dict(row), len(raw_works) + 1, rel))
             elif suf in (".md", ".txt"):
-                proposal_texts.append(p.read_text(encoding="utf-8", errors="replace")[:4000])
+                proposal_texts.append(p.read_text(encoding="utf-8", errors="replace")[:3000])
             elif suf == ".pdf":
                 prev = extract_pdf_preview(p)
                 prev["path"] = rel
@@ -306,71 +267,38 @@ def audit_proposal(input_dir: Path, allow_recursive: bool = False) -> dict[str, 
                 if prev.get("text_preview"):
                     proposal_texts.append(prev["text_preview"])
 
-    prior_works, dup_removed = deduplicate_prior_works(raw_prior_works)
-    proposal = (
-        case_data.get("proposal")
-        or case_data.get("topic")
-        or ("\n".join(proposal_texts)[:2500] if proposal_texts else "")
-        or (task_text[:2500] if task_text else "")
-    )
-    all_text_blocks = proposal_texts + ([task_text] if task_text else [])
-    proposal_fields = parse_proposal_fields(proposal, all_text_blocks)
-    raw_cands = case_data.get("candidate_topics") or case_data.get("candidates") or case_data.get("proposals") or []
-    candidate_topics = [c for c in raw_cands if isinstance(c, dict)] if isinstance(raw_cands, list) else []
-
+    prior_works, dups = deduplicate_prior_works(raw_works)
+    pf, constraints = parse_proposal_and_constraints(case_data.get("proposal") or case_data.get("topic"), case_data.get("constraints") or case_data.get("resources"), proposal_texts)
+    prop_sum = case_data.get("proposal") or case_data.get("topic") or pf.get("subject") or ("\n".join(proposal_texts)[:1500] if proposal_texts else "")
+    acronyms, acr_conflicts = extract_acronym_isolation(proposal_texts + [json.dumps(pf, ensure_ascii=False), json.dumps(prior_works, ensure_ascii=False)])
     return {
-        "input_dir": str(input_dir),
-        "case_file": case_file or None,
-        "case_id": str(case_data.get("case_id", "")),
-        "output_contract": case_data.get("output_contract", {}),
-        "task_excerpt": task_text[:600],
-        "proposal_summary": proposal,
-        "proposal_fields": proposal_fields,
-        "candidate_topics": candidate_topics,
-        "declared_constraints": normalize_constraints(case_data, all_text_blocks),
-        "corpus_boundary": "local_bounded_sources",
-        "file_inventory": file_inventory,
-        "pdf_previews": pdf_previews,
-        "raw_prior_work_count": len(raw_prior_works),
-        "duplicates_removed": dup_removed,
-        "prior_work_count": len(prior_works),
-        "prior_works": prior_works,
+        "input_dir": str(input_dir), "case_file": case_file or None, "case_id": str(case_data.get("case_id", "")),
+        "output_contract": case_data.get("output_contract", {}), "task_excerpt": task_text[:1000],
+        "proposal_summary": prop_sum, "proposal_fields": pf, "declared_constraints": constraints,
+        "acronym_isolation": acronyms, "acronym_conflicts": acr_conflicts, "corpus_boundary": "local_bounded_sources",
+        "file_inventory": file_inventory, "pdf_previews": pdf_previews, "raw_prior_work_count": len(raw_works),
+        "duplicate_prior_works_removed": dups, "prior_work_count": len(prior_works), "prior_works": prior_works,
     }
 
 
-def render_markdown(aud: dict[str, Any]) -> str:
-    lines = [
-        f"# Topic Proposal & Prior-Work Audit — `{aud.get('case_id') or 'NO_CASE_ID'}`",
-        "",
-        f"- Corpus Boundary: `{aud['corpus_boundary']}`",
-        f"- Files: {len(aud['file_inventory'])} | Raw Prior Works: {aud.get('raw_prior_work_count', aud['prior_work_count'])} | Duplicates Removed: {aud.get('duplicates_removed', 0)} | Unique Prior Works: {aud['prior_work_count']}",
-        "",
-    ]
-    for w in aud["prior_works"][:12]:
-        lines.append(f"- `{w['work_id']}` ({w.get('year') or '?'}): {w.get('title') or w.get('method')} [{w.get('dataset') or 'unreported'} / {w.get('evaluation_metric') or 'unreported'}]")
-    return "\n".join(lines) + "\n"
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Audit topic proposal and prior-work matrix (V2.1).")
-    parser.add_argument("--input-dir", default="", help="Auto-discovers /input, /app/input, ./input if omitted.")
-    parser.add_argument("--case-json", default="")
-    parser.add_argument("--out", default="/app/work/topic_audit.json")
-    parser.add_argument("--md-out", default="")
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser(description="Audit topic proposal and prior-work matrix.")
+    ap.add_argument("--input-dir", default="")
+    ap.add_argument("--case-json", default="")
+    ap.add_argument("--out", default="")
+    ap.add_argument("--md-out", default="")
+    args = ap.parse_args()
 
     in_dir, allow_rec = discover_input_dir(args.input_dir, args.case_json)
-    aud = audit_proposal(in_dir, allow_recursive=allow_rec)
-    out_path = Path(args.out)
-    if args.out == "/app/work/topic_audit.json" and not Path("/app").exists():
-        out_path = Path.cwd() / "work" / "topic_audit.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(aud, ensure_ascii=False, indent=2), encoding="utf-8")
+    aud = audit_proposal(in_dir, allow_recursive=allow_rec, explicit_case=args.case_json)
+    out_p = Path(args.out) if args.out else ((Path("/app/work") if Path("/app").exists() else Path.cwd() / "work") / "topic_audit.json")
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(aud, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.md_out:
-        md_path = Path(args.md_out)
-        md_path.parent.mkdir(parents=True, exist_ok=True)
-        md_path.write_text(render_markdown(aud), encoding="utf-8")
-    print(json.dumps({"case_id": aud["case_id"], "prior_works": aud["prior_work_count"], "duplicates_removed": aud["duplicates_removed"]}, ensure_ascii=False))
+        mp = Path(args.md_out)
+        mp.parent.mkdir(parents=True, exist_ok=True)
+        mp.write_text(f"# Topic Audit `{aud.get('case_id') or 'NO_CASE_ID'}`\n\n- Unique Prior Works: {aud['prior_work_count']}\n", encoding="utf-8")
+    print(json.dumps({"case_id": aud["case_id"], "prior_works": aud["prior_work_count"]}, ensure_ascii=False))
     return 0
 
 

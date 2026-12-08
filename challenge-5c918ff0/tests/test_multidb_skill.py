@@ -38,8 +38,8 @@ def test_harbor_compliance() -> None:
 
     sm_txt = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     n_lines = len(sm_txt.splitlines())
-    assert 60 <= n_lines <= 90, f"SKILL.md lines {n_lines} outside [60, 90]"
-    assert len(sm_txt.encode("utf-8")) <= 6500, "SKILL.md > 6500 bytes"
+    assert 65 <= n_lines <= 74, f"SKILL.md lines {n_lines} outside [65, 74]"
+    assert len(sm_txt.encode("utf-8")) <= 5400, "SKILL.md > 5400 bytes"
     fm_match = re.match(r"^---\n(.*?)\n---", sm_txt, re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
@@ -302,6 +302,89 @@ def test_retraction_in_directionality_and_malformed_resilience() -> None:
         assert any(u["issue_type"] == "source_degradation" for u in m["uncertainties"])
 
 
+def test_wos_ieee_prisma_homonym_and_resilient_fallback() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        mat = tmp / "materials"
+        mat.mkdir()
+        (mat / "case.json").write_text(json.dumps({
+            "case_id": "MDB-WOS-IEEE-HOM",
+            "query_plan": {"concepts": ["solid electrolyte"], "year_range": [2021, 2025], "target_databases": ["wos_local", "ieee_local", "scopus_local"]},
+            "database_responses": [
+                {
+                    "source_db": "wos_local",
+                    "query_string": "TS=(\"solid electrolyte\") AND PY=(2021-2025)",
+                    "degradation_status": "offline_snapshot_only",
+                    "records": [{"id": "W1", "title": "Solid Electrolyte Interface Study", "authors": ["Zhang, Wei"], "year": 2024, "journal": "J. Power Sources"}],
+                },
+                {
+                    "source_db": "ieee_local",
+                    "query_string": "(\"Document Title\":\"solid electrolyte\" OR \"Abstract\":\"solid electrolyte\")",
+                    "degradation_status": "offline_snapshot_only",
+                    "records": [{"id": "I1", "title": "Solid Electrolyte Interface Study", "authors": ["Zhang, Lei"], "year": 2024, "journal": "IEEE Trans."}],
+                },
+                {
+                    "source_db": "scopus_local",
+                    "query_string": "TITLE-ABS-KEY(\"solid electrolyte\") AND PUBYEAR > 2020 AND PUBYEAR < 2026",
+                    "degradation_status": "offline_snapshot_only",
+                    "records": [{"id": "S1", "title": "Solid Electrolyte Interface Study", "authors": ["Zhang, W."], "year": 2024, "journal": "Journal of Power Sources"}],
+                },
+            ],
+        }), encoding="utf-8")
+        out_p = tmp / "work" / "multidb_merge.json"
+        p = subprocess.run([sys.executable, "-B", str(MERGER), "--out", str(out_p)], cwd=str(tmp), capture_output=True, text=True, check=False)
+        assert p.returncode == 0, p.stderr
+        m = json.loads(out_p.read_text(encoding="utf-8"))
+        assert m["query_adaptations"]["wos_local"].startswith("TS=(")
+        assert '"Document Title":' in m["query_adaptations"]["ieee_local"]
+        # Homonym guard keeps Zhang, Wei separate from Zhang, Lei while merging Zhang, W. with Zhang, Wei
+        assert m["merge_summary"]["merged_unique_records"] == 2
+        assert m["merge_summary"]["prisma_reconciliation"]["conservation_ok"] is True
+        assert m["status"] == "success" and m["uncertainties"] == []
+        assert "language_bias" in m["database_bias_and_dedup_audit"]
+        assert "date_coverage" in m["database_bias_and_dedup_audit"]
+
+
+def test_w11_blind_sim_regressions() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        # 1. Clean Journal Article vs Article synonym -> status=success, uncertainties=[], --emit-result
+        clean_in, clean_out = tmp / "clean_in", tmp / "clean_out"
+        clean_in.mkdir(); clean_out.mkdir()
+        (clean_in / "case.json").write_text(json.dumps({
+            "case_id": "W11-5C91-CLEAN",
+            "query_plan": {"concepts": ["perovskite", "stability"], "year_range": [2022, 2024], "target_databases": ["pubmed_local", "scopus_local"]},
+            "database_responses": [
+                {"source_db": "pubmed_local", "query_string": "perovskite[tiab] AND stability[tiab]", "degradation_status": "offline_snapshot_only", "records": [{"id": "P1", "doi": "10.1021/j.1", "title": "Perovskite Stability", "journal": "Journal of the American Chemical Society", "publication_type": "Journal Article", "year": 2023}]},
+                {"source_db": "scopus_local", "query_string": "TITLE-ABS-KEY(perovskite AND stability)", "degradation_status": "offline_snapshot_only", "records": [{"id": "S1", "doi": "10.1021/j.1", "title": "Perovskite Stability", "journal": "J. Am. Chem. Soc.", "publication_type": "Article", "year": 2023}]},
+            ],
+        }), encoding="utf-8")
+        assert run_py(MERGER, ["--input-dir", str(clean_in), "--out", str(tmp / "cm.json"), "--emit-result", "--out-dir", str(clean_out)]).returncode == 0
+        cres = json.loads((clean_out / "result.json").read_text(encoding="utf-8"))
+        assert cres["status"] == "success" and cres["uncertainties"] == []
+        assert run_py(VALIDATOR, ["--case-json", str(clean_in / "case.json"), "--merge-json", str(tmp / "cm.json"), "--out-dir", str(clean_out)]).returncode == 0
+        # Validator must reject status=success when uncertainties is non-empty
+        cres["uncertainties"] = [{"issue_type": "query_drift", "description": "bad"}]
+        (clean_out / "result.json").write_text(json.dumps(cres), encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(clean_in / "case.json"), "--merge-json", str(tmp / "cm.json"), "--out-dir", str(clean_out)]).returncode == 1
+
+        # 2. Homonym (Wang, Li vs Wang, Lei), differing DOIs, and partial concept drop query_drift
+        trap_in = tmp / "trap_in"
+        trap_in.mkdir()
+        (trap_in / "case.json").write_text(json.dumps({
+            "case_id": "W11-5C91-TRAP",
+            "query_plan": {"concepts": ["solid state electrolyte", "dendrite suppression"], "year_range": [2021, 2024], "target_databases": ["wos_local", "ieee_local"]},
+            "database_responses": [
+                {"source_db": "wos_local", "query_string": 'TS=("solid state electrolyte") AND PY=(2021-2024)', "degradation_status": "offline_snapshot_only", "records": [{"id": "W1", "doi": "10.1016/a.1", "title": "Lithium metal dendrite suppression via halide coating", "authors": ["Wang, Li"], "year": 2023}]},
+                {"source_db": "ieee_local", "query_string": '"Document Title":"solid state electrolyte" AND "Document Title":"dendrite suppression"', "degradation_status": "offline_snapshot_only", "records": [{"id": "I1", "doi": "10.1109/b.2", "title": "Lithium metal dendrite suppression via halide coating", "authors": ["Wang, Lei"], "year": 2023}]},
+            ],
+        }), encoding="utf-8")
+        assert run_py(MERGER, ["--input-dir", str(trap_in), "--out", str(tmp / "tm.json")]).returncode == 0
+        tm = json.loads((tmp / "tm.json").read_text(encoding="utf-8"))
+        assert tm["merge_summary"]["merged_unique_records"] == 2
+        assert any(u["issue_type"] == "query_drift" and u.get("source_db") == "wos_local" for u in tm["uncertainties"])
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_positive_and_negatives()
@@ -309,3 +392,5 @@ if __name__ == "__main__":
     test_pubmed_retraction_concept_drift_and_author_conflict()
     test_preprint_linkage_erratum_and_ris_bib_audit()
     test_retraction_in_directionality_and_malformed_resilience()
+    test_w11_blind_sim_regressions()
+    test_wos_ieee_prisma_homonym_and_resilient_fallback()

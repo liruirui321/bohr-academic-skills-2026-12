@@ -244,10 +244,104 @@ def test_csv_only_table_and_task_md_isolation() -> None:
         assert "ethics_approval" in res["deliverable"]["missing_sections_or_fields"]
 
 
+def test_clean_imrad_no_false_partial_and_non_overwriting() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        mats, work_dir, out_dir = tmp / "materials", tmp / "work", tmp / "output"
+        mats.mkdir()
+        work_dir.mkdir()
+        out_dir.mkdir()
+        (mats / "study.md").write_text(
+            "## Abstract\nWith n = 40 samples, Accuracy was 91.2%.\n\n"
+            "## Methods\nWe evaluated n = 40 samples against a baseline.\n\n"
+            "## Results\nAccuracy reached 91.2% (P = 0.008).\n\n"
+            "| Model | Accuracy | F1 |\n| --- | --- | --- |\n| Ours | 91.2% | 0.89 |\n\n"
+            "## Conclusion\nAccuracy was 91.2%.\n",
+            encoding="utf-8",
+        )
+        # No /input or ./input -> discovers ./materials cleanly from cwd=tmp
+        idx_p = work_dir / "material_index.json"
+        assert run_py(INDEXER, ["--out", str(idx_p)], cwd=tmp).returncode == 0
+        idx = json.loads(idx_p.read_text(encoding="utf-8"))
+        idx["task_instruction"] = "Draft a cohesive IMRaD manuscript."
+        idx_p.write_text(json.dumps(idx), encoding="utf-8")
+
+        draft_p = work_dir / "draft.md"
+        draft_p.write_text((mats / "study.md").read_text(encoding="utf-8"), encoding="utf-8")
+        assert run_py(BUILDER, ["--index", str(idx_p), "--draft", str(draft_p), "--out-dir", str(out_dir)], cwd=tmp).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert res["status"]["code"] == "success"
+        assert res["uncertainties"] == []
+        assert set(res.keys()) >= {"case_id", "deliverable", "preserved_facts", "evidence_map", "evidence", "change_log", "status", "uncertainties"}
+
+        # Non-overwriting check: custom status_reason preserved without --force
+        res["status"]["reason"] = "AGENT_CUSTOM_REASON"
+        (out_dir / "result.json").write_text(json.dumps(res), encoding="utf-8")
+        assert run_py(BUILDER, ["--index", str(idx_p), "--draft", str(draft_p), "--out-dir", str(out_dir)], cwd=tmp).returncode == 0
+        res2 = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert res2["status"]["reason"] == "AGENT_CUSTOM_REASON"
+
+
+def test_w11_regressions_ci_range_or_conjunction_and_inline_case_pm() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, work_dir, out_dir = tmp / "input", tmp / "work", tmp / "output"
+        in_dir.mkdir(); work_dir.mkdir(); out_dir.mkdir()
+        case_json = in_dir / "case.json"
+        case_json.write_text(json.dumps({
+            "case_id": "W11-REG-01",
+            "source": {"notes": "Mean biomarker was 42.5 ± 3.1 mg/L across 2 or 3 cohorts."},
+        }), encoding="utf-8")
+        (in_dir / "notes.md").write_text(
+            "## Abstract\nCalibratedNet achieved accuracy of 86.2 ± 0.9% (95% CI: 83.8-88.6%, p=0.003), vs baseline 78.4 ± 1.2%.\n\n"
+            "## Methods\nWe studied n=120 patients across 2 or 3 cohorts (IRB-2024-091, baseline standard care, data availability Zenodo).\n\n"
+            "## Results\nCalibratedNet reached accuracy of 86.2 ± 0.9% and F1-score of 0.85 (p=0.003), whereas Baseline reached 78.4 ± 1.2% and F1-score of 0.76 (p=0.012).\n\n"
+            "## Discussion\nExternal validation across 2 or 3 centers remains needed.\n\n"
+            "## Conclusion\nIn n=120 patients, CalibratedNet demonstrated accuracy of 86.2 ± 0.9% (p=0.003).\n",
+            encoding="utf-8",
+        )
+        (in_dir / "metrics.csv").write_text(
+            "Model,Accuracy,F1-score,p-value,95% CI\nBaseline,78.4 ± 1.2%,0.76,p=0.012,75.1-81.7%\nCalibratedNet,86.2 ± 0.9%,0.85,p=0.003,83.8-88.6%\n",
+            encoding="utf-8",
+        )
+        idx_p = work_dir / "material_index.json"
+        assert run_py(INDEXER, ["--input-dir", str(in_dir), "--out", str(idx_p)]).returncode == 0
+        idx = json.loads(idx_p.read_text(encoding="utf-8"))
+        assert idx["status"] == "success"
+        assert idx["conflicts_and_gaps"]["cross_section_inconsistencies"] == []
+        assert "or" not in idx["section_metrics_summary"].get("methods", {}).get("labeled_metrics", {})
+
+        draft_p = work_dir / "draft.md"
+        draft_p.write_text(
+            (in_dir / "notes.md").read_text(encoding="utf-8")
+            + "\n| Model | Accuracy | F1-score | p-value | 95% CI |\n| --- | --- | --- | --- | --- |\n"
+            + "| Baseline | 78.4 ± 1.2% | 0.76 | p=0.012 | 75.1-81.7% |\n"
+            + "| CalibratedNet | 86.2 ± 0.9% | 0.85 | p=0.003 | 83.8-88.6% |\n"
+            + "\nBiomarker level was 42.5 ± 3.1 mg/L.\n",
+            encoding="utf-8",
+        )
+        rep_p = work_dir / "fact.json"
+        assert run_py(CHECKER, ["--index", str(idx_p), "--draft", str(draft_p), "--out", str(rep_p)]).returncode == 0
+        rep = json.loads(rep_p.read_text(encoding="utf-8"))
+        assert rep["ungrounded_numbers"] == []
+        assert rep["cross_section_consistent"] is True
+        assert rep["fact_preservation_ok"] is True
+
+        assert run_py(BUILDER, ["--case-json", str(case_json), "--index", str(idx_p), "--draft", str(draft_p), "--out-dir", str(out_dir)]).returncode == 0
+        vp = run_py(VALIDATOR, ["--case-json", str(case_json), "--index", str(idx_p), "--out-dir", str(out_dir)])
+        assert vp.returncode == 0
+        vobj = json.loads(vp.stdout)
+        assert vobj["warnings"] == [] and vobj["cross_section_mismatches"] == [], vobj
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert res["status"]["code"] == "success" and res["uncertainties"] == []
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_imrad_fact_check_and_non_deadlocking()
     test_cross_section_drift_and_missing_elements()
     test_missing_case_json_discovery()
     test_csv_only_table_and_task_md_isolation()
+    test_clean_imrad_no_false_partial_and_non_overwriting()
+    test_w11_regressions_ci_range_or_conjunction_and_inline_case_pm()
     print("ALL_WRITING01_V21_TESTS_PASSED")
