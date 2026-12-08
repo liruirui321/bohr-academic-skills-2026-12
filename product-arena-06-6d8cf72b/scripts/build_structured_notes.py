@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
 High-precision structured note synthesizer for product-arena-06-6d8cf72b (Reading 10).
-Builds section_summaries[], prerequisite-bound paper_card, granular claim-evidence-
-limitation knowledge_items[], bilingual terminology_map[], missing_detail_flags[],
-and dynamically honors all output_contract fields in /app/output/result.json.
+Builds section_summaries[], prerequisite-bound paper_card (including problem, method,
+key_results_with_verbatim_numbers, assumptions_and_limitations, glossary_terms),
+granular claim-evidence-limitation knowledge_items[], bilingual terminology_map[],
+missing_detail_flags[], and dynamically honors all output_contract fields in /app/output/result.json.
 
 Zero third-party Python dependencies (Python 3.9+ stdlib).
 """
@@ -16,10 +17,28 @@ import re
 from pathlib import Path
 from typing import Any
 
-COND_RE = re.compile(r"\b(?:at|under|using|with|when|if|n\s*=|°C|K|MPa|mol|mg|hours?|days?|baseline|条件下|采用|在.+下)\b", re.I)
-LIMIT_RE = re.compile(r"\b(?:limitation|however|cannot|failed|not reported|absent|restricted to|only tested|small sample)\b|局限|不足|未报告|仅在", re.I)
-RESULT_RE = re.compile(r"\b(?:reached|achieved|improved|increased|decreased|outperformed|significant|accuracy|power density|p\s*[<=>])\b|\d+(?:\.\d+)?\s*(?:%|W/cm2|mg/cm2|ms|h)", re.I)
-SAMPLE_RE = re.compile(r"(?:\b[nN]\s*=\s*\d+|\b\d+\s*(?:samples|patients|participants|trials|例))")
+COND_RE = re.compile(r"\b(?:at|under|using|with|when|if|n\s*=|°C|K|MPa|mol|mg|hours?|days?|baseline|hyperparameters?|split)\b|条件下|采用|在.+下", re.I)
+LIMIT_RE = re.compile(
+    r"\b(?:limitation|however|cannot|failed|not reported|absent|restricted to|only tested|small sample|"
+    r"single[- ]center|retrospective|generalizab(?:le|ility)|constrain(?:s|ed|ing|t)?|limits?|"
+    r"assump(?:tion)?s?|assume[ds]?)\b|局限|不足|未报告|仅在|假设|前提",
+    re.I,
+)
+RESULT_RE = re.compile(
+    r"\b(?:reached|achieved|improved|increased|decreased|outperformed|significant|accuracy|power density|AUC|AUROC|F1|BLEU|RMSE|MAE|R2|R²|OR|HR|CI|p\s*[<=>])\b|"
+    r"\d+(?:\.\d+)?\s*%?\s*±\s*\d+(?:\.\d+)?\s*%?|"
+    r"\d+(?:\.\d+)?\s*(?:%|W/cm2|mg/cm2|mg/dL|ms|h|s)\b|提升|达到|降低",
+    re.I,
+)
+NUM_TOKEN_RE = re.compile(
+    r"(?:\d+(?:\.\d+)?\s*%?\s*±\s*\d+(?:\.\d+)?(?:\s*(?:%|W/cm2|mg/cm2|mg/dL|mmol/L|ms|h))?|"
+    r"(?:p|P|HR|OR|RR|R2|R²|n|N)\s*[=<>≤≥]\s*-?\d+(?:\.\d+)?|"
+    r"-?\d+(?:\.\d+)?\s*(?:%|W/cm2|mg/cm2|mg/dL|mmol/L|°C|K|MPa|ms|h))",
+    re.I,
+)
+SAMPLE_RE = re.compile(r"(?:\b[nN]\s*=\s*\d+|\b\d+\s*(?:samples|patients|participants|subjects|cohorts|trials|例)|样本量\s*[:=]?\s*\d+)")
+METHOD_SEC_RE = re.compile(r"(?:method|approach|experiment|setup|materials|algorithm|architecture|方法|实验)", re.I)
+PROBLEM_SEC_RE = re.compile(r"(?:abstract|intro|background|problem|motivation|摘要|引言|前言|背景)", re.I)
 
 
 def discover_case_json(explicit: str = "") -> Path | None:
@@ -31,6 +50,45 @@ def discover_case_json(explicit: str = "") -> Path | None:
         if c.exists() and c.is_file():
             return c
     return None
+
+
+def _trim_complete(text: str, max_len: int = 500) -> str:
+    """Trim text cleanly at a sentence boundary (or word boundary) without cutting mid-word."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    if len(t) <= max_len:
+        return t
+    sub = t[:max_len]
+    sent_ends = [m.end() for m in re.finditer(r"[.!?。；;](?=\s|$)", sub)]
+    for pos in reversed(sent_ends):
+        if pos >= max(40, int(max_len * 0.4)):
+            return sub[:pos].strip()
+    sp = sub.rfind(" ")
+    return sub[:sp].strip() if sp >= max(40, int(max_len * 0.5)) else sub.strip()
+
+
+def _synthesize_research_question(title: str, problem_raw: str) -> str:
+    """Synthesize a concise research question distinct from the verbatim problem/abstract block."""
+    clean_title = re.sub(r"\s+", " ", title or "").strip()
+    if clean_title.lower() in ("untitled", "unknown", "document", "paper", ""):
+        clean_title = ""
+    sents = [s.strip() for s in re.split(r"(?<=[.!?。])\s+", re.sub(r"\s+", " ", problem_raw or "").strip()) if s.strip()]
+    obj_sent = next(
+        (s for s in sents if re.match(r"^(?:we|this\s+(?:study|paper|work)|here,?\s+we)\s+\w+", s, re.I)),
+        "",
+    )
+    if obj_sent:
+        m = re.match(r"^(?:we|this\s+(?:study|paper|work)|here,?\s+we)\s+([a-zA-Z]+)\s+(.+)$", obj_sent, re.I)
+        if m:
+            verb, rest = m.group(1).lower().rstrip("s"), m.group(2).rstrip(".。")
+            if verb in ("propos", "analyz", "evaluat", "studie", "examin", "defin"):
+                verb_map = {"propos": "propose", "analyz": "analyze", "evaluat": "evaluate", "studie": "study", "examin": "examine", "defin": "define"}
+                verb = verb_map.get(verb, verb)
+            prefix = f"In {clean_title}, how" if clean_title else "How"
+            return _trim_complete(f"{prefix} to {verb} {rest}?", 280)
+    core = sents[0].rstrip(".。") if sents else "the target research problem"
+    if clean_title and clean_title.lower() not in core.lower():
+        return _trim_complete(f"How does {clean_title} address: {core}?", 280)
+    return _trim_complete(f"What mechanism or approach addresses: {core}?", 280)
 
 
 def default_out_dir(explicit: str = "") -> Path:
@@ -66,6 +124,10 @@ def build_baseline_notes(parsed: dict[str, Any]) -> dict[str, Any]:
     limitations: list[str] = []
     findings: list[str] = []
     cond_snippets: list[str] = []
+    problem_snippets: list[str] = []
+    method_snippets: list[str] = []
+    key_results_verbatim: list[dict[str, Any]] = []
+    assumptions_limits_struct: list[dict[str, Any]] = []
     full_blob = " ".join(b.get("text", "") for b in blocks)
 
     for idx, sec in enumerate(sec_order, start=1):
@@ -78,7 +140,11 @@ def build_baseline_notes(parsed: dict[str, Any]) -> dict[str, Any]:
         res_hits = [p["text"] for p in plist if RESULT_RE.search(p["text"])]
         limitations.extend(lims[:2])
         if conds:
-            cond_snippets.append(conds[0][:200])
+            cond_snippets.append(_trim_complete(conds[0], 450))
+        if PROBLEM_SEC_RE.search(sec["heading"]) and not problem_snippets:
+            problem_snippets.append(_trim_complete(" ".join(p["text"] for p in plist[:2]), 550))
+        if METHOD_SEC_RE.search(sec["heading"]):
+            method_snippets.append(_trim_complete(" ".join(p["text"] for p in plist[:3]), 600))
 
         prev_h = sec_order[idx - 2]["heading"] if idx >= 2 else None
         transition = (
@@ -86,58 +152,73 @@ def build_baseline_notes(parsed: dict[str, Any]) -> dict[str, Any]:
             if prev_h
             else f"Opening section '{sec['heading']}' establishing study scope."
         )
-        key_res_txt = res_hits[0][:240] if res_hits else plist[-1]["text"][:240]
+        key_res_txt = _trim_complete(res_hits[0] if res_hits else plist[-1]["text"], 450)
 
         section_summaries.append({
             "section_id": f"SEC-{idx}",
             "heading": sec["heading"],
             "heading_level": sec["heading_level"],
             "order_index": idx,
-            "purpose": p0["text"][:220],
-            "method_or_approach": conds[0][:220] if conds else "See section text; no distinct experimental condition stated in this section.",
+            "purpose": _trim_complete(p0["text"], 450),
+            "method_or_approach": _trim_complete(conds[0], 450) if conds else "See section text; no distinct experimental condition stated in this section.",
             "key_results": key_res_txt,
-            "conclusions": plist[-1]["text"][:220],
-            "conditions_and_prerequisites": conds[0][:220] if conds else "No explicit condition reported in this section.",
+            "conclusions": _trim_complete(plist[-1]["text"], 450),
+            "conditions_and_prerequisites": _trim_complete(conds[0], 450) if conds else "No explicit condition reported in this section.",
             "transition_from_prev": transition,
             "provenance_anchor": {
                 "source_id": sid,
                 "section": sec["heading"],
                 "paragraph_id": p0["paragraph_id"],
                 "page": p0.get("page") if has_pdf else None,
-                "verbatim_excerpt": p0["text"][:220],
+                "verbatim_excerpt": _trim_complete(p0["text"], 360),
             },
         })
 
-        # Granular knowledge items: split findings, methods, and limitations inside the section
         for p in plist:
             txt = p["text"]
+            anchor = {
+                "source_id": sid,
+                "section": sec["heading"],
+                "paragraph_id": p["paragraph_id"],
+                "page": p.get("page") if has_pdf else None,
+                "verbatim_excerpt": _trim_complete(txt, 360),
+            }
             items_to_add: list[tuple[str, str]] = []
-            if LIMIT_RE.search(txt):
-                items_to_add.append(("Limitation", "human_review_required" if parsed.get("figures_tables_refs") else "machine_verifiable"))
             if RESULT_RE.search(txt):
                 items_to_add.append(("Finding", "machine_verifiable"))
+                num_tokens = [m.group(0).strip() for m in NUM_TOKEN_RE.finditer(txt)]
+                if num_tokens:
+                    key_results_verbatim.append({
+                        "result_id": f"RES-{len(key_results_verbatim) + 1}",
+                        "summary": _trim_complete(txt, 450),
+                        "numbers_units": num_tokens,
+                        "conditions": _trim_complete(conds[0], 450) if conds else "See section context.",
+                        "provenance_anchor": anchor,
+                    })
+            if LIMIT_RE.search(txt):
+                items_to_add.append(("Limitation", "human_review_required" if parsed.get("figures_tables_refs") else "machine_verifiable"))
+                assumptions_limits_struct.append({
+                    "limitation_id": f"LIM-{len(assumptions_limits_struct) + 1}",
+                    "statement": _trim_complete(txt, 450),
+                    "scope": sec["heading"],
+                    "provenance_anchor": anchor,
+                })
             if not items_to_add and COND_RE.search(txt):
                 items_to_add.append(("Method", "machine_verifiable"))
             if not items_to_add:
                 items_to_add.append(("Concept", "machine_verifiable"))
 
-            for ki_type, vmode in items_to_add[:1]:
+            for ki_type, vmode in items_to_add:
                 knowledge_items.append({
                     "item_id": f"KI-{len(knowledge_items)+1}",
                     "item_type": ki_type,
                     "canonical_term": f"{sec['heading']} ({ki_type})",
                     "aliases": [],
-                    "summary": txt[:240],
-                    "conditions": conds[0][:200] if conds else "No specific prerequisite stated in this section.",
-                    "limitation_note": lims[0][:180] if lims else "None explicitly reported in section.",
+                    "summary": _trim_complete(txt, 450),
+                    "conditions": _trim_complete(conds[0], 450) if conds else "No specific prerequisite stated in this section.",
+                    "limitation_note": _trim_complete(lims[0], 400) if lims else "None explicitly reported in section.",
                     "verification_mode": vmode,
-                    "provenance_anchor": {
-                        "source_id": sid,
-                        "section": sec["heading"],
-                        "paragraph_id": p["paragraph_id"],
-                        "page": p.get("page") if has_pdf else None,
-                        "verbatim_excerpt": txt[:220],
-                    },
+                    "provenance_anchor": anchor,
                 })
         if res_hits or any(k in sec["heading"].lower() for k in ("result", "finding", "conclusion", "结果", "结论")):
             findings.append(key_res_txt)
@@ -145,7 +226,7 @@ def build_baseline_notes(parsed: dict[str, Any]) -> dict[str, Any]:
     if not findings and blocks:
         non_hd = [b for b in blocks if not b.get("is_heading")]
         if non_hd:
-            findings.append(non_hd[-1]["text"][:220])
+            findings.append(_trim_complete(non_hd[-1]["text"], 450))
 
     missing_detail_flags: list[dict[str, str]] = []
     if not SAMPLE_RE.search(full_blob):
@@ -157,15 +238,26 @@ def build_baseline_notes(parsed: dict[str, Any]) -> dict[str, Any]:
     if not has_pdf:
         missing_detail_flags.append({"field": "pdf_pagination", "detail": "Non-PDF input; paragraph_id anchors used without fabricated page numbers."})
 
+    non_hd_blocks = [b for b in blocks if not b.get("is_heading")]
+    problem_txt = problem_snippets[0] if problem_snippets else (_trim_complete(non_hd_blocks[0]["text"], 450) if non_hd_blocks else "Unreadable or empty source.")
+    method_txt = method_snippets[0] if method_snippets else (cond_snippets[0] if cond_snippets else "Not explicitly specified in extracted text.")
+    research_q = _synthesize_research_question(str(primary.get("title", "")), problem_txt)
+    term_map = parsed.get("terminology_candidates", [])
+
     paper_card = {
         "title": primary.get("title", "Unreported"),
         "authors": primary.get("authors", []),
         "doi": primary.get("doi"),
-        "research_question": blocks[0]["text"][:220] if blocks else "Unreadable or empty source.",
+        "problem": problem_txt,
+        "method": method_txt,
+        "research_question": research_q,
         "data_and_corpus": f"Source `{sid}` ({len(blocks)} parsed blocks).",
-        "method_and_conditions": cond_snippets[0] if cond_snippets else "Not explicitly specified in extracted text.",
+        "method_and_conditions": method_snippets[0] if method_snippets else method_txt,
         "key_findings": findings or ["No verified findings extracted from readable text."],
+        "key_results_with_verbatim_numbers": key_results_verbatim,
         "limitations_and_boundaries": limitations or ["No explicit limitation section extracted; verify against original paper."],
+        "assumptions_and_limitations": assumptions_limits_struct,
+        "glossary_terms": term_map,
         "not_reported": [f["detail"] for f in missing_detail_flags],
     }
 
@@ -173,8 +265,13 @@ def build_baseline_notes(parsed: dict[str, Any]) -> dict[str, Any]:
         "paper_card": paper_card,
         "section_summaries": section_summaries,
         "knowledge_items": knowledge_items,
-        "terminology_map": parsed.get("terminology_candidates", []),
+        "terminology_map": term_map,
         "missing_detail_flags": missing_detail_flags,
+        "problem": problem_txt,
+        "method": method_txt,
+        "key_results_with_verbatim_numbers": key_results_verbatim,
+        "assumptions_and_limitations": assumptions_limits_struct,
+        "glossary_terms": term_map,
     }
 
 
@@ -185,16 +282,24 @@ def render_notes_md(res: dict[str, Any]) -> str:
         f"- `case_id`: `{res['case_id']}` | `status`: `{res['status']}`",
         "",
         "## Paper Card",
-        f"- **Research Question**: {pc.get('research_question', '')}",
+        f"- **Problem / Research Question**: {pc.get('problem') or pc.get('research_question', '')}",
         f"- **Data & Corpus**: {pc.get('data_and_corpus', '')}",
         f"- **Method & Conditions**: {pc.get('method_and_conditions', '')}",
         "- **Key Findings**:",
     ]
     for f in pc.get("key_findings", []):
         lines.append(f"  - {f}")
+    if pc.get("key_results_with_verbatim_numbers"):
+        lines.append("- **Key Results (Verbatim Numbers)**:")
+        for kr in pc["key_results_with_verbatim_numbers"]:
+            lines.append(f"  - [{', '.join(kr.get('numbers_units', []))}] {kr.get('summary', '')}")
     lines.append("- **Limitations & Boundaries**:")
     for l in pc.get("limitations_and_boundaries", []):
         lines.append(f"  - {l}")
+    if res["result"].get("terminology_map"):
+        lines.append("- **Glossary Terms**:")
+        for tm in res["result"]["terminology_map"][:15]:
+            lines.append(f"  - `{tm.get('canonical_term')}` ({', '.join(tm.get('aliases', []))})")
     lines.append("")
     lines.append("## Section-Aligned Summaries")
     for ss in res["result"]["section_summaries"]:
@@ -234,9 +339,6 @@ def build_result(case_json_path: Path | None, parsed_json_path: Path, draft_path
         uncertainties.append({"issue_type": "ocr_required", "description": f"Scanned/low-text pages detected requiring OCR: {ocr_pages}"})
     if enc_issues:
         uncertainties.append({"issue_type": "symbol_encoding_uncertainty", "description": f"CID/PUA encoding artifacts detected: {enc_issues}"})
-    if docs and not any(d.get("has_pdf_pages") for d in docs):
-        if not any(isinstance(u, dict) and u.get("issue_type") == "pagination_boundary" for u in uncertainties):
-            uncertainties.append({"issue_type": "pagination_boundary", "description": "Non-PDF input uses paragraph_id anchors without fabricated PDF page numbers."})
 
     evidence: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -275,6 +377,10 @@ def build_result(case_json_path: Path | None, parsed_json_path: Path, draft_path
         "missing_detail_flags": notes.get("missing_detail_flags", []),
         "notes_markdown_path": notes_md_rel,
     }
+    for extra_k in ("problem", "method", "key_results_with_verbatim_numbers", "assumptions_and_limitations", "glossary_terms"):
+        if extra_k in notes:
+            result_payload[extra_k] = notes[extra_k]
+
     result_obj: dict[str, Any] = {
         "case_id": case_data.get("case_id", parsed.get("case_id", "")),
         "status": status,

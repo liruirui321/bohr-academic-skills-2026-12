@@ -10,7 +10,8 @@ Fatal errors (exit 1) ONLY on:
   5. Forbidden placeholder stubs (TODO/TBD/FIXME/lorem ipsum/placeholder)
 
 Section order divergence, missing prerequisite fields, fabricated page on non-PDF,
-ungrounded verbatim_excerpt, and OCR/encrypted status checks emit warnings (exit 0).
+ungrounded verbatim_excerpt, ungrounded numeric values, and OCR/encrypted status checks
+emit warnings (exit 0).
 """
 
 from __future__ import annotations
@@ -202,6 +203,23 @@ def validate(case_json_path: Path | None, parsed_json_path: Path | None, out_dir
         for idx, ki in enumerate(kis):
             if isinstance(ki, dict):
                 check_anchor(ki.get("provenance_anchor"), f"knowledge_items[{idx}].provenance_anchor")
+    krs = result_dict.get("key_results_with_verbatim_numbers", [])
+    if isinstance(krs, list):
+        for idx, kr in enumerate(krs):
+            if isinstance(kr, dict):
+                anc = kr.get("provenance_anchor")
+                check_anchor(anc, f"key_results_with_verbatim_numbers[{idx}].provenance_anchor")
+                if isinstance(anc, dict) and doc_corpus and anc.get("source_id") in doc_corpus:
+                    corpus_txt = doc_corpus[str(anc["source_id"])]
+                    for nt in kr.get("numbers_units") or []:
+                        for num in re.findall(r"-?\d+(?:\.\d+)?", str(nt)):
+                            if num not in corpus_txt:
+                                warnings.append(f"key_results_with_verbatim_numbers[{idx}] ungrounded number {num!r}")
+    lims = result_dict.get("assumptions_and_limitations", [])
+    if isinstance(lims, list):
+        for idx, lim in enumerate(lims):
+            if isinstance(lim, dict):
+                check_anchor(lim.get("provenance_anchor"), f"assumptions_and_limitations[{idx}].provenance_anchor")
     evs = res.get("evidence", [])
     if isinstance(evs, list):
         for idx, ev in enumerate(evs):
