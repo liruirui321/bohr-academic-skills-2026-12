@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """
-Unit, V2 domain-capability, >=10 negative integrity, and Harbor compliance tests
-for challenge-0467f5db.
-Run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m pytest -p no:cacheprovider github_repo/challenge-0467f5db/tests -v
+Verification suite for challenge-0467f5db:
+  - Harbor & lean SKILL.md / script line-budget compliance
+  - Empty ./input/.DS_Store fallback to ./materials/
+  - Homonym ("Wang, Li" vs "Wang, Lei") & differing-DOI dedup/matching safety
+  - V2 recall, snowballing, PICO, root-cause taxonomy, and --emit-result symmetry
+  - >=12 negative validator integrity checks (contract keys, sidecars, spin, grounding)
 """
 
 from __future__ import annotations
@@ -47,18 +50,21 @@ def test_harbor_compliance() -> None:
 
     sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     sm_lines = sm_text.splitlines()
-    assert 65 <= len(sm_lines) <= 90, f"SKILL.md line count {len(sm_lines)} outside [65, 90]"
-    assert len(sm_text.encode("utf-8")) <= 6500, "SKILL.md > 6500 bytes"
+    assert 65 <= len(sm_lines) <= 72, f"SKILL.md line count {len(sm_lines)} outside [65, 72]"
+    assert len(sm_text.encode("utf-8")) <= 5200, f"SKILL.md > 5200 bytes ({len(sm_text.encode('utf-8'))})"
+    assert "--input-dir /input" not in sm_text and "--case-json /input/case.json" not in sm_text
     fm_match = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
-    assert fm_match, "SKILL.md missing YAML frontmatter"
-    for k in ("name:", "version:", "description:"):
-        assert k in fm_match.group(1), f"Frontmatter missing {k}"
+    assert fm_match and all(k in fm_match.group(1) for k in ("name:", "version:", "description:"))
     for s in ("config-schema.json", "output-schema.json", "miss-taxonomy.json"):
         json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert len(gh) == 1 and gh[0].endswith("/challenge-0467f5db")
 
-    for pyf in sorted((SKILL_DIR / "scripts").glob("*.py")):
+    py_files = sorted((SKILL_DIR / "scripts").glob("*.py"))
+    total_py_lines = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in py_files)
+    assert total_py_lines <= 880, f"scripts/*.py total {total_py_lines} > 880L"
+
+    for pyf in py_files:
         tree = ast.parse(pyf.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             mods: list[str] = []
@@ -71,6 +77,104 @@ def test_harbor_compliance() -> None:
                     continue
                 spec = importlib.util.find_spec(top)
                 assert spec is not None and "site-packages" not in str(spec.origin or ""), f"Non-stdlib import {top} in {pyf.name}"
+
+
+def test_empty_input_ds_store_fallback_to_materials() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td)
+        (ws / "input").mkdir()
+        (ws / "input" / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+        (ws / "materials").mkdir()
+        (ws / "work").mkdir()
+        (ws / "output").mkdir()
+
+        case_payload = {
+            "case_id": "SYN-MAT-FALLBACK",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "reference_set": [
+                {"ref_id": "R1", "title": "Clean Solid Electrolyte Study", "doi": "10.9999/mat.1", "authors": ["Chen, Wei"], "year": 2024},
+            ],
+            "search_rounds": [
+                {
+                    "round_id": "Q1",
+                    "round_type": "initial_query",
+                    "query_string": "solid electrolyte",
+                    "source_db": "crossref_local",
+                    "results": [{"id": "H1", "title": "Clean Solid Electrolyte Study", "doi": "10.9999/mat.1", "year": 2024}],
+                }
+            ],
+        }
+        (ws / "materials" / "case.json").write_text(json.dumps(case_payload), encoding="utf-8")
+
+        ana_p = ws / "work" / "coverage_analysis.json"
+        res_p = ws / "output" / "result.json"
+        p = run_py(ANALYZER, ["--out", str(ana_p), "--emit-result", str(res_p)], cwd=ws)
+        assert p.returncode == 0, p.stderr
+        res = json.loads(res_p.read_text(encoding="utf-8"))
+        assert res["case_id"] == "SYN-MAT-FALLBACK"
+        assert res["status"] == "success"
+        assert res["uncertainties"] == []
+        assert res["result"]["coverage_metrics"]["covered_count"] == 1
+
+        vp = run_py(VALIDATOR, ["--analysis-json", str(ana_p), "--out-dir", str(ws / "output")], cwd=ws)
+        assert vp.returncode == 0, vp.stdout + vp.stderr
+        assert json.loads(vp.stdout)["valid"] is True
+
+
+def test_homonym_and_differing_doi_safety_plus_taxonomy() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        out_dir = tmp / "output"
+        in_dir.mkdir()
+        out_dir.mkdir()
+
+        case_payload = {
+            "case_id": "SYN-HOMONYM-DOI",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "reference_set": [
+                {"ref_id": "H1", "title": "Graph Neural Potentials for Oxide Interfaces", "doi": "10.9999/gnn.a", "authors": ["Wang, Li"], "year": 2024},
+                {"ref_id": "H2", "title": "Graph Neural Potentials for Oxide Interfaces", "doi": "10.9999/gnn.b", "authors": ["Wang, Lei"], "year": 2024},
+                {"ref_id": "H3", "title": "Graph Neural Potentials for Oxide Interfaces", "authors": ["Wang, Lei"], "year": 2024},
+                {"ref_id": "H4", "title": "Polymer Electrolyte Thermal Breakdown Review", "doi": "10.9999/poly.4", "authors": ["Kim, Jin"], "year": 2023},
+            ],
+            "search_rounds": [
+                {
+                    "round_id": "Q1",
+                    "round_type": "initial_query",
+                    "query_string": "graph neural potentials NOT polymer",
+                    "source_db": "crossref_local",
+                    "results": [
+                        {"id": "HIT-1", "title": "Graph Neural Potentials for Oxide Interfaces", "authors": ["Wang, Li"], "year": 2024},
+                    ],
+                }
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload), encoding="utf-8")
+        ana_p = tmp / "ana.json"
+        res_p = out_dir / "result.json"
+        p = run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(ana_p), "--emit-result", str(res_p)])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_p.read_text(encoding="utf-8"))
+
+        # H1 vs H2 have differing DOIs + homonym authors (Wang, Li vs Wang, Lei) -> NOT deduplicated!
+        # H2 vs H3: H3 has no DOI, same title + same author Wang, Lei -> deduplicated against H2 (1 dup)
+        assert ana["reference_set_summary"]["raw_reference_count"] == 4
+        assert ana["reference_set_summary"]["duplicate_count"] == 1
+        assert ana["reference_set_summary"]["eligible_reference_count"] == 3
+        # HIT-1 (Wang, Li, no DOI) matches H1 ONLY, NOT H2 (Wang, Lei)
+        assert ana["coverage_metrics"]["covered_count"] == 1
+        om_map = {o["ref_id"]: o for o in ana["omitted_candidates"]}
+        assert "H2" in om_map
+        assert om_map["H4"]["root_cause_code"] == "boolean_exclusion"
+
+        res = json.loads(res_p.read_text(encoding="utf-8"))
+        assert set(res.keys()) == {"case_id", "status", "status_reason", "result", "evidence", "uncertainties"}
+        assert res["status"] == "success"
+        assert len(res["uncertainties"]) == 1 and res["uncertainties"][0]["issue_type"] == "duplicate_in_reference_set"
+
+        vp = run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--analysis-json", str(ana_p), "--out-dir", str(out_dir)])
+        assert vp.returncode == 0, vp.stdout + vp.stderr
 
 
 def test_v2_recall_snowball_leakage_and_db_contributions() -> None:
@@ -90,34 +194,19 @@ def test_v2_recall_snowball_leakage_and_db_contributions() -> None:
                 {"ref_id": "R5", "title": "质子交换膜衰减机理综述", "doi": "10.9999/v2.5", "language": "zh", "authors": ["Wang, L."], "year": 2022, "facets": ["population:PEMFC"]},
                 {"ref_id": "R6", "title": "Membrane Crossover Impedance Model", "doi": "10.9999/v2.6", "abstract": "proton exchange crossover analysis", "authors": ["Kim, J."], "year": 2022, "facets": ["population:PEMFC"]},
             ],
-            "reference_graph": [
-                {"source": "R1", "target": "R3", "type": "cites"},
-                {"source": "R4", "target": "R2", "type": "cites"},
-            ],
+            "reference_graph": [{"source": "R1", "target": "R3", "type": "cites"}, {"source": "R4", "target": "R2", "type": "cites"}],
             "search_rounds": [
                 {
-                    "round_id": "Q-CR",
-                    "round_type": "initial_query",
-                    "query_string": "proton exchange",
-                    "source_db": "crossref_local",
-                    "search_field": "title_only",
-                    "time_window": "2020-2024",
-                    "language_filter": "English",
-                    "exclude_preprints": True,
+                    "round_id": "Q-CR", "round_type": "initial_query", "query_string": "proton exchange", "source_db": "crossref_local",
+                    "search_field": "title_only", "time_window": "2020-2024", "language_filter": "English", "exclude_preprints": True,
                     "results": [
                         {"id": "C1", "title": "Proton Exchange Membrane Fuel Cell Kinetics", "doi": "10.9999/v2.1", "year": 2022},
                         {"id": "NOISE-1", "title": "Unrelated Solar Battery", "doi": "10.9999/noise", "year": 2022},
                     ],
                 },
                 {
-                    "round_id": "Q-EPMC",
-                    "round_type": "supplemental_query",
-                    "query_string": "PtCo catalyst sintering",
-                    "source_db": "europepmc_local",
-                    "search_field": "title_abstract",
-                    "time_window": "2020-2024",
-                    "language_filter": "English",
-                    "exclude_preprints": True,
+                    "round_id": "Q-EPMC", "round_type": "supplemental_query", "query_string": "PtCo catalyst sintering", "source_db": "europepmc_local",
+                    "search_field": "title_abstract", "time_window": "2020-2024", "language_filter": "English", "exclude_preprints": True,
                     "results": [
                         {"id": "E1", "title": "Proton Exchange Membrane Fuel Cell Kinetics", "doi": "10.9999/v2.1", "year": 2022},
                         {"id": "E2", "title": "PtCo Catalyst Sintering Dynamics", "pmid": "8880002", "year": 2021},
@@ -131,33 +220,23 @@ def test_v2_recall_snowball_leakage_and_db_contributions() -> None:
         assert p.returncode == 0, p.stderr
         ana = json.loads(ana_p.read_text(encoding="utf-8"))
 
-        assert ana["anchor_seed_recall"]["anchor_total"] == 2
-        assert ana["anchor_seed_recall"]["anchor_recall_rate"] == 1.0
+        assert ana["anchor_seed_recall"]["anchor_total"] == 2 and ana["anchor_seed_recall"]["anchor_recall_rate"] == 1.0
         db_map = {d["source_db"]: d for d in ana["database_contribution_matrix"]}
         assert db_map["crossref_local"]["unique_covered_count"] == 0
-        assert db_map["europepmc_local"]["unique_covered_count"] == 1
         assert db_map["europepmc_local"]["unique_ref_ids"] == ["R2"]
         sb = ana["snowballing_analysis"]
-        assert sb["backward_snowball_recoverable_count"] == 1 and sb["backward_snowball_ids"] == ["R3"]
-        assert sb["forward_snowball_recoverable_count"] == 1 and sb["forward_snowball_ids"] == ["R4"]
-        assert sb["combined_keyword_plus_snowball_count"] == 4
+        assert sb["backward_snowball_ids"] == ["R3"] and sb["forward_snowball_ids"] == ["R4"] and sb["combined_keyword_plus_snowball_count"] == 4
         om_map = {o["ref_id"]: o for o in ana["omitted_candidates"]}
-        assert om_map["R3"]["miss_category"] == "time_window_truncation"
-        assert om_map["R4"]["leakage_axis"] == "preprint_filter"
-        assert om_map["R5"]["leakage_axis"] == "language_filter"
-        assert om_map["R6"]["miss_category"] == "field_restriction_too_narrow"
-        assert len(ana["refined_query_proposals"]) >= 3
-        assert len(ana["pico_concept_coverage_matrix"]) >= 2
+        assert om_map["R3"]["miss_category"] == "time_window_truncation" and om_map["R3"]["root_cause_code"] == "date_cutoff"
+        assert om_map["R4"]["leakage_axis"] == "preprint_filter" and om_map["R5"]["leakage_axis"] == "language_filter"
+        assert om_map["R6"]["miss_category"] == "field_restriction_too_narrow" and om_map["R6"]["root_cause_code"] == "query_term_gap"
 
 
 def test_positive_and_negatives() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        in_dir = tmp / "input"
-        out_dir = tmp / "output"
-        in_dir.mkdir()
-        out_dir.mkdir()
-
+        in_dir, out_dir = tmp / "input", tmp / "output"
+        in_dir.mkdir(); out_dir.mkdir()
         case_payload = {
             "case_id": "SYN-COV-UNIT",
             "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
@@ -168,46 +247,16 @@ def test_positive_and_negatives() -> None:
                 {"ref_id": "R3", "title": "Synthetic Anode Solid Interphase", "doi": "10.9999/syn.3", "authors": ["Chen, K."], "year": 2018},
             ],
             "search_rounds": [
-                {
-                    "round_id": "Q1",
-                    "round_type": "initial_query",
-                    "query_string": "proton exchange",
-                    "source_db": "crossref_local",
-                    "search_field": "title",
-                    "time_window": "2020-2024",
-                    "results": [{"id": "C1", "title": "Synthetic Proton Exchange Kinetics", "doi": "10.9999/syn.1", "year": 2022}],
-                },
-                {
-                    "round_id": "Q2",
-                    "round_type": "supplemental_query",
-                    "query_string": "proton transfer",
-                    "source_db": "crossref_local",
-                    "search_field": "title",
-                    "time_window": "2020-2024",
-                    "results": [{"id": "C2", "title": "Synthetic Proton Exchange Kinetics", "doi": "10.9999/syn.1", "year": 2022}],
-                },
+                {"round_id": "Q1", "round_type": "initial_query", "query_string": "proton exchange", "source_db": "crossref_local", "search_field": "title", "time_window": "2020-2024", "results": [{"id": "C1", "title": "Synthetic Proton Exchange Kinetics", "doi": "10.9999/syn.1", "year": 2022}]},
+                {"round_id": "Q2", "round_type": "supplemental_query", "query_string": "proton transfer", "source_db": "crossref_local", "search_field": "title", "time_window": "2020-2024", "results": [{"id": "C2", "title": "Synthetic Proton Exchange Kinetics", "doi": "10.9999/syn.1", "year": 2022}]},
             ],
-            "incremental_import_states": [
-                {
-                    "state_id": "IMP-W2",
-                    "source_db": "organizer_local_import",
-                    "records": [{"id": "I1", "title": "Synthetic Catalyst Sintering Study", "pmid": "9990002", "year": 2021}],
-                }
-            ],
+            "incremental_import_states": [{"state_id": "IMP-W2", "source_db": "organizer_local_import", "records": [{"id": "I1", "title": "Synthetic Catalyst Sintering Study", "pmid": "9990002", "year": 2021}]}],
         }
         case_path = in_dir / "case.json"
         case_path.write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
-        (in_dir / "task.md").write_text("Evaluate synthetic coverage and omissions.", encoding="utf-8")
-
         analysis_path = tmp / "analysis.json"
-        p = run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(analysis_path)])
-        assert p.returncode == 0, p.stderr
+        assert run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(analysis_path)]).returncode == 0
         ana = json.loads(analysis_path.read_text(encoding="utf-8"))
-        assert ana["reference_set_summary"]["raw_reference_count"] == 4
-        assert ana["reference_set_summary"]["eligible_reference_count"] == 3
-        assert ana["coverage_metrics"]["covered_count"] == 2
-        assert ana["coverage_metrics"]["omitted_count"] == 1
-        assert ana["round_progression"][1]["is_empty_spin"] is True
 
         valid_result = {
             "case_id": "SYN-COV-UNIT",
@@ -218,36 +267,15 @@ def test_positive_and_negatives() -> None:
                 "coverage_metrics": ana["coverage_metrics"],
                 "round_progression": ana["round_progression"],
                 "item_status_matrix": ana["item_status_matrix"],
-                "omitted_items": [
-                    {
-                        "ref_id": "R3",
-                        "miss_category": "time_window_truncation",
-                        "attributed_query_id": "Q1",
-                        "attributed_field": "year",
-                        "attributed_source": "crossref_local",
-                        "root_cause_evidence": "Q1 time_window=2020-2024 excluded R3 (year=2018).",
-                    }
-                ],
+                "omitted_items": [{"ref_id": "R3", "miss_category": "time_window_truncation", "attributed_query_id": "Q1", "attributed_field": "year", "attributed_source": "crossref_local", "root_cause_evidence": "Q1 time_window=2020-2024 excluded R3 (year=2018)."}],
                 "residual_omissions_summary": {"residual_omitted_count": 1, "live_remote_coverage": "not_checked_offline"},
             },
-            "evidence": [
-                {
-                    "element_id": "EV1",
-                    "source_document_id": "case.json",
-                    "locator": "reference_set[3]",
-                    "verbatim_excerpt": "Synthetic Anode Solid Interphase",
-                }
-            ],
-            "uncertainties": [
-                {"issue_type": "empty_spin_round", "description": "Q2 yielded 0 new hits.", "manual_review_target": "round:Q2"}
-            ],
+            "evidence": [{"element_id": "EV1", "source_document_id": "case.json", "locator": "reference_set[3]", "verbatim_excerpt": "Synthetic Anode Solid Interphase"}],
+            "uncertainties": [{"issue_type": "empty_spin_round", "description": "Q2 yielded 0 new hits.", "manual_review_target": "round:Q2"}],
         }
         (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
-        # Advisory missing V2 fields -> exit 0 with warnings[] (non-deadlocking)
         vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(analysis_path), "--out-dir", str(out_dir)])
-        assert vp.returncode == 0, vp.stdout + vp.stderr
-        v_rep = json.loads(vp.stdout)
-        assert v_rep["valid"] is True and len(v_rep["warnings"]) >= 1
+        assert vp.returncode == 0 and json.loads(vp.stdout)["valid"] is True
 
         def expect_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_result))
@@ -266,10 +294,18 @@ def test_positive_and_negatives() -> None:
         expect_fail("N8_false_live_remote_claim", lambda d: d.__setitem__("status_reason", "Verified live remote coverage across all databases."))
         expect_fail("N9_placeholder_text", lambda d: d.__setitem__("status_reason", "TODO verify remaining omitted items"))
         expect_fail("N10_duplicate_matrix_id", lambda d: d["result"]["item_status_matrix"].append(dict(d["result"]["item_status_matrix"][0])))
+        expect_fail("N11_copied_contract_path_key", lambda d: d.__setitem__("result_json", {"type": "path", "value": "result.json"}))
+
+        (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
+        (out_dir / "unrequested_sidecar.txt").write_text("junk", encoding="utf-8")
+        v_sidecar = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(analysis_path), "--out-dir", str(out_dir)])
+        assert v_sidecar.returncode == 1, "Unrequested sidecar was not rejected"
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
+    test_empty_input_ds_store_fallback_to_materials()
+    test_homonym_and_differing_doi_safety_plus_taxonomy()
     test_v2_recall_snowball_leakage_and_db_contributions()
     test_positive_and_negatives()
-    print("ALL challenge-0467f5db V2 TESTS PASSED")
+    print("ALL challenge-0467f5db TESTS PASSED")

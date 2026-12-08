@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
 """
-V2 Verification Suite for methodology-stats-reviewer (challenge-9e7302fd):
-  1. Harbor compliance (SKILL.md 65-90 lines, <=6500 bytes, stdlib-only scripts)
-  2. PDF hyphenation cleanup, DOCX extraction, and sentence-level indexing
-  3. Experimental design/control/causal cues, train-test leakage, batch effect,
-     pseudoreplication, multiplicity, and expanded math alerts
-  4. Pure-stdlib CSV programmatic recalculation (Welch t, paired t, Fisher exact,
-     train/test subject overlap, batch confounding)
-  5. Missing case.json resilience & non-deadlocking validator (critical exit 1 vs advisory exit 0)
-
-Run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m pytest -p no:cacheprovider github_repo/challenge-9e7302fd/tests -v
+Verification Suite for methodology-stats-reviewer (challenge-9e7302fd):
+  1. Harbor & lean SKILL.md / script line-budget compliance
+  2. Empty ./input/.DS_Store fallback to ./materials/
+  3. Zero false positives on valid clean statistical tables & clean methods
+  4. GRIM, exact p-value, CI-containing-mean, F-df, HARKing, baseline mismatch,
+     leakage, batch confounding, pseudoreplication, and CSV recalculations
+  5. Symmetric TOP_LEVEL_KEYS, copied contract key rejection, sidecar rejection
 """
 
 from __future__ import annotations
@@ -105,6 +102,7 @@ def make_valid_result(case_id: str, fname: str, quote: str) -> dict:
             {
                 "evidence_id": "E01",
                 "finding_id": "M01",
+                "source_document_id": fname,
                 "source_file": fname,
                 "locator": f"{fname}#P-:Sec:Results:paragraph1:Sent1",
                 "verbatim_excerpt": quote,
@@ -132,12 +130,17 @@ def test_harbor_compliance() -> None:
 
     sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     sm_lines = sm_text.splitlines()
-    assert 65 <= len(sm_lines) <= 90, f"SKILL.md line count {len(sm_lines)} outside [65, 90]"
-    assert len(sm_text.encode("utf-8")) <= 6500, "SKILL.md > 6500 bytes"
+    assert 65 <= len(sm_lines) <= 72, f"SKILL.md line count {len(sm_lines)} outside [65, 72]"
+    assert len(sm_text.encode("utf-8")) <= 5200, f"SKILL.md > 5200 bytes ({len(sm_text.encode('utf-8'))})"
+    assert "--input-dir /input" not in sm_text and "--case-json /input/case.json" not in sm_text
     fm = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
     assert fm and all(k in fm.group(1) for k in ("name:", "version:", "description:"))
 
-    for pyf in sorted((SKILL_DIR / "scripts").glob("*.py")):
+    py_files = sorted((SKILL_DIR / "scripts").glob("*.py"))
+    total_py_lines = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in py_files)
+    assert total_py_lines <= 880, f"scripts/*.py total {total_py_lines} > 880L"
+
+    for pyf in py_files:
         tree = ast.parse(pyf.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             mods: list[str] = []
@@ -152,30 +155,89 @@ def test_harbor_compliance() -> None:
                 assert spec is not None and "site-packages" not in str(spec.origin or ""), f"Non-stdlib import {top}"
 
 
-def test_inspector_recalculation_leakage_and_guards() -> None:
+def test_empty_input_ds_store_fallback_and_zero_false_positives_on_clean_table() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td)
+        (ws / "input").mkdir()
+        (ws / "input" / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+        (ws / "materials").mkdir()
+        (ws / "work").mkdir()
+        (ws / "output").mkdir()
+
+        clean_txt = (
+            "Abstract\nThis randomized controlled trial enrolled N = 20 patients (alpha = 0.05, power = 0.80, effect size d = 0.8).\n\n"
+            "Methods\nPre- and post-treatment scores were compared using a paired t-test, and multiple endpoints were adjusted with Benjamini-Hochberg FDR.\n"
+            "Feature scaling was performed strictly inside each training fold with no data leakage.\n"
+            "Skewed triglycerides (mean 185 +/- 142 mg/dL) were analyzed using the Mann-Whitney U test.\n\n"
+            "Results\nPrimary endpoint yielded mean = 15.20 (95% CI: 13.10-17.30), responder rate 14/20 (70.0%), and t(18) = 3.12, p = 0.0059.\n"
+        )
+        (ws / "materials" / "manuscript.md").write_text(clean_txt, encoding="utf-8")
+        (ws / "materials" / "clean.csv").write_text(
+            "subject_id,split,batch,group,baseline_age,score\n"
+            "S1,train,B1,ctrl,45.0,50.1\nS2,train,B2,ctrl,46.0,50.5\nS3,test,B1,ctrl,44.0,49.8\n"
+            "S4,train,B1,treat,45.5,41.0\nS5,train,B2,treat,45.2,41.4\nS6,test,B2,treat,46.1,40.8\n",
+            encoding="utf-8",
+        )
+        (ws / "materials" / "case.json").write_text(
+            json.dumps({
+                "case_id": "SYN-CLEAN-FALLBACK",
+                "materials": ["manuscript.md", "clean.csv"],
+                "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            }),
+            encoding="utf-8",
+        )
+
+        insp_p = ws / "work" / "inspection.json"
+        res_p = ws / "output" / "result.json"
+        r = run_cli(INSPECT, ["--out", str(insp_p), "--emit-result", str(res_p)], cwd=ws)
+        assert r.returncode == 0, r.stderr
+        insp = json.loads(insp_p.read_text(encoding="utf-8"))
+        assert insp["case_id"] == "SYN-CLEAN-FALLBACK"
+        assert insp["status"] == "success"
+        assert insp["math_consistency_alerts"] == []
+        assert insp["data_leakage_and_batch_cues"] == []
+        assert insp["pseudoreplication_and_multiplicity_cues"] == []
+        assert insp["baseline_mismatch_cues"] == []
+        assert insp["causal_overclaim_cues"] == []
+        assert insp["recalculation_checks"]["discrepancies"] == []
+
+        res = json.loads(res_p.read_text(encoding="utf-8"))
+        assert res["status"] == {"code": "success", "reason": res["status"]["reason"]}
+        assert res["uncertainties"] == []
+        assert res["result"]["findings"] == []
+
+        ar = run_cli(AUDIT, ["--inspection-json", str(insp_p), "--out-dir", str(ws / "output")], cwd=ws)
+        assert ar.returncode == 0, ar.stdout + ar.stderr
+        assert json.loads(ar.stdout)["critical_errors"] == []
+
+
+def test_inspector_recalculation_leakage_grim_harking_and_guards() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         cdir = tmp / "case_v2"
         cdir.mkdir()
 
-        q_res = "Treatment yielded OR = 1.45 (95% CI: 0.89-2.15), p = 0.004 with 12/30 (60.0%) responders and t(45) = 2.8 for N = 30."
+        q_res = (
+            "Treatment yielded OR = 1.45 (95% CI: 0.89-2.15), p = 0.004 with 12/30 (60.0%) responders and t(45) = 2.8 for N = 30. "
+            "On the 5-point Likert item scale (N = 15), mean = 3.45, while t(18) = 0.85, p = 0.004 and mean = 12.5 (95% CI: 14.0-18.0)."
+        )
         paper_txt = (
             "Abstract\nThis cross-sectional survey enrolled N = 120 adults and claims screen time causes anxiety.\n\n"
             "Methods\nFeature normalization and SMOTE were applied to the entire dataset before splitting into train and test folds.\n"
             "Pre- and post-treatment scores from the same 15 patients were compared using an independent-samples t-test.\n"
-            "Twelve technical replicates per animal were treated as independent observations.\n"
+            "Twelve technical replicates per animal were treated as independent observations, and a post-hoc hypothesis was added via HARKing.\n"
             "Smith (2021) argued that caffeine impairs sleep; in the sham placebo control group no shift occurred.\n\n"
             f"Results\n{q_res}\n"
         )
         (cdir / "manuscript.txt").write_text(paper_txt, encoding="utf-8")
         csv_rows = [
-            "subject_id,split,batch,group,score,responder",
-            "S1,train,B1,ctrl,10.0,0",
-            "S2,train,B1,ctrl,11.0,0",
-            "S3,train,B1,ctrl,10.5,0",
-            "S1,test,B2,treat,10.8,1",
-            "S4,test,B2,treat,11.1,0",
-            "S5,test,B2,treat,10.7,0",
+            "subject_id,split,batch,group,baseline_age,score,responder",
+            "S1,train,B1,ctrl,25.0,10.0,0",
+            "S2,train,B1,ctrl,26.0,11.0,0",
+            "S3,train,B1,ctrl,25.5,10.5,0",
+            "S1,test,B2,treat,60.0,10.8,1",
+            "S4,test,B2,treat,62.0,11.1,0",
+            "S5,test,B2,treat,61.0,10.7,0",
         ]
         (cdir / "data.csv").write_text("\n".join(csv_rows) + "\n", encoding="utf-8")
         (cdir / "case.json").write_text(
@@ -192,7 +254,14 @@ def test_inspector_recalculation_leakage_and_guards() -> None:
         insp = json.loads(insp_p.read_text(encoding="utf-8"))
 
         alert_types = {a["alert_type"] for a in insp["math_consistency_alerts"]}
-        assert {"CI_CROSSES_NULL_WITH_SIG_P", "PERCENTAGE_ARITHMETIC_MISMATCH", "DF_SAMPLE_SIZE_MISMATCH"}.issubset(alert_types), alert_types
+        assert {
+            "CI_CROSSES_NULL_WITH_SIG_P",
+            "PERCENTAGE_ARITHMETIC_MISMATCH",
+            "DF_SAMPLE_SIZE_MISMATCH",
+            "GRIM_INCONSISTENCY",
+            "EXACT_P_VALUE_MISMATCH",
+            "ESTIMATE_OUTSIDE_CI",
+        }.issubset(alert_types), alert_types
         assert len(insp["data_leakage_and_batch_cues"]) >= 1
         assert len(insp["pseudoreplication_and_multiplicity_cues"]) >= 2
         assert len(insp["causal_overclaim_cues"]) >= 1
@@ -200,9 +269,12 @@ def test_inspector_recalculation_leakage_and_guards() -> None:
         assert {"third_party_viewpoint", "experimental_control"}.issubset(guard_types)
 
         disc_types = {d["type"] for d in insp["recalculation_checks"]["discrepancies"]}
-        assert "TABULAR_TRAIN_TEST_SUBJECT_LEAKAGE" in disc_types
-        assert "TABULAR_COMPLETE_BATCH_CONFOUNDING" in disc_types
-        assert "RECALCULATED_P_CONTRADICTS_CLAIMED_SIG" in disc_types
+        assert {
+            "TABULAR_TRAIN_TEST_SUBJECT_LEAKAGE",
+            "TABULAR_COMPLETE_BATCH_CONFOUNDING",
+            "TABULAR_BASELINE_IMBALANCE",
+            "RECALCULATED_P_CONTRADICTS_CLAIMED_SIG",
+        }.issubset(disc_types), disc_types
 
         # Verify DOCX + missing case.json resilience
         ws = tmp / "no_case_ws"
@@ -239,6 +311,15 @@ def test_inspector_recalculation_leakage_and_guards() -> None:
         assert rc == 1 and any("UNREPLACED_PLACEHOLDER" in e for e in rep["critical_errors"])
         rc, rep = run_mut("empty_res", lambda d: d.__setitem__("result", {}))
         assert rc == 1 and any("EMPTY_RESULT_DELIVERABLE" in e for e in rep["critical_errors"])
+        rc, rep = run_mut("copied_contract", lambda d: d.__setitem__("result_json", {"type": "path", "value": "result.json"}))
+        assert rc == 1 and any("COPIED_OUTPUT_CONTRACT_PATH_KEY" in e for e in rep["critical_errors"])
+
+        # Sidecar rejection
+        nd_side = tmp / "mut_sidecar"
+        shutil.copytree(out_dir, nd_side)
+        (nd_side / "extra_sidecar.md").write_text("junk", encoding="utf-8")
+        res_side = run_cli(AUDIT, ["--case-json", str(cdir / "case.json"), "--inspection-json", str(insp_p), "--out-dir", str(nd_side)])
+        assert res_side.returncode == 1 and any("UNREQUESTED_SIDECAR_FILE" in e for e in json.loads(res_side.stdout)["critical_errors"])
 
         # Advisory diagnostics MUST NOT exit 1
         rc, rep = run_mut("adv_vague", lambda d: d["result"]["findings"][0].__setitem__("recommendation", "建议修改"))
@@ -251,5 +332,6 @@ def test_inspector_recalculation_leakage_and_guards() -> None:
 
 if __name__ == "__main__":
     test_harbor_compliance()
-    test_inspector_recalculation_leakage_and_guards()
-    print("ALL challenge-9e7302fd V2 TESTS PASSED")
+    test_empty_input_ds_store_fallback_and_zero_false_positives_on_clean_table()
+    test_inspector_recalculation_leakage_grim_harking_and_guards()
+    print("ALL challenge-9e7302fd TESTS PASSED")
