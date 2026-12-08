@@ -44,8 +44,11 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    skill_lines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    assert 100 <= len(skill_lines) <= 200, f"SKILL.md lines={len(skill_lines)} outside 100..200"
+    sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    skill_lines = sm_text.splitlines()
+    sm_bytes = len(sm_text.encode("utf-8"))
+    assert 65 <= len(skill_lines) <= 82, f"SKILL.md lines={len(skill_lines)} outside [65, 82]"
+    assert sm_bytes <= 5800, f"SKILL.md bytes={sm_bytes} > 5800"
     fm_match = re.match(r"^---\n(.*?)\n---", "\n".join(skill_lines), re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
@@ -87,12 +90,23 @@ def test_audit_compile_and_validator() -> None:
             "\\usepackage{hyperref}\n"
             "\\usepackage{graphicx}\n"
             "\\begin{document}\n"
-            "See \\eqref{eq:missing}, \\cite{doe2024}, and Figure~\\includegraphics{missing_fig.png}.\n"
+            "See \\eqref{eq:missing}, \\cite{doe2024}, \\cite{commented_fake}, and Figure~\\includegraphics{missing_fig.png}.\n"
+            "Bad prose_underscore and R&D ampersand and 50% gain}.\n"
+            "\\begin{equation}\\label{eq:dup} x = 1 \\end{equation}\n"
+            "\\begin{equation}\\label{eq:dup} y = 2 \\end{equation}\n"
+            "\\begin{tabular}{ccc}\n"
+            "A & B & C \\\\\n"
+            "1 & 2 \\\\\n"
+            "\\end{tabular}\n"
             "\\[\nE = mc^2\n"
             "\\end{document}\n",
             encoding="utf-8",
         )
-        (in_dir / "refs.bib").write_text("@article{doe2024,\n  title={Synthetic TeX},\n  author={Doe, J.},\n  year={2024}\n}\n", encoding="utf-8")
+        (in_dir / "refs.bib").write_text(
+            "@comment{\n@article{commented_fake, title={Ignore}, author={Fake, A.}, year={2020}}\n}\n"
+            "@article{doe2024,\n  title={Synthetic TeX},\n  author={Doe, J.},\n  year={2024}\n}\n",
+            encoding="utf-8",
+        )
         (in_dir / "build.log").write_text("! Undefined control sequence.\nl.6 See \\badmacro\n", encoding="utf-8")
         (in_dir / "build.blg").write_text("Warning--empty journal in doe2024\n", encoding="utf-8")
 
@@ -108,6 +122,11 @@ def test_audit_compile_and_validator() -> None:
         assert "bibtex_warning" in cats
         assert "missing_figure_file" in cats
         assert "math_mode_error" in cats
+        assert "duplicate_label" in cats
+        assert "table_alignment_error" in cats
+        assert "unescaped_percent_comment" in cats
+        assert "commented_fake" in audit["cross_ref_and_bib_audit"]["undefined_cites"]
+        assert "eq:dup" in audit["cross_ref_and_bib_audit"]["duplicate_labels"]
 
         # 2. Fixed clean source + live compile + emit result
         fixed_dir = work_dir / "fixed_src"
@@ -115,10 +134,15 @@ def test_audit_compile_and_validator() -> None:
         (fixed_dir / "main.tex").write_text(
             "\\documentclass{article}\n"
             "\\usepackage{amsmath}\n"
+            "\\usepackage{array}\n"
             "\\usepackage{hyperref}\n"
             "\\usepackage{cleveref}\n"
             "\\begin{document}\n"
             "\\begin{equation}\\label{eq:energy} E = mc^2 \\end{equation}\n"
+            "\\begin{tabular}{p{2cm}lc}\n"
+            "Col1 & Col2 & Col3 \\\\\n"
+            "A & B & C \\\\\n"
+            "\\end{tabular}\n"
             "See \\eqref{eq:energy} and \\cite{doe2024}.\n"
             "\\bibliographystyle{plain}\n"
             "\\bibliography{refs}\n"
@@ -145,9 +169,13 @@ def test_audit_compile_and_validator() -> None:
         )
         assert cp.returncode == 0, cp.stderr
         comp_data = json.loads(comp_audit.read_text(encoding="utf-8"))
+        assert not any(d["category"] == "table_alignment_error" for d in comp_data["compile_diagnostics"]), comp_data["compile_diagnostics"]
         if shutil.which("pdflatex") and shutil.which("bibtex"):
             assert comp_data["compile_status"]["compile_passed"] is True, comp_data
-            assert (out_dir / "main.pdf").exists()
+            # Without .pdf/preview in output_contract, main.pdf & preview PNGs stay in work_dir, not out_dir
+            assert not (out_dir / "main.pdf").exists()
+            assert not list(out_dir.glob("preview_page*.png"))
+            assert (work_dir / "compile_build" / "main.pdf").exists()
 
         res_data = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
         for k in ("case_id", "deliverable", "preserved_facts", "evidence_map", "change_log"):
@@ -169,7 +197,11 @@ def test_audit_compile_and_validator() -> None:
         expect_fatal("F1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
         expect_fatal("F2_placeholder", lambda d: d.__setitem__("status_reason", "TODO finish later"))
         expect_fatal(
-            "F3_empty_deliverable",
+            "F3_fabricated_compile_pass",
+            lambda d: d["result"]["compile_status"].update({"compiler_status": "compiler_unavailable", "compile_passed": True}),
+        )
+        expect_fatal(
+            "F4_empty_deliverable",
             lambda d: [d.pop(k, None) for k in ("result", "deliverable", "preserved_facts", "evidence_map", "change_log")],
         )
 
@@ -202,6 +234,17 @@ def test_audit_compile_and_validator() -> None:
         (out_dir / "result.json").unlink()
         vm = run_py(VALIDATOR, ["--case-json", str(case_path), "--out-dir", str(out_dir)])
         assert vm.returncode == 1
+
+        # Static clean without --compile -> status='success' and compile_passed=False (never fabricated)
+        no_comp_out = tmp / "no_comp_out"
+        np = run_py(
+            AUDITOR,
+            ["--input-dir", str(fixed_dir), "--case-json", str(case_path), "--out", str(work_dir / "static_clean.json"), "--emit-result", "--out-dir", str(no_comp_out)],
+        )
+        assert np.returncode == 0
+        nc_res = json.loads((no_comp_out / "result.json").read_text(encoding="utf-8"))
+        assert nc_res["status"] == "success"
+        assert nc_res["result"]["compile_status"]["compile_passed"] is False
 
         print("ALL product-arena-07-865de7e4 V2 TESTS PASSED")
 

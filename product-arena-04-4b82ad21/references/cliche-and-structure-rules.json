@@ -1,10 +1,25 @@
 {
+  "cars_moves": [
+    "move_1_territory",
+    "move_2_niche",
+    "move_3_occupying"
+  ],
   "cliche_patterns": [
-    "近年来[^。]{0,20}(?:受到|引起|获得)了?广泛关注",
-    "随着[^。]{0,25}的快速发展",
-    "in recent years,? [^\\.]{0,60}has attracted (?:widespread|extensive|increasing|much) attention",
+    "近年来[^。]{0,25}(?:受到|引起|获得)了?广泛关注",
+    "随着[^。]{0,30}的快速发展",
+    "具有重要的理论意义和(?:实际|应用)价值",
+    "in recent years,? [^\\.]{0,70}has attracted (?:widespread|extensive|increasing|much) attention",
     "with the rapid development of",
     "plays an increasingly important role in"
+  ],
+  "novelty_superlative_patterns": [
+    "\\bfirst[-\\s]+ever\\b",
+    "\\bunprecedented\\b",
+    "\\bfirst[-\\s]+of[-\\s]+its[-\\s]+kind\\b",
+    "\\bfor the first time in history\\b",
+    "首次提出",
+    "前所未有",
+    "填补了国内外空白"
   ],
   "four_pillars": [
     "research_background",
@@ -18,10 +33,11 @@
     "conflicting_findings",
     "author_judgment"
   ],
-  "grouping_dimensions": [
+  "comparison_axes": [
     "problem_setting",
     "method_route",
-    "data_and_evaluation",
-    "compute_or_assumption_tradeoff"
+    "dataset_or_domain",
+    "evaluation_metric",
+    "limitation"
   ]
 }

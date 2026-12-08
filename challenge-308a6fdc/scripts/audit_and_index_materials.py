@@ -25,14 +25,21 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-INDEXER_VERSION = "2.0.0"
+INDEXER_VERSION = "2.1.0"
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules"}
 
 NUM_UNIT_RE = re.compile(
-    r"(?:(?:HR|OR|RR|SD|SEM|IQR|CI|n|N|r|R2|R²|P|p|t|F|U)\s*[=<>≤≥:]\s*-?\d+(?:\.\d+)?(?:\s*[-–~]\s*\d+(?:\.\d+)?)?|"
-    r"[+-]?\d+(?:\.\d+)?\s*(?:%|‰|例|名|人|组|个|项|岁|天|周|月|年|mg|g|kg|µg|ug|mL|L|mm|cm|m|nm|µm|um|dB|Hz|°C|K|h|min|s|ms|M|mM|µM|mol|kcal|kJ|V|mV|W|patients|cases|samples|runs|replicates|centers|months|years|hours))",
+    r"(?:(?:HR|OR|RR|SD|SEM|IQR|CI|AUC|AUROC|F1|ACC|RMSE|MAE|n|N|r|R2|R²|P|p|t|F|U)\s*[=<>≤≥:]\s*-?\d+(?:\.\d+)?(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?|\s*[-–~]\s*\d+(?:\.\d+)?)?%?|"
+    r"[+-]?\d+(?:\.\d+)?(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?)?\s*(?:%|‰|例|名|人|组|个|项|岁|天|周|月|年|mg|g|kg|µg|ug|mL|L|mm|cm|m|nm|µm|um|dB|Hz|°C|K|h|min|s|ms|M|mM|µM|mol|kcal|kJ|V|mV|W|patients|cases|samples|runs|replicates|centers|months|years|hours))",
     re.IGNORECASE,
 )
+LABELED_METRIC_RE = re.compile(
+    r"\b(accuracy|acc|f1(?:-score)?|auc|auroc|sensitivity|specificity|precision|recall|rmse|mae|r2|r²|"
+    r"recovery\s+rate|response\s+rate|survival\s+rate|mortality\s+rate|overall\s+rate|pass\s+rate|"
+    r"or|hr|rr|mean|median|p(?:-value)?)\b\s*(?:of|was|were|is|reached|=|:)?\s*(-?\d+(?:\.\d+)?)\s*(%?)",
+    re.IGNORECASE,
+)
+TABLE_METRIC_ROW_RE = re.compile(r"^\s*\|?([^|\n]+)\|([^|\n]+)(?:\|([^|\n]*))?\|?", re.MULTILINE)
 STANDALONE_STAT_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.])(-?\d+(?:\.\d+)?)(?![A-Za-z0-9_.])")
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b")
 CITE_NUMERIC_RE = re.compile(r"\[\s*(\d+(?:\s*[-–,，]\s*\d+)*)\s*\]")
@@ -105,7 +112,7 @@ def read_docx_text(path: Path) -> str:
                         for tc in tr.findall(f".//{w_ns}tc")
                     ]
                     if any(cells):
-                        parts.append(" | ".join(cells))
+                        parts.append("| " + " | ".join(cells) + " |")
     return "\n\n".join(parts)
 
 
@@ -173,7 +180,7 @@ def read_material_file(path: Path) -> tuple[str, list[str]]:
         delim = "\t" if suf == ".tsv" else ","
         reader = csv.reader(io.StringIO(raw), delimiter=delim)
         rows = list(reader)
-        lines = [" | ".join(r) for r in rows if any(c.strip() for c in r)]
+        lines = ["| " + " | ".join(r) + " |" for r in rows if any(c.strip() for c in r)]
         return "\n".join(lines), []
     if suf == ".json":
         try:
@@ -286,6 +293,154 @@ def build_imrad_scaffold(materials: list[dict[str, Any]], bib_entries: list[dict
     return scaffold
 
 
+def _norm_metric_label(raw: str) -> str:
+    k = re.sub(r"[\s_-]+", "_", raw.strip().lower())
+    aliases = {
+        "acc": "accuracy",
+        "f1_score": "f1",
+        "auroc": "auc",
+        "p_value": "p",
+        "r²": "r2",
+    }
+    return aliases.get(k, k)
+
+
+def _detect_block_section(btxt: str, current_sec: str, material_id: str) -> str:
+    first_line = btxt.splitlines()[0].strip().lower() if btxt.strip() else ""
+    if re.match(r"^(?:#{1,6}\s*|\\(?:sub)*section\*?\{)?\s*(abstract|摘要)\b", first_line):
+        return "abstract"
+    if re.match(r"^(?:#{1,6}\s*|\\(?:sub)*section\*?\{)?\s*(introduction|background|引言|背景)\b", first_line):
+        return "introduction"
+    if re.match(r"^(?:#{1,6}\s*|\\(?:sub)*section\*?\{)?\s*(methods|materials and methods|methodology|方法|材料与方法)\b", first_line):
+        return "methods"
+    if re.match(r"^(?:#{1,6}\s*|\\(?:sub)*section\*?\{)?\s*(results|findings|结果)\b", first_line):
+        return "results"
+    if re.match(r"^(?:#{1,6}\s*|\\(?:sub)*section\*?\{)?\s*(discussion|讨论)\b", first_line):
+        return "discussion"
+    if re.match(r"^(?:#{1,6}\s*|\\(?:sub)*section\*?\{)?\s*(conclusions?|结论)\b", first_line):
+        return "conclusion"
+    if re.match(r"^(?:table\s*\d+|表\s*\d+)", first_line) or ("|" in btxt and "---" in btxt) or material_id.lower().endswith((".csv", ".tsv")):
+        return "table"
+    return current_sec
+
+
+def _extract_metrics_from_text(text: str) -> dict[str, Any]:
+    sample_sizes = sorted(
+        {
+            m.group(1) or m.group(2)
+            for m in re.finditer(r"(?:n|N)\s*=\s*(\d+)|(\d+)\s*(?:例|名|patients|cases|samples|subjects)", text)
+            if (m.group(1) or m.group(2))
+        }
+    )
+    labeled: dict[str, list[str]] = {}
+    for m in LABELED_METRIC_RE.finditer(text):
+        lbl = _norm_metric_label(m.group(1))
+        val = m.group(2) + (m.group(3) or "")
+        labeled.setdefault(lbl, [])
+        if val not in labeled[lbl]:
+            labeled[lbl].append(val)
+    for m in TABLE_METRIC_ROW_RE.finditer(text):
+        c1, c2 = m.group(1).strip(), m.group(2).strip()
+        if c1.startswith("---") or c2.startswith("---"):
+            continue
+        num_m = re.search(r"(-?\d+(?:\.\d+)?)\s*(%?)", c2)
+        if num_m and re.search(r"[A-Za-z\u4e00-\u9fff]", c1):
+            lbl = _norm_metric_label(re.sub(r"[^A-Za-z0-9\s_-]+", "", c1))
+            if lbl:
+                val = num_m.group(1) + (num_m.group(2) or "")
+                labeled.setdefault(lbl, [])
+                if val not in labeled[lbl]:
+                    labeled[lbl].append(val)
+    return {"sample_sizes": sample_sizes, "labeled_metrics": labeled}
+
+
+def _audit_cross_section_consistency(materials: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    sec_texts: dict[str, list[str]] = {}
+    for m in materials:
+        cur_sec = "general"
+        for b in m.get("blocks", []):
+            sec = _detect_block_section(b["text"], cur_sec, m["material_id"])
+            cur_sec = sec if sec != "table" else cur_sec
+            sec_texts.setdefault(sec, []).append(b["text"])
+            if sec != "table" and ("|" in b["text"] and "\n|" in b["text"]):
+                sec_texts.setdefault("table", []).append(b["text"])
+
+    sec_metrics = {sec: _extract_metrics_from_text("\n".join(txts)) for sec, txts in sec_texts.items()}
+    inconsistencies: list[dict[str, Any]] = []
+
+    # 1. Sample size parity across key IMRaD sections
+    anchor_sizes: set[str] = set()
+    for s in ("methods", "results", "table"):
+        anchor_sizes.update(sec_metrics.get(s, {}).get("sample_sizes", []))
+    if anchor_sizes:
+        for s in ("abstract", "conclusion"):
+            for nval in sec_metrics.get(s, {}).get("sample_sizes", []):
+                if nval not in anchor_sizes:
+                    inconsistencies.append(
+                        {
+                            "type": "cross_section_sample_size_mismatch",
+                            "section": s,
+                            "value": nval,
+                            "expected_any_of": sorted(anchor_sizes),
+                            "detail": f"Section '{s}' states n={nval} while methods/results/table report {sorted(anchor_sizes)}.",
+                        }
+                    )
+
+    # 2. Labeled metric parity / silent rounding drift across abstract, results, conclusion, table
+    target_secs = [s for s in ("abstract", "results", "conclusion", "table") if s in sec_metrics]
+    all_labels: set[str] = set()
+    for s in target_secs:
+        all_labels.update(sec_metrics[s]["labeled_metrics"].keys())
+    for lbl in sorted(all_labels):
+        observed: dict[str, list[str]] = {}
+        flat_vals: set[str] = set()
+        for s in target_secs:
+            vals = sec_metrics[s]["labeled_metrics"].get(lbl, [])
+            if vals:
+                observed[s] = vals
+                for v in vals:
+                    flat_vals.add(v.rstrip("%"))
+        if len(observed) >= 2 and len(flat_vals) > 1:
+            # Check if numeric values actually differ (including silent rounding drift like 78 vs 78.1)
+            inconsistencies.append(
+                {
+                    "type": "cross_section_metric_drift",
+                    "metric": lbl,
+                    "sections": observed,
+                    "detail": f"Metric '{lbl}' differs across sections: {observed}",
+                }
+            )
+    return sec_metrics, inconsistencies
+
+
+def _audit_missing_study_elements(corpus_lower: str, bib_entries: list[dict[str, Any]]) -> list[dict[str, str]]:
+    checks = [
+        ("sample_size", r"(?:\bn\s*=\s*\d+|\d+\s*(?:patients|cases|samples|subjects|例|名))"),
+        ("statistical_test", r"(?:\bp\s*[<≤=>]\s*0\.\d+|95%\s*ci|t-test|anova|wilcoxon|chi-square|mann-whitney|logistic|cox)"),
+        ("baseline_comparison", r"(?:\bbaseline\b|\bcontrol\b|\bcomparator\b|\bplacebo\b|\bstandard\s+care\b|\b对照|\b基线)"),
+        ("ethics_approval", r"(?:\bethics\b|\birb\b|\binstitutional\s+review\b|\bdeclaration\s+of\s+helsinki|\b伦理)"),
+        ("data_availability", r"(?:\bdata\s+availability\b|\bgithub\b|\bzenodo\b|\bfigshare\b|\brepository\b|\b数据可得)"),
+    ]
+    out: list[dict[str, str]] = []
+    for elem, pat in checks:
+        present = bool(re.search(pat, corpus_lower, re.IGNORECASE))
+        out.append(
+            {
+                "element": elem,
+                "status": "present" if present else "missing_in_source",
+                "detail": "Detected in input materials." if present else f"'{elem}' not reported in supplied materials; do not fabricate.",
+            }
+        )
+    out.append(
+        {
+            "element": "bibliography",
+            "status": "present" if bib_entries else "missing_in_source",
+            "detail": f"{len(bib_entries)} bibliography entries indexed." if bib_entries else "No structured bibliography entries supplied.",
+        }
+    )
+    return out
+
+
 def index_case(input_dir: Path, allow_recursive: bool = True) -> dict[str, Any]:
     case_data, case_file = load_case_data(input_dir)
     task_md_path = input_dir / "task.md"
@@ -300,7 +455,7 @@ def index_case(input_dir: Path, allow_recursive: bool = True) -> dict[str, Any]:
     sample_sizes_by_file: dict[str, set[str]] = {}
 
     case_embedded_parts: list[str] = []
-    for k in ("task_instruction", "task", "draft", "manuscript", "prompt", "context"):
+    for k in ("draft", "manuscript", "context"):
         v = case_data.get(k)
         if isinstance(v, str) and v.strip():
             case_embedded_parts.append(v.strip())
@@ -365,8 +520,8 @@ def index_case(input_dir: Path, allow_recursive: bool = True) -> dict[str, Any]:
             }
         )
 
-    corpus_text = "\n\n".join(all_text_chunks + [task_md])
-    global_facts = extract_facts_from_text(corpus_text)
+    materials_only_text = "\n\n".join(all_text_chunks)
+    global_facts = extract_facts_from_text(materials_only_text)
 
     conflicts: list[dict[str, Any]] = []
     if len(sample_sizes_by_file) >= 2:
@@ -382,14 +537,31 @@ def index_case(input_dir: Path, allow_recursive: bool = True) -> dict[str, Any]:
                     }
                 )
 
-    corpus_lower = corpus_text.lower()
-    observational_design = any(
-        kw in corpus_lower
-        for kw in ("observational", "cross-sectional", "retrospective", "cohort", "correlation", "观察性", "横断面", "回顾性", "队列", "相关性")
+    materials_only_lower = materials_only_text.lower()
+    observational_design = bool(
+        re.search(
+            r"\b(?:observational|cross-sectional|retrospective|correlational?|cohort\s+study)\b|观察性|横断面|回顾性|队列研究|相关性",
+            materials_only_lower,
+        )
     )
-    present_sections = [sec for sec, kws in SECTION_KEYWORDS.items() if any(kw in corpus_lower for kw in kws)]
+    present_sections = [sec for sec, kws in SECTION_KEYWORDS.items() if any(kw in materials_only_lower for kw in kws)]
     imrad_scaffold = build_imrad_scaffold(materials, all_bib_entries)
+    section_metrics_summary, cross_section_inconsistencies = _audit_cross_section_consistency(materials)
+    missing_study_elements = _audit_missing_study_elements(materials_only_lower, all_bib_entries)
 
+    evidence_candidates: list[dict[str, str]] = []
+    for m in materials:
+        for b in m.get("blocks", [])[:3]:
+            evidence_candidates.append(
+                {
+                    "element_id": f"EV-{len(evidence_candidates) + 1}",
+                    "source_document_id": m["material_id"],
+                    "locator": b["block_id"],
+                    "verbatim_excerpt": b["text"][:200],
+                }
+            )
+
+    has_issue = bool(parse_warnings or conflicts or cross_section_inconsistencies)
     return {
         "indexer_version": INDEXER_VERSION,
         "input_dir": str(input_dir),
@@ -397,7 +569,7 @@ def index_case(input_dir: Path, allow_recursive: bool = True) -> dict[str, Any]:
         "case_id": str(case_data.get("case_id", "")),
         "task_instruction": case_data.get("task_instruction") or case_data.get("task") or task_md[:500],
         "output_contract": case_data.get("output_contract", {}),
-        "status": "success" if not parse_warnings else "partial",
+        "status": "partial" if has_issue else "success",
         "observational_design_detected": observational_design,
         "materials": materials,
         "bib_entries": all_bib_entries,
@@ -405,8 +577,12 @@ def index_case(input_dir: Path, allow_recursive: bool = True) -> dict[str, Any]:
         "locked_spans": locked_spans,
         "sections_signaled_in_materials": present_sections,
         "imrad_scaffold": imrad_scaffold,
+        "section_metrics_summary": section_metrics_summary,
+        "missing_study_elements": missing_study_elements,
+        "evidence_candidates": evidence_candidates,
         "conflicts_and_gaps": {
             "conflicts": conflicts,
+            "cross_section_inconsistencies": cross_section_inconsistencies,
             "parse_warnings": parse_warnings,
         },
         "stats": {
@@ -414,7 +590,8 @@ def index_case(input_dir: Path, allow_recursive: bool = True) -> dict[str, Any]:
             "bib_entry_count": len(all_bib_entries),
             "number_anchor_count": len(global_facts["numbers_and_units"]),
             "doi_count": len(global_facts["dois"]),
-            "conflict_count": len(conflicts),
+            "conflict_count": len(conflicts) + len(cross_section_inconsistencies),
+            "cross_section_inconsistency_count": len(cross_section_inconsistencies),
         },
     }
 

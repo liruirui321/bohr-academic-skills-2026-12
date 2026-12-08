@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-V2 positive, negative, non-deadlocking validator, and Harbor compliance tests
-for challenge-308a6fdc (Writing 01).
-Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_writing01.py
+V2.1 positive, negative, cross-section consistency, non-deadlocking validator,
+and Harbor compliance tests for challenge-308a6fdc (Writing 01).
+Run: PYTHONDONTWRITEBYTECODE=1 pytest -q tests/test_writing01.py
 """
 
 from __future__ import annotations
@@ -45,9 +45,12 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total <= 2 * 1024 * 1024
 
-    slines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    assert 100 <= len(slines) <= 200, f"SKILL.md lines={len(slines)}"
-    m = re.match(r"^---\n(.*?)\n---", "\n".join(slines), re.DOTALL)
+    stxt = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    slines = stxt.splitlines()
+    sbytes = len(stxt.encode("utf-8"))
+    assert 65 <= len(slines) <= 82, f"SKILL.md lines={len(slines)}"
+    assert sbytes <= 5800, f"SKILL.md bytes={sbytes}"
+    m = re.match(r"^---\n(.*?)\n---", stxt, re.DOTALL)
     assert m
     for k in ("name:", "version:", "description:"):
         assert k in m.group(1)
@@ -68,7 +71,7 @@ def test_imrad_fact_check_and_non_deadlocking() -> None:
             json.dumps(
                 {
                     "case_id": "SYN-W01-V2",
-                    "task_instruction": "Draft Methods and Results from lab notes and refs.bib.",
+                    "task_instruction": "Draft IMRaD manuscript from lab notes and refs.bib.",
                     "output_contract": {
                         "case_id": "preserve",
                         "deliverable": "manuscript",
@@ -82,8 +85,8 @@ def test_imrad_fact_check_and_non_deadlocking() -> None:
             encoding="utf-8",
         )
         (in_dir / "materials" / "lab_notes.md").write_text(
-            "Observational cohort study with n = 64 patients, mean age 54.2 years.\n\n"
-            "Recovery rate was 78.1% (P = 0.012) as summarized in Table 1.\n\n"
+            "Observational cohort study with n = 64 patients, mean age 54.2 years, compared against baseline care.\n\n"
+            "Recovery rate was 78.1% (P = 0.012) as summarized in Table 1. Ethics IRB-2025-88 approved; data availability via Zenodo.\n\n"
             "[LOCKED] All assays followed ISO-9001 calibration.",
             encoding="utf-8",
         )
@@ -98,18 +101,25 @@ def test_imrad_fact_check_and_non_deadlocking() -> None:
         assert run_py(INDEXER, ["--input-dir", str(in_dir), "--out", str(idx_path)]).returncode == 0
         idx = json.loads(idx_path.read_text(encoding="utf-8"))
         assert len(idx["imrad_scaffold"]) == 8
+        assert idx["status"] == "success"
+        assert all(e["status"] == "present" for e in idx["missing_study_elements"])
 
         draft_path = work_dir / "draft.md"
         draft_path.write_text(
+            "## Abstract\nIn n = 64 patients, recovery rate was 78.1% (P = 0.012) vs baseline care.\n\n"
             "## Methods\nThis observational cohort enrolled n = 64 patients (mean age 54.2 years). "
             "[LOCKED] All assays followed ISO-9001 calibration.\n\n"
-            "## Results\nThe recovery rate reached 78.1% (P = 0.012; Table 1), consistent with Chen (2023) [doi: 10.1000/syn.2023.01].\n",
+            "## Results\nThe recovery rate reached 78.1% (P = 0.012; Table 1), consistent with Chen (2023) [doi: 10.1000/syn.2023.01].\n\n"
+            "| Metric | Value |\n| --- | --- |\n| Recovery rate | 78.1% |\n\n"
+            "## Conclusion\nIn n = 64 patients, recovery rate remained 78.1% (P = 0.012).\n",
             encoding="utf-8",
         )
 
         rep_path = work_dir / "fact_rep.json"
         assert run_py(CHECKER, ["--index", str(idx_path), "--draft", str(draft_path), "--out", str(rep_path)]).returncode == 0
-        assert json.loads(rep_path.read_text(encoding="utf-8"))["fact_preservation_ok"] is True
+        rep_obj = json.loads(rep_path.read_text(encoding="utf-8"))
+        assert rep_obj["fact_preservation_ok"] is True
+        assert rep_obj["cross_section_consistent"] is True
 
         assert run_py(BUILDER, ["--case-json", str(case_json), "--index", str(idx_path), "--draft", str(draft_path), "--out-dir", str(out_dir)]).returncode == 0
         vp = run_py(VALIDATOR, ["--case-json", str(case_json), "--index", str(idx_path), "--out-dir", str(out_dir)])
@@ -117,6 +127,9 @@ def test_imrad_fact_check_and_non_deadlocking() -> None:
         assert json.loads(vp.stdout)["critical_errors"] == []
 
         valid_res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert valid_res["status"]["code"] == "success"
+        assert valid_res["preserved_facts"]["cross_section_consistent"] is True
+        assert len(valid_res["evidence"]) >= 1
 
         # Advisory warning checks MUST NOT deadlock (exit 0)
         warn_res = json.loads(json.dumps(valid_res))
@@ -138,6 +151,46 @@ def test_imrad_fact_check_and_non_deadlocking() -> None:
         expect_crit("C3_placeholder_todo", lambda d: d["deliverable"].__setitem__("text", d["deliverable"]["text"] + "\nTODO fill"))
 
 
+def test_cross_section_drift_and_missing_elements() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, work_dir, out_dir = tmp / "input", tmp / "work", tmp / "output"
+        in_dir.mkdir()
+        work_dir.mkdir()
+        out_dir.mkdir()
+        (in_dir / "case.json").write_text(json.dumps({"case_id": "SYN-DRIFT"}), encoding="utf-8")
+        (in_dir / "manuscript_notes.md").write_text(
+            "## Abstract\nIn n = 60 patients, accuracy was 88%.\n\n"
+            "## Results\nAcross n = 64 patients, accuracy reached 88.4% (Table 1).\n\n"
+            "| Metric | Value |\n| --- | --- |\n| Accuracy | 88.4% |\n\n"
+            "## Conclusion\nAccuracy was 88.0%.\n",
+            encoding="utf-8",
+        )
+        idx_path = work_dir / "material_index.json"
+        assert run_py(INDEXER, ["--input-dir", str(in_dir), "--out", str(idx_path)]).returncode == 0
+        idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        assert idx["status"] == "partial"
+        incons = idx["conflicts_and_gaps"]["cross_section_inconsistencies"]
+        assert any(i["type"] == "cross_section_sample_size_mismatch" for i in incons)
+        assert any(i["type"] == "cross_section_metric_drift" for i in incons)
+        missing_elems = {e["element"] for e in idx["missing_study_elements"] if e["status"] == "missing_in_source"}
+        assert {"ethics_approval", "baseline_comparison"}.issubset(missing_elems)
+
+        draft_p = work_dir / "draft.md"
+        draft_p.write_text((in_dir / "manuscript_notes.md").read_text(encoding="utf-8"), encoding="utf-8")
+        rep_p = work_dir / "fact_rep.json"
+        assert run_py(CHECKER, ["--index", str(idx_path), "--draft", str(draft_p), "--out", str(rep_p)]).returncode == 0
+        rep = json.loads(rep_p.read_text(encoding="utf-8"))
+        assert rep["cross_section_consistent"] is False
+        assert len(rep["cross_section_mismatches"]) >= 2
+
+        assert run_py(BUILDER, ["--case-json", str(in_dir / "case.json"), "--index", str(idx_path), "--draft", str(draft_p), "--out-dir", str(out_dir)]).returncode == 0
+        vp = run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--index", str(idx_path), "--out-dir", str(out_dir)])
+        assert vp.returncode == 0
+        v_obj = json.loads(vp.stdout)
+        assert len(v_obj["cross_section_mismatches"]) >= 2
+
+
 def test_missing_case_json_discovery() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -150,8 +203,51 @@ def test_missing_case_json_discovery() -> None:
         assert run_py(VALIDATOR, ["--out-dir", str(tmp / "output")], cwd=tmp).returncode == 0
 
 
+def test_csv_only_table_and_task_md_isolation() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, work_dir, out_dir = tmp / "input", tmp / "work", tmp / "output"
+        (in_dir / "materials").mkdir(parents=True)
+        work_dir.mkdir()
+        out_dir.mkdir()
+        (in_dir / "case.json").write_text(json.dumps({"case_id": "SYN-CSV-ISO"}), encoding="utf-8")
+        # task.md mentions observational & ethics, which are NOT in materials!
+        (in_dir / "task.md").write_text(
+            "Check whether ethics approval / IRB or observational cohort design is present; do not invent ethics.",
+            encoding="utf-8",
+        )
+        (in_dir / "materials" / "draft.md").write_text(
+            "## Abstract\nAccuracy was 92%.\n\n"
+            "## Results\nAccuracy was 92.4% (P = 0.002; Table 1).\n\n"
+            "## Conclusion\nAccuracy reached 92.4%.\n",
+            encoding="utf-8",
+        )
+        (in_dir / "materials" / "table1.csv").write_text("Metric,Value,Cohort_n,P_value\nAccuracy,91.8%,200,0.002\n", encoding="utf-8")
+
+        idx_path = work_dir / "material_index.json"
+        assert run_py(INDEXER, ["--input-dir", str(in_dir), "--out", str(idx_path)]).returncode == 0
+        idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        # task.md must NOT leak observational_design or declarations
+        assert idx["observational_design_detected"] is False
+        assert "declarations" not in idx["sections_signaled_in_materials"]
+        # CSV Table 1 (91.8%) must be extracted and caught against 92% / 92.4%
+        assert "table" in idx["section_metrics_summary"]
+        assert idx["section_metrics_summary"]["table"]["labeled_metrics"].get("accuracy") == ["91.8%"]
+        incons = idx["conflicts_and_gaps"]["cross_section_inconsistencies"]
+        assert any(i["type"] == "cross_section_metric_drift" and "table" in i["sections"] for i in incons)
+
+        draft_p = work_dir / "draft.md"
+        draft_p.write_text((in_dir / "materials" / "draft.md").read_text(encoding="utf-8"), encoding="utf-8")
+        assert run_py(BUILDER, ["--case-json", str(in_dir / "case.json"), "--index", str(idx_path), "--draft", str(draft_p), "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert res["status"]["code"] == "partial"
+        assert "ethics_approval" in res["deliverable"]["missing_sections_or_fields"]
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_imrad_fact_check_and_non_deadlocking()
+    test_cross_section_drift_and_missing_elements()
     test_missing_case_json_discovery()
-    print("ALL_WRITING01_V2_TESTS_PASSED")
+    test_csv_only_table_and_task_md_isolation()
+    print("ALL_WRITING01_V21_TESTS_PASSED")

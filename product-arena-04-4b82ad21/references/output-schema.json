@@ -30,6 +30,14 @@
             "output_file": {"type": "string"}
           }
         },
+        "cars_move_coverage": {
+          "type": "object",
+          "properties": {
+            "move_1_territory": {"type": "boolean"},
+            "move_2_niche": {"type": "boolean"},
+            "move_3_occupying": {"type": "boolean"}
+          }
+        },
         "research_background": {
           "type": "object",
           "required": ["problem_statement", "technical_constraints", "why_now"]
@@ -39,6 +47,13 @@
           "items": {
             "type": "object",
             "required": ["group_id", "theme_label", "comparison_dimension", "ref_ids", "tradeoffs_and_limitations"]
+          }
+        },
+        "related_work_comparison_matrix": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["ref_id", "problem_setting", "method_route", "dataset_or_domain", "evaluation_metric", "limitation"]
           }
         },
         "research_gaps": {

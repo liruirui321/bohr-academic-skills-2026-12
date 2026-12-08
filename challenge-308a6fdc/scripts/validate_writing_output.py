@@ -22,6 +22,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from check_fact_preservation import audit_cross_section_consistency  # noqa: E402
+
 VALID_STATUS = {"success", "partial", "unable_to_determine", "cannot_determine", "refused", "failed"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|EXAMPLE-NOT-A-TEST-CASE)\b|\[insert\b|<placeholder>", re.IGNORECASE)
 CONSTRUCTION_PREFIX_RE = re.compile(r"^(?:以下是|为您生成的|修改后正文[:：]|```)", re.IGNORECASE)
@@ -186,6 +191,13 @@ def validate(case_data: dict[str, Any], index_data: dict[str, Any], out_dir: Pat
         if conflicts and status_code == "success" and not res.get("uncertainties"):
             warnings.append("Material conflicts exist in input; status='success' with empty uncertainties is discouraged")
 
+    cs_mismatches: list[dict[str, Any]] = []
+    if text:
+        cs_audit = audit_cross_section_consistency(text)
+        cs_mismatches = cs_audit["cross_section_mismatches"]
+        for mm in cs_mismatches:
+            warnings.append(f"Cross-section numeric inconsistency: {mm['detail']}")
+
     return {
         "valid": len(critical_errors) == 0,
         "case_id": res.get("case_id"),
@@ -193,6 +205,7 @@ def validate(case_data: dict[str, Any], index_data: dict[str, Any], out_dir: Pat
         "critical_errors": critical_errors,
         "errors": critical_errors,
         "warnings": warnings,
+        "cross_section_mismatches": cs_mismatches,
         "contract_summary": {
             "case_id_expected": expected_cid,
             "case_id_actual": res.get("case_id"),

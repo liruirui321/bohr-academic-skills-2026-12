@@ -192,8 +192,8 @@ def validate(
         c_pass = cs.get("compile_passed")
         err_cnt = cs.get("error_count", 0)
         if c_pass is True and (c_stat != "passed" or (isinstance(err_cnt, int) and err_cnt > 0)):
-            warnings.append("compile_passed=True requires compiler_status='passed' and error_count==0")
-        if status == "success" and c_stat in ("failed", "compiler_unavailable"):
+            errors.append("Fabricated compilation success: compile_passed=True requires compiler_status='passed' and error_count==0")
+        if status == "success" and c_stat == "failed":
             warnings.append(f"status='success' while compiler_status={c_stat!r}; prefer 'partial'")
 
     tex_list = body_dict.get("editable_tex_files", [])

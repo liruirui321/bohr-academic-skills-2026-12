@@ -15,6 +15,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from check_fact_preservation import audit_cross_section_consistency  # noqa: E402
+
 HEADING_RE = re.compile(r"^(?:#{1,6}|\\(?:sub)*section\*?\{)([^\n}]+)", re.MULTILINE)
 
 
@@ -79,10 +84,23 @@ def build_result(
     sections_present = extract_sections(draft_text)
     missing_sections = list(meta_data.get("missing_sections_or_fields") or [])
     uncertainties = list(meta_data.get("uncertainties") or [])
-    for c in index_data.get("conflicts_and_gaps", {}).get("conflicts", []):
+    c_gaps = index_data.get("conflicts_and_gaps") or {}
+    for c in c_gaps.get("conflicts", []):
         msg = f"Material conflict ({c.get('type')}): {json.dumps(c.get('details'), ensure_ascii=False)}"
         if msg not in uncertainties:
             uncertainties.append(msg)
+    for cs in c_gaps.get("cross_section_inconsistencies", []):
+        msg = f"Cross-section numeric inconsistency ({cs.get('type')}): {cs.get('detail')}"
+        if msg not in uncertainties:
+            uncertainties.append(msg)
+    for pw in c_gaps.get("parse_warnings", []):
+        if pw not in uncertainties:
+            uncertainties.append(pw)
+
+    missing_study_elems = [
+        e["element"] for e in index_data.get("missing_study_elements", []) if e.get("status") == "missing_in_source"
+    ]
+    cs_audit = audit_cross_section_consistency(draft_text)
 
     evidence_map = list(meta_data.get("evidence_map") or [])
     if not evidence_map:
@@ -98,6 +116,18 @@ def build_result(
                     }
                 )
 
+    evidence_list = list(meta_data.get("evidence") or index_data.get("evidence_candidates") or [])
+    if not evidence_list and evidence_map:
+        evidence_list = [
+            {
+                "element_id": ev.get("claim_id", f"EV-{i}"),
+                "source_document_id": ev.get("material_id", "case.json"),
+                "locator": ev.get("locator", "B01"),
+                "verbatim_excerpt": ev.get("claim_excerpt", ""),
+            }
+            for i, ev in enumerate(evidence_map, 1)
+        ]
+
     change_log = list(meta_data.get("change_log") or [])
     if not change_log:
         change_log.append(
@@ -110,16 +140,33 @@ def build_result(
         )
 
     status_obj = meta_data.get("status")
+    task_instr_low = str(index_data.get("task_instruction") or "").lower()
+    ethics_requested = any(k in task_instr_low for k in ("ethics", "irb", "imrad", "declaration", "伦理"))
     if not isinstance(status_obj, dict):
-        has_conflict = bool(index_data.get("conflicts_and_gaps", {}).get("conflicts"))
+        has_issue = bool(
+            c_gaps.get("conflicts")
+            or c_gaps.get("cross_section_inconsistencies")
+            or c_gaps.get("parse_warnings")
+            or missing_sections
+            or (ethics_requested and "ethics_approval" in missing_study_elems)
+        )
         status_obj = {
-            "code": "partial" if (has_conflict or missing_sections) else "success",
+            "code": "partial" if has_issue else "success",
             "reason": (
-                "Grounded manuscript generated; cross-material conflicts or missing fields marked for human review."
-                if (has_conflict or missing_sections)
+                "Grounded manuscript generated; cross-section/material conflicts or missing fields marked for human review."
+                if has_issue
                 else "Complete manuscript synthesized and grounded against indexed materials."
             ),
         }
+
+    if status_obj.get("code") == "partial":
+        for elem in missing_study_elems:
+            if elem not in missing_sections:
+                missing_sections.append(elem)
+        if missing_study_elems:
+            msg = f"Missing study elements in source materials: {', '.join(missing_study_elems)}"
+            if msg not in uncertainties:
+                uncertainties.append(msg)
 
     result_obj: dict[str, Any] = {
         "case_id": case_id,
@@ -135,8 +182,12 @@ def build_result(
             "citations_verified": preserved_cites,
             "figure_table_labels": preserved_figs,
             "locked_spans_preserved": locked_ok,
+            "cross_section_consistent": cs_audit["cross_section_consistent"],
+            "cross_section_mismatches": cs_audit["cross_section_mismatches"],
+            "missing_study_elements": missing_study_elems,
         },
         "evidence_map": evidence_map,
+        "evidence": evidence_list,
         "change_log": change_log,
         "status": status_obj,
         "uncertainties": uncertainties,

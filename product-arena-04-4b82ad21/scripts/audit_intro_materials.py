@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Deterministic Related-Work Comparison Matrix, Gap-to-Contribution Traceability,
-Citation/Number Preservation, and Cliché/Chronological-List Auditor
+Deterministic CARS 3-move, multi-axis Related-Work Comparison Matrix,
+gap-to-citation traceability, and anti-cliche/laundry-list/superlative auditor
 for product-arena-04-4b82ad21 (Introduction & Related Work Writing).
 
 Zero third-party Python dependencies (Python 3.9+ stdlib).
@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-BIB_KEY_RE = re.compile(r"@(?!string\b|preamble\b|comment\b)[A-Za-z]+\s*\{\s*([^,\s]+)\s*,", re.I)
+BIB_ENTRY_START_RE = re.compile(r"@([A-Za-z]+)\s*\{")
 ANCHOR_RE = re.compile(
     r"\b(?:Fig(?:ure)?\.?\s*\d+[A-Za-z]?|Table\s*\d+[A-Za-z]?|Section\s*\d+(?:\.\d+)*|Eq\.?\s*\(\d+\))\b"
     r"|图\s*\d+[A-Za-z]?|表\s*\d+[A-Za-z]?|第[一二三四五六七八九十\d]+节"
@@ -31,20 +31,38 @@ CLICHE_PATTERNS = [
     re.compile(r"with the rapid development of", re.I),
     re.compile(r"plays an increasingly important role in", re.I),
 ]
-CHRONO_SENTENCE_RE = re.compile(r"(?:^|[.。]\s*)(?:In\s+(?:19|20)\d{2}[,\s]|(?:19|20)\d{2}\s*年)", re.M)
+SUPERLATIVE_PATTERNS = [
+    re.compile(r"\bfirst[-\s]+ever\b", re.I),
+    re.compile(r"\bunprecedented\b", re.I),
+    re.compile(r"\bfirst[-\s]+of[-\s]+its[-\s]+kind\b", re.I),
+    re.compile(r"\bfor the first time in history\b", re.I),
+    re.compile(r"首次提出|前所未有|填补了国内外空白"),
+]
+CHRONO_SENTENCE_RE = re.compile(r"(?:^|[.。;；\n]\s*)(?:In\s+(?:19|20)\d{2}[,\s]|(?:19|20)\d{2}\s*年)", re.M)
+AUTHOR_SEQ_RE = re.compile(
+    r"(?:^|[.。;；\n]\s*)(?:"
+    r"(?:[A-Z][A-Za-z0-9-]+(?:\s+(?:et\s+al\.?|[A-Z][A-Za-z0-9-]*)){0,3})\s*\((?:19|20)\d{2}\)"
+    r"|(?:Author\s+[A-Z]|[A-Z][A-Za-z-]+(?:\s+et\s+al\.?)?)\s+(?:did|proposed|introduced|developed|studied|presented|used|trained|tested)\b"
+    r"|[\u4e00-\u9fff]{2,4}(?:等)?[（(](?:19|20)\d{2}[)）]\s*(?:提出|设计|采用|构建|研究)"
+    r")",
+    re.M,
+)
+CONTRAST_MARKERS_RE = re.compile(r"\b(?:whereas|conversely|in contrast|unlike|however|while|tradeoff|trade-off)\b|相比|然而|不同于|相反|权衡", re.I)
+
 TEX_CITE_RE = re.compile(r"\\(?:cite[pt]?|textcite|parencite|autocite)\*?(?:\[[^\]]*\]){0,2}\{([^}]+)\}")
 MD_CITE_RE = re.compile(r"\[@([A-Za-z0-9_.:-]+)\]")
+BRACKET_CITE_RE = re.compile(r"\[\s*((?:R|Ref|REF|S|B)[A-Za-z0-9_-]*\d+(?:\s*,\s*(?:R|Ref|REF|S|B)[A-Za-z0-9_-]*\d+)*)\s*\]")
 SKIP_DIRS = {"__pycache__", ".git", ".venv", "venv", "node_modules"}
 
-SETTING_RE = re.compile(r"(?:problem setting|setting|task|scenario|regime|问题设定|场景|任务)\s*[:：]\s*([^.;。\n]+)", re.I)
-METHOD_RE = re.compile(r"(?:method|approach|architecture|model|framework|route|方法|模型|路线)\s*[:：]\s*([^.;。\n]+)", re.I)
-DATASET_RE = re.compile(r"(?:dataset|corpus|benchmark|data|数据集|语料)\s*[:：]\s*([^.;。\n]+)", re.I)
-METRIC_RE = re.compile(r"(?:metric|evaluation|score|accuracy|f1|bleu|hits@\d+|rmse|指标|评价)\s*[:：]\s*([^.;。\n]+)", re.I)
+SETTING_RE = re.compile(r"(?:problem[_\s]+setting|setting|task|scenario|regime|application|问题设定|场景|任务|应用)\s*[:：]\s*([^.;。\n]+)", re.I)
+METHOD_RE = re.compile(r"(?:method[_\s]+route|method|approach|architecture|model|framework|route|方法|模型|路线)\s*[:：]\s*([^.;。\n]+)", re.I)
+DATASET_RE = re.compile(r"(?:dataset|corpus|benchmark|domain|data|数据集|语料|领域)\s*[:：]\s*([^.;。\n]+)", re.I)
+METRIC_RE = re.compile(r"(?:evaluation[_\s]+metric|metric|evaluation|score|accuracy|f1|bleu|hits@\d+|rmse|指标|评价)\s*[:：]\s*([^.;。\n]+)", re.I)
 LIMIT_RE = re.compile(r"(?:limitation|weakness|drawback|fails?|degrades?|cannot|restricted to|局限|不足|缺点|受限于)\s*[:：]?\s*([^.;。\n]+)", re.I)
 
 
 def discover_input_dir(explicit: str = "", case_json: str = "") -> tuple[Path, bool]:
-    """Return (input_dir, allow_recursive). Never rglob('.') over an arbitrary cwd."""
+    """Return (input_dir, allow_recursive). Never rglob('.') over arbitrary cwd."""
     if explicit:
         return Path(explicit), True
     if case_json and Path(case_json).exists():
@@ -76,10 +94,10 @@ def parse_bib_entries(text: str, source_file: str) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     pos = 0
     while True:
-        m = BIB_KEY_RE.search(text, pos)
+        m = BIB_ENTRY_START_RE.search(text, pos)
         if not m:
             break
-        key = m.group(1).strip()
+        etype = m.group(1).lower()
         depth = 1
         i = m.end()
         while i < len(text) and depth > 0:
@@ -88,8 +106,17 @@ def parse_bib_entries(text: str, source_file: str) -> list[dict[str, Any]]:
             elif text[i] == "}":
                 depth -= 1
             i += 1
-        body = text[m.end() : i - 1] if depth == 0 else text[m.end() :]
+        full_body = text[m.end() : i - 1] if depth == 0 else text[m.end() :]
         pos = i
+        if etype in ("string", "preamble", "comment"):
+            continue
+        comma_idx = full_body.find(",")
+        if comma_idx == -1:
+            continue
+        key = full_body[:comma_idx].strip()
+        if not key or any(ch.isspace() for ch in key):
+            continue
+        body = full_body[comma_idx + 1 :]
         fields: dict[str, str] = {}
         for fm in re.finditer(r"([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(\{(?:[^{}]|\{[^{}]*\})*\}|\"[^\"]*\"|[^,\n]+)", body):
             fk = fm.group(1).lower()
@@ -106,6 +133,7 @@ def parse_bib_entries(text: str, source_file: str) -> list[dict[str, Any]]:
             "doi": fields.get("doi", ""),
             "abstract": fields.get("abstract", ""),
             "note": fields.get("note", ""),
+            "limitation": fields.get("limitation", ""),
             "source_file": source_file,
         })
     return entries
@@ -137,16 +165,36 @@ def extract_dimension(ref: dict[str, Any], key_aliases: tuple[str, ...], regex: 
 
 
 def infer_route_cluster(ref: dict[str, Any], matrix_row: dict[str, Any]) -> str:
-    blob = f"{ref.get('title', '')} {matrix_row.get('method_route', '')} {ref.get('abstract', '')}".lower()
-    if any(k in blob for k in ("gnn", "graph", "neural", "transformer", "attention", "deep", "embedding", "llm")):
-        return "Neural / Representation Learning"
-    if any(k in blob for k in ("lexical", "string", "rule", "heuristic", "symbolic", "bm25", "tf-idf")):
-        return "Lexical / Rule-Based"
-    if any(k in blob for k in ("bayesian", "probabilistic", "statistical", "regression", "mcmc", "svm")):
-        return "Statistical / Probabilistic"
-    if any(k in blob for k in ("hybrid", "ensemble", "retrieval", "rag")):
-        return "Hybrid / Retrieval-Augmented"
+    explicit_theme = str(ref.get("theme") or ref.get("axis") or ref.get("category") or "").strip()
+    if explicit_theme:
+        return explicit_theme
+    blob = f"{ref.get('title', '')} {matrix_row.get('method_route', '')} {ref.get('abstract', '')} {ref.get('key_finding', '')}".lower()
+    if any(k in blob for k in ("lexical", "string", "rule", "heuristic", "symbolic", "bm25", "tf-idf", "edit distance")):
+        return "Lexical / Rule-Based Axis"
+    if any(k in blob for k in ("hybrid", "ensemble", "retrieval", "rag", "dual-stream")):
+        return "Hybrid / Retrieval-Augmented Axis"
+    if any(k in blob for k in ("gnn", "graph", "neural", "transformer", "attention", "deep", "embedding", "llm", "diffusion")):
+        return "Neural / Representation Learning Axis"
+    if any(k in blob for k in ("bayesian", "probabilistic", "statistical", "regression", "mcmc", "svm", "linear")):
+        return "Statistical / Probabilistic Axis"
+    if any(k in blob for k in ("mechanistic", "physics", "pde", "kinetic", "thermodynamic", "simulation")):
+        return "Mechanistic / Physics-Based Axis"
+    mr = matrix_row.get("method_route", "")
+    if mr and mr != "not_reported_in_source":
+        return mr[:48]
     return "General Domain Route"
+
+
+def detect_laundry_list(txt: str, rel: str) -> list[dict[str, Any]]:
+    hits: list[dict[str, Any]] = []
+    chrono = CHRONO_SENTENCE_RE.findall(txt)
+    if len(chrono) >= 2:
+        hits.append({"source_file": rel, "pattern_type": "chronological_year_openers", "count": len(chrono)})
+    auth_seq = AUTHOR_SEQ_RE.findall(txt)
+    has_contrast = bool(CONTRAST_MARKERS_RE.search(txt))
+    if len(auth_seq) >= 3 or (len(auth_seq) >= 2 and not has_contrast):
+        hits.append({"source_file": rel, "pattern_type": "sequential_author_summary", "count": len(auth_seq)})
+    return hits
 
 
 def audit_materials(input_dir: Path, case_json_path: Path | None = None, allow_recursive: bool = True) -> dict[str, Any]:
@@ -178,11 +226,14 @@ def audit_materials(input_dir: Path, case_json_path: Path | None = None, allow_r
 
     anchors: list[dict[str, str]] = []
     cliches_in_draft: list[dict[str, Any]] = []
-    chrono_hits: list[dict[str, Any]] = []
+    laundry_risks: list[dict[str, Any]] = []
+    superlative_risks: list[dict[str, Any]] = []
     draft_cited_keys: list[str] = []
     files_inventoried: list[str] = []
+    unreadable_files: list[str] = []
     corpus_numbers: set[str] = set()
     evidence_candidates: list[dict[str, Any]] = []
+    verified_superlative_corpus = False
 
     walker = input_dir.rglob("*") if allow_recursive else input_dir.iterdir()
     for p in sorted(walker):
@@ -195,8 +246,10 @@ def audit_materials(input_dir: Path, case_json_path: Path | None = None, allow_r
             refs.extend(parse_bib_entries(p.read_text(encoding="utf-8", errors="replace"), rel))
         elif ext in (".md", ".tex", ".txt", ".json", ".pdf", ".csv", ".tsv") and rel != "case.json":
             txt = read_text_file(p)
-            if not txt:
+            if not txt.strip():
+                unreadable_files.append(rel)
                 continue
+            is_draft = any(tok in rel.lower() for tok in ("draft", "intro", "related"))
             for nm in NUM_UNIT_RE.findall(txt):
                 if nm.strip():
                     corpus_numbers.add(nm.strip())
@@ -207,6 +260,13 @@ def audit_materials(input_dir: Path, case_json_path: Path | None = None, allow_r
                     cm = cp.search(line)
                     if cm:
                         cliches_in_draft.append({"source_file": rel, "locator": f"L{lineno}", "matched": cm.group(0)})
+                for sp in SUPERLATIVE_PATTERNS:
+                    sm = sp.search(line)
+                    if sm:
+                        if is_draft:
+                            superlative_risks.append({"source_file": rel, "locator": f"L{lineno}", "matched": sm.group(0)})
+                        elif "verified" in line.lower() or "exhaustive" in line.lower():
+                            verified_superlative_corpus = True
                 for tm in TEX_CITE_RE.finditer(line):
                     for k in [x.strip() for x in tm.group(1).split(",") if x.strip()]:
                         if k not in draft_cited_keys:
@@ -215,13 +275,27 @@ def audit_materials(input_dir: Path, case_json_path: Path | None = None, allow_r
                     k = mm.group(1).strip()
                     if k not in draft_cited_keys:
                         draft_cited_keys.append(k)
-                if line.strip() and len(line.strip()) >= 20 and len(evidence_candidates) < 12:
+                for bm in BRACKET_CITE_RE.finditer(line):
+                    for k in [x.strip() for x in bm.group(1).split(",") if x.strip()]:
+                        if k not in draft_cited_keys:
+                            draft_cited_keys.append(k)
+                if line.strip() and len(line.strip()) >= 20 and len(evidence_candidates) < 12 and rel != "task.md":
                     evidence_candidates.append({"source_document_id": rel, "locator": f"L{lineno}", "verbatim_excerpt": line.strip()[:240]})
-            chrono_matches = CHRONO_SENTENCE_RE.findall(txt)
-            if len(chrono_matches) >= 3:
-                chrono_hits.append({"source_file": rel, "year_opener_count": len(chrono_matches)})
+            if is_draft:
+                laundry_risks.extend(detect_laundry_list(txt, rel))
 
-    # Also scan case.json text fields for anchors & numbers
+    # Deduplicate refs by ref_id while preserving order (merge richer fields)
+    dedup_refs: dict[str, dict[str, Any]] = {}
+    for r in refs:
+        rid = r["ref_id"]
+        if rid not in dedup_refs:
+            dedup_refs[rid] = r
+        else:
+            for k, v in r.items():
+                if v and not dedup_refs[rid].get(k):
+                    dedup_refs[rid][k] = v
+    refs = list(dedup_refs.values())
+
     case_str = json.dumps(case_data, ensure_ascii=False)
     for am in ANCHOR_RE.finditer(case_str):
         anchors.append({"anchor": am.group(0), "source_file": "case.json", "locator": "case_payload", "context": am.group(0)})
@@ -229,7 +303,7 @@ def audit_materials(input_dir: Path, case_json_path: Path | None = None, allow_r
         if nm.strip():
             corpus_numbers.add(nm.strip())
 
-    # Build Related-Work Comparison Matrix (5 required dimensions)
+    # Build 5-axis Related-Work Comparison Matrix & thematic clusters
     comparison_matrix: list[dict[str, Any]] = []
     clusters: dict[str, list[str]] = {}
     gap_traceability: list[dict[str, Any]] = []
@@ -238,10 +312,10 @@ def audit_materials(input_dir: Path, case_json_path: Path | None = None, allow_r
         row = {
             "ref_id": r["ref_id"],
             "year": r.get("year", ""),
-            "problem_setting": extract_dimension(r, ("problem_setting", "setting", "task"), SETTING_RE),
+            "problem_setting": extract_dimension(r, ("problem_setting", "setting", "task", "application"), SETTING_RE),
             "method_route": extract_dimension(r, ("method_route", "method", "approach"), METHOD_RE, fallback=r.get("title", "") or "not_reported_in_source"),
-            "dataset": extract_dimension(r, ("dataset", "datasets", "corpus", "benchmark"), DATASET_RE),
-            "metric": extract_dimension(r, ("metric", "metrics", "evaluation"), METRIC_RE),
+            "dataset_or_domain": extract_dimension(r, ("dataset_or_domain", "dataset", "datasets", "corpus", "benchmark", "domain"), DATASET_RE),
+            "evaluation_metric": extract_dimension(r, ("evaluation_metric", "metric", "metrics", "evaluation"), METRIC_RE),
             "limitation": extract_dimension(r, ("limitation", "limitations", "weakness"), LIMIT_RE),
             "key_finding": str(r.get("key_finding") or r.get("summary") or "not_reported_in_source"),
         }
@@ -255,162 +329,63 @@ def audit_materials(input_dir: Path, case_json_path: Path | None = None, allow_r
                 "candidate_gap_id": f"GAP-{len(gap_traceability)+1}",
                 "supporting_ref_ids": [r["ref_id"]],
                 "basis_type": "shared_limitation",
-                "limitation_from_source": row["limitation"],
+                "verbatim_limitation": row["limitation"],
                 "candidate_anchors": [a["anchor"] for a in anchors[:4]],
             })
 
     supplied_ids = {r["ref_id"] for r in refs}
     dangling_in_input_draft = [k for k in draft_cited_keys if k not in supplied_ids]
 
+    cars_scaffold = {
+        "move_1_territory": {
+            "problem_cues": [g["verbatim_limitation"] for g in gap_traceability[:3]] or ["See task.md / notes for problem bottleneck."],
+            "cliche_count_in_draft": len(cliches_in_draft),
+        },
+        "move_2_niche": {
+            "traced_gaps": gap_traceability,
+            "uncited_supplied_refs": [r["ref_id"] for r in refs if r["ref_id"] not in draft_cited_keys] if draft_cited_keys else [],
+        },
+        "move_3_occupying": {
+            "verified_anchors": [a["anchor"] for a in anchors],
+            "anchor_count": len(anchors),
+            "unverified_superlatives_flagged": len(superlative_risks),
+        },
+    }
+
+    library_empty = len(refs) == 0
+    status = "partial" if (library_empty or unreadable_files) else "success"
+
     return {
         "case_id": case_data.get("case_id", ""),
+        "status": status,
         "output_contract": case_data.get("output_contract", {}),
         "input_dir_resolved": str(input_dir),
         "files_inventoried": files_inventoried,
+        "unreadable_files": unreadable_files,
         "supplied_references": refs,
         "supplied_ref_count": len(refs),
+        "cars_scaffold": cars_scaffold,
         "related_work_comparison_matrix": comparison_matrix,
-        "thematic_route_clusters": [{"theme_label": k, "ref_ids": v} for k, v in clusters.items()],
+        "thematic_route_clusters": [{"theme_label": k, "axis": "method_route", "ref_ids": v} for k, v in clusters.items()],
         "gap_to_contribution_traceability": gap_traceability,
         "method_and_result_anchors": anchors,
         "corpus_numbers": sorted(corpus_numbers)[:120],
         "cliches_detected_in_input_draft": cliches_in_draft,
-        "chronological_listing_risk": chrono_hits,
+        "laundry_list_risk_in_draft": laundry_risks,
+        "unsupported_superlatives_in_draft": superlative_risks,
+        "verified_superlative_corpus": verified_superlative_corpus,
         "draft_cited_keys": draft_cited_keys,
         "dangling_keys_in_input_draft": dangling_in_input_draft,
         "evidence_candidates": evidence_candidates,
-        "library_empty": len(refs) == 0,
+        "library_empty": library_empty,
     }
-
-
-def emit_skeleton(audit: dict[str, Any], out_dir: Path, emit_result: bool = False, draft_json_path: Path | None = None) -> Path:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    groups = []
-    for idx, cl in enumerate(audit.get("thematic_route_clusters", []), start=1):
-        rows = [r for r in audit["related_work_comparison_matrix"] if r["ref_id"] in cl["ref_ids"]]
-        lims = "; ".join(f"{r['ref_id']}: {r['limitation']}" for r in rows if r["limitation"] != "not_reported_in_source") or "See source limitations."
-        groups.append({
-            "group_id": f"G{idx}",
-            "theme_label": cl["theme_label"],
-            "comparison_dimension": "problem_setting, method_route, dataset, metric, limitation",
-            "ref_ids": cl["ref_ids"],
-            "comparison_rows": rows,
-            "tradeoffs_and_limitations": lims,
-        })
-
-    gaps = []
-    anchors = audit.get("method_and_result_anchors", [])
-    anchor_str = anchors[0]["anchor"] if anchors else "unverified_anchor"
-    for gp in audit.get("gap_to_contribution_traceability", []):
-        gaps.append({
-            "gap_id": gp["candidate_gap_id"],
-            "basis_type": gp["basis_type"],
-            "supporting_ref_ids": gp["supporting_ref_ids"],
-            "gap_statement": gp["limitation_from_source"],
-            "how_this_work_addresses": f"Addressed by proposed method ({anchor_str}).",
-        })
-
-    contribs = []
-    for idx, anc in enumerate(anchors[:5], start=1):
-        contribs.append({
-            "contrib_id": f"C{idx}",
-            "claim": anc.get("context") or f"Contribution verified in {anc['anchor']}.",
-            "method_or_result_anchor": anc["anchor"],
-            "anchor_verified_in_source": True,
-        })
-
-    # Build concise cliché-free default background & thematic related work from matrix
-    refs = audit.get("supplied_references", [])
-    rw_clauses = []
-    for g in groups:
-        rids = ", ".join(g["ref_ids"])
-        rw_clauses.append(f"{g['theme_label']} approaches ({rids}) differ on assumptions and benchmarks ({g['tradeoffs_and_limitations']}).")
-    default_intro = (
-        f"Current research faces concrete technical bottlenecks ({gaps[0]['gap_statement'] if gaps else 'unaddressed regime boundaries'}). "
-        + (f"Grounded in {anchor_str}, this work addresses these constraints directly." if anchors else "This work targets these constraints systematically.")
-    )
-    default_rw = " ".join(rw_clauses) if rw_clauses else "No supplied references in input library; see uncertainties."
-
-    draft_data: dict[str, Any] = {}
-    if draft_json_path and draft_json_path.exists():
-        try:
-            draft_data = json.loads(draft_json_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            draft_data = {}
-
-    intro_text = str(draft_data.get("introduction_text") or default_intro)
-    rw_text = str(draft_data.get("related_work_text") or default_rw)
-    bg = draft_data.get("research_background") or {
-        "problem_statement": gaps[0]["gap_statement"] if gaps else "Concrete domain bottleneck.",
-        "technical_constraints": "; ".join(g["tradeoffs_and_limitations"] for g in groups[:2]) or "See source limitations.",
-        "why_now": f"Verified capability improvements in {anchor_str} resolve prior trade-offs." if anchors else "New evidence enables direct synthesis.",
-    }
-    ev_list = [{"element_id": f"EV-{i}", **c} for i, c in enumerate(audit.get("evidence_candidates", [])[:5], start=1)]
-    uncertainties = list(draft_data.get("uncertainties") or [])
-    if audit.get("library_empty"):
-        uncertainties.append({"issue_type": "empty_library", "description": "Supplied literature library is empty; no references invented."})
-
-    result_payload = {
-        "draft_sections": {
-            "introduction_text": intro_text,
-            "related_work_text": rw_text,
-        },
-        "research_background": bg,
-        "related_work_groups": draft_data.get("related_work_groups") or groups,
-        "related_work_comparison_matrix": audit.get("related_work_comparison_matrix", []),
-        "research_gaps": draft_data.get("research_gaps") or gaps,
-        "contributions": draft_data.get("contributions") or contribs,
-        "citation_coverage_audit": {
-            "cited_ref_ids": [r["ref_id"] for r in refs],
-            "unverified_or_hallucinated_refs": [],
-        },
-    }
-
-    skeleton = {
-        "case_id": audit.get("case_id", ""),
-        "status": "partial" if audit.get("library_empty") else "success",
-        "status_reason": (
-            f"Built cliché-free Introduction, {len(groups)} thematic Related-Work groups, {len(gaps)} traced gaps, and {len(contribs)} verified contributions."
-        ),
-        "result": result_payload,
-        "evidence": ev_list,
-        "uncertainties": uncertainties,
-    }
-
-    contract = audit.get("output_contract", {})
-    if isinstance(contract, dict):
-        if "deliverable" in contract:
-            skeleton["deliverable"] = {"introduction_text": intro_text, "related_work_text": rw_text}
-        if "preserved_facts" in contract:
-            skeleton["preserved_facts"] = {"supplied_ref_ids": [r["ref_id"] for r in refs], "anchors": [a["anchor"] for a in anchors[:10]]}
-        if "evidence_map" in contract:
-            skeleton["evidence_map"] = ev_list
-        if "change_log" in contract:
-            skeleton["change_log"] = [{"action": "thematic_synthesis", "detail": skeleton["status_reason"]}]
-        for k, spec in contract.items():
-            if k not in skeleton and not (isinstance(spec, dict) and spec.get("type") == "path"):
-                skeleton[k] = result_payload
-
-    target_name = "result.json" if emit_result else "intro_skeleton.json"
-    sk_path = out_dir / target_name
-    sk_path.write_text(json.dumps(skeleton, ensure_ascii=False, indent=2), encoding="utf-8")
-    if emit_result:
-        (out_dir / "intro_and_related_work.md").write_text(
-            f"# Introduction\n\n{intro_text}\n\n# Related Work\n\n{rw_text}\n",
-            encoding="utf-8",
-        )
-    return sk_path
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Audit Introduction & Related Work materials and build comparison matrix.")
+    parser = argparse.ArgumentParser(description="Audit Introduction & Related Work materials and build CARS + multi-axis matrix.")
     parser.add_argument("--input-dir", default="", help="Input directory (auto-discovers /input, /app/input, input, .)")
     parser.add_argument("--case-json", default="", help="Optional explicit case.json path")
     parser.add_argument("--out", required=True, help="Output audit JSON path")
-    parser.add_argument("--skeleton-out", default="", help="Optional directory to write intro_skeleton.json")
-    parser.add_argument("--emit-result", action="store_true", help="Emit contract-compliant result.json into --out-dir")
-    parser.add_argument("--out-dir", default="", help="Output directory for --emit-result (default /app/output or ./output)")
-    parser.add_argument("--draft", default="", help="Optional JSON draft overriding prose/groups/gaps/contributions")
     args = parser.parse_args()
 
     in_dir, allow_rec = discover_input_dir(args.input_dir, args.case_json)
@@ -418,24 +393,16 @@ def main() -> int:
         raise SystemExit(f"Input dir not found: {in_dir}")
     case_path = discover_case_json(args.case_json, in_dir)
     rep = audit_materials(in_dir, case_json_path=case_path, allow_recursive=allow_rec)
-
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
-    draft_p = Path(args.draft) if args.draft else None
-    if args.skeleton_out:
-        emit_skeleton(rep, Path(args.skeleton_out), emit_result=False, draft_json_path=draft_p)
-    if args.emit_result:
-        out_dir = Path(args.out_dir) if args.out_dir else (Path("/app/output") if Path("/app").exists() else Path("output"))
-        emit_skeleton(rep, out_dir, emit_result=True, draft_json_path=draft_p)
-
     print(json.dumps({
         "case_id": rep["case_id"],
+        "status": rep["status"],
         "refs": rep["supplied_ref_count"],
-        "matrix_rows": len(rep["related_work_comparison_matrix"]),
         "clusters": len(rep["thematic_route_clusters"]),
         "anchors": len(rep["method_and_result_anchors"]),
-    }, ensure_ascii=False))
+    }))
     return 0
 
 

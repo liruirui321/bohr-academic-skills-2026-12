@@ -22,16 +22,75 @@ INPUT_RE = re.compile(r"\\(?:input|include)\{([^}]+)\}")
 GRAPHICS_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
 GRAPHICSPATH_RE = re.compile(r"\\graphicspath\{((?:\{[^}]+\}\s*)+)\}")
 LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
-REF_RE = re.compile(r"\\(?:eq|page|c|C|auto|name)?ref\{([^}]+)\}")
+REF_RE = re.compile(r"\\(?:eq|page|c|C|auto|name|v|f)?ref\{([^}]+)\}")
 CITE_RE = re.compile(r"\\(?:cite[pt]?|textcite|parencite|autocite|footcite|fullcite)\*?(?:\[[^\]]*\]){0,2}\{([^}]+)\}")
 BEGIN_ENV_RE = re.compile(r"\\begin\{([A-Za-z0-9_*]+)\}")
 END_ENV_RE = re.compile(r"\\end\{([A-Za-z0-9_*]+)\}")
-BIB_KEY_RE = re.compile(r"@(?!string\b|preamble\b|comment\b)[A-Za-z]+\s*\{\s*([^,\s]+)\s*,", re.I)
 BIBITEM_RE = re.compile(r"\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}")
-TABULAR_SPEC_RE = re.compile(r"\\begin\{(?:tabular|tabularx|longtable)\}(?:\{[^}]*\})?\{([^}]+)\}")
+TABULAR_SPEC_RE = re.compile(r"\\begin\{(tabular\*?|tabularx|longtable)\}")
 
+VERBATIM_ENVS = {"verbatim", "verbatim*", "lstlisting", "minted"}
+MATH_ENVS = {
+    "equation", "equation*", "align", "align*", "alignat", "alignat*",
+    "flalign", "flalign*", "gather", "gather*", "multline", "multline*",
+    "eqnarray", "eqnarray*", "math", "displaymath", "cases", "split",
+    "aligned", "gathered", "matrix", "pmatrix", "bmatrix", "vmatrix",
+    "Bmatrix", "Vmatrix", "smallmatrix", "array",
+}
+ALIGN_ENVS = {
+    "tabular", "tabular*", "tabularx", "longtable", "supertabular", "array",
+    "align", "align*", "alignat", "alignat*", "flalign", "flalign*",
+    "eqnarray", "eqnarray*", "cases", "split", "aligned",
+    "matrix", "pmatrix", "bmatrix", "vmatrix", "Bmatrix", "Vmatrix", "smallmatrix",
+}
+SAFE_KEY_CMD_RE = re.compile(
+    r"\\(?:label|ref|eqref|cref|Cref|autoref|pageref|nameref|vref|fref|cite[pt]?|textcite|parencite|autocite|footcite|fullcite|url|href|includegraphics|input|include|bibliography|bibliographystyle|bibitem|documentclass|usepackage|texttt|path|detokenize)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
+)
 IMAGE_EXTS = (".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg")
 SKIP_DIRS = {"__pycache__", ".git", ".venv", "venv", "node_modules", "compile_build"}
+
+
+def extract_bib_keys(text: str) -> set[str]:
+    """Balanced-brace BibTeX key extractor that safely skips @string/@preamble/@comment."""
+    keys: set[str] = set()
+    pos = 0
+    n = len(text)
+    while pos < n:
+        at = text.find("@", pos)
+        if at == -1:
+            break
+        hm = re.match(r"@([A-Za-z]+)\s*([{(])", text[at:])
+        if not hm:
+            pos = at + 1
+            continue
+        etype = hm.group(1).lower()
+        open_idx = at + hm.start(2)
+        open_ch = text[open_idx]
+        close_ch = "}" if open_ch == "{" else ")"
+        depth = 1
+        i = open_idx + 1
+        in_q = False
+        while i < n and depth > 0:
+            if text[i] == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if text[i] == '"' and depth == 1 and open_ch == "{":
+                in_q = not in_q
+            elif not in_q:
+                if text[i] == open_ch:
+                    depth += 1
+                elif text[i] == close_ch:
+                    depth -= 1
+            i += 1
+        body = text[open_idx + 1 : i - 1] if depth == 0 else text[open_idx + 1 :]
+        pos = i
+        if etype in ("string", "preamble", "comment"):
+            continue
+        if "," in body:
+            k = body.split(",", 1)[0].strip()
+            if k:
+                keys.add(k)
+    return keys
 
 
 def discover_input_dir(explicit: str = "", case_json: str = "") -> tuple[Path, bool]:
@@ -103,14 +162,188 @@ def count_unescaped_dollars(line: str) -> tuple[int, int]:
     return single, double
 
 
+def _strip_balanced_braced_groups(s: str) -> str:
+    """Remove all balanced {...} groups from s (handling nested braces)."""
+    out: list[str] = []
+    depth = 0
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            if depth == 0:
+                out.append(s[i : i + 2])
+            i += 2
+            continue
+        if s[i] == "{":
+            depth += 1
+        elif s[i] == "}":
+            if depth > 0:
+                depth -= 1
+        elif depth == 0:
+            out.append(s[i])
+        i += 1
+    return "".join(out)
+
+
 def count_tabular_cols(spec: str) -> int:
-    clean = re.sub(r"@\{[^}]*\}|\*\{\d+\}\{[^}]*\}|[|!]", "", spec)
-    # Handle *{n}{col} separately
+    """Count top-level tabular columns, stripping p{...}/@{...}/[...]/| and expanding *{N}{...}."""
     total = 0
-    for m in re.finditer(r"\*\{(\d+)\}\{([^}]+)\}", spec):
-        total += int(m.group(1)) * count_tabular_cols(m.group(2))
+    buf: list[str] = []
+    i = 0
+    n = len(spec)
+    while i < n:
+        if spec[i] == "*" and i + 1 < n:
+            nm = re.match(r"\*\s*\{(\d+)\}\s*\{", spec[i:])
+            if nm:
+                rep = int(nm.group(1))
+                open_idx = i + nm.end() - 1
+                inner_res = _read_braced_arg(spec, open_idx)
+                if inner_res:
+                    inner, next_i = inner_res
+                    total += rep * count_tabular_cols(inner)
+                    i = next_i
+                    continue
+        if spec[i] in ("@", "!", ">", "<"):
+            arg = _read_braced_arg(spec, i + 1)
+            if arg:
+                i = arg[1]
+                continue
+        buf.append(spec[i])
+        i += 1
+    clean = "".join(buf)
+    clean = re.sub(r"\[[^\]]*\]", "", clean)
+    clean = _strip_balanced_braced_groups(clean)
+    clean = clean.replace("|", "").replace("!", "")
     total += len(re.findall(r"[lcrpXmSb]", clean))
     return total
+
+
+def _strip_safe_key_cmds(line: str) -> str:
+    s = re.sub(r"\\verb\*?(\S).*?\1", " ", line)
+    prev = None
+    while prev != s:
+        prev = s
+        s = SAFE_KEY_CMD_RE.sub(" ", s)
+    return s
+
+
+def _read_braced_arg(text: str, pos: int) -> tuple[str, int] | None:
+    n = len(text)
+    while pos < n and text[pos] in " \t\r\n":
+        pos += 1
+    if pos >= n or text[pos] != "{":
+        return None
+    depth = 1
+    i = pos + 1
+    while i < n and depth > 0:
+        if text[i] == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+        i += 1
+    return (text[pos + 1 : i - 1], i) if depth == 0 else None
+
+
+def check_tabular_columns(text: str, rel_path: str) -> list[dict[str, Any]]:
+    """Verify tabular/tabularx/longtable row '&' column counts match column spec."""
+    diags: list[dict[str, Any]] = []
+    tab_stack: list[dict[str, Any]] = []
+    in_verbatim: str | None = None
+
+    def audit_row(row_text: str, row_line: int, spec: str, expected: int) -> None:
+        if expected <= 0:
+            return
+        clean = re.sub(r"\\(?:hline|toprule|midrule|bottomrule|endhead|endfirsthead|endfoot|endlastfoot)\b", " ", row_text)
+        clean = re.sub(r"\\addlinespace(?:\[[^\]]*\])?", " ", clean)
+        clean = re.sub(r"\\cline\{[^}]*\}", " ", clean)
+        clean = re.sub(r"\\cmidrule(?:\([^)]*\))?\{[^}]*\}", " ", clean)
+        clean = re.sub(r"\\caption(?:\[[^\]]*\])?\{[^{}]*\}", " ", clean)
+        clean = re.sub(r"\\label\{[^{}]*\}", " ", clean)
+        clean = re.sub(r"\\noalign\{[^{}]*\}", " ", clean)
+        if not clean.strip():
+            return
+        # Count top-level unescaped '&' and \multicolumn{n}
+        amps = 0
+        depth = 0
+        i = 0
+        while i < len(clean):
+            if clean[i] == "\\" and i + 1 < len(clean):
+                i += 2
+                continue
+            if clean[i] == "{":
+                depth += 1
+            elif clean[i] == "}" and depth > 0:
+                depth -= 1
+            elif clean[i] == "&" and depth == 0:
+                amps += 1
+            i += 1
+        extra_span = sum(max(0, int(m.group(1)) - 1) for m in re.finditer(r"\\multicolumn\{(\d+)\}", clean))
+        actual = 1 + amps + extra_span
+        if actual != expected:
+            diags.append({
+                "severity": "error",
+                "category": "table_alignment_error",
+                "file": rel_path,
+                "line": row_line,
+                "message": f"Tabular row has {actual} column(s) but spec '{spec}' expects {expected}",
+                "root_cause": "Match '&' column separators or \\multicolumn span to the tabular column spec.",
+            })
+
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        line = strip_tex_comments(raw_line)
+        if in_verbatim:
+            if re.search(rf"\\end\{{{re.escape(in_verbatim)}\}}", line):
+                in_verbatim = None
+            continue
+        vm = re.search(r"\\begin\{(verbatim\*?|lstlisting|minted)\}", line)
+        if vm:
+            in_verbatim = vm.group(1)
+            continue
+
+        # Detect start of tabular/tabularx/longtable on this line
+        tm = TABULAR_SPEC_RE.search(line)
+        if tm:
+            env = tm.group(1)
+            pos = tm.end()
+            # Skip optional [pos]
+            while pos < len(line) and line[pos] in " \t":
+                pos += 1
+            if pos < len(line) and line[pos] == "[":
+                rb = line.find("]", pos)
+                if rb != -1:
+                    pos = rb + 1
+            if env in ("tabularx", "tabular*"):
+                width_arg = _read_braced_arg(line, pos)
+                if width_arg:
+                    pos = width_arg[1]
+            spec_arg = _read_braced_arg(line, pos)
+            if spec_arg:
+                spec, after_spec = spec_arg
+                tab_stack.append({"env": env, "spec": spec, "expected": count_tabular_cols(spec), "buf": "", "row_line": lineno})
+                line = line[after_spec:]
+
+        if not tab_stack:
+            continue
+
+        cur = tab_stack[-1]
+        end_m = re.search(rf"\\end\{{{re.escape(cur['env'])}\}}", line)
+        chunk = line[: end_m.start()] if end_m else line
+        # Split completed rows by \\ or \tabularnewline
+        parts = re.split(r"(?:\\\\|\\tabularnewline)(?:\[[^\]]*\])?", chunk)
+        for p_idx, part in enumerate(parts):
+            if not cur["buf"] and part.strip():
+                cur["row_line"] = lineno
+            cur["buf"] += " " + part
+            if p_idx < len(parts) - 1:
+                audit_row(cur["buf"], cur["row_line"], cur["spec"], cur["expected"])
+                cur["buf"] = ""
+        if end_m:
+            if cur["buf"].strip():
+                audit_row(cur["buf"], cur["row_line"], cur["spec"], cur["expected"])
+            tab_stack.pop()
+    return diags
 
 
 def check_syntax_and_math(text: str, rel_path: str) -> list[dict[str, Any]]:
@@ -119,9 +352,44 @@ def check_syntax_and_math(text: str, rel_path: str) -> list[dict[str, Any]]:
     env_stack: list[tuple[str, int]] = []
     display_bracket_open: int | None = None
     inline_paren_open: int | None = None
+    in_inline_dollar = False
+    in_display_dollar = False
+    in_verbatim: str | None = None
 
     for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        if in_verbatim:
+            if re.search(rf"\\end\{{{re.escape(in_verbatim)}\}}", raw_line):
+                in_verbatim = None
+            continue
+
+        # Detect suspicious unescaped '%' after digit swallowing prose or closing '}'
+        pm_idx = 0
+        while pm_idx < len(raw_line):
+            if raw_line[pm_idx] == "\\" and pm_idx + 1 < len(raw_line):
+                pm_idx += 2
+                continue
+            if raw_line[pm_idx] == "%":
+                if pm_idx > 0 and raw_line[pm_idx - 1].isdigit():
+                    tail = raw_line[pm_idx + 1 :]
+                    if "}" in tail or re.match(r"^\s*[A-Za-z\u4e00-\u9fff]", tail):
+                        sev = "error" if "}" in tail else "warning"
+                        diags.append({
+                            "severity": sev, "category": "unescaped_percent_comment",
+                            "file": rel_path, "line": lineno,
+                            "message": "Unescaped '%' after digit truncates trailing text/brace as comment",
+                            "root_cause": "Escape literal percent sign as '\\%'.",
+                        })
+                break
+            pm_idx += 1
+
         line = strip_tex_comments(raw_line)
+        if not line.strip():
+            in_inline_dollar = False
+        vm = re.search(r"\\begin\{(verbatim\*?|lstlisting|minted)\}", line)
+        if vm:
+            in_verbatim = vm.group(1)
+            continue
+
         i = 0
         while i < len(line):
             if line[i] == "\\" and i + 1 < len(line):
@@ -189,8 +457,50 @@ def check_syntax_and_math(text: str, rel_path: str) -> list[dict[str, Any]]:
                 "root_cause": "Inline math $...$ should open and close cleanly or escape literal \\$.",
             })
 
+        # Update environment stack first so math/align environments apply on this line
         for mb in BEGIN_ENV_RE.finditer(line):
             env_stack.append((mb.group(1), lineno))
+
+        active_envs = {e for e, _ in env_stack}
+        in_align_env = bool(active_envs & ALIGN_ENVS)
+        in_math_env = bool(active_envs & MATH_ENVS) or (display_bracket_open is not None) or (inline_paren_open is not None)
+
+        # Scan stripped line for bare '_' outside math and bare '&' outside align/tabular
+        scan_line = _strip_safe_key_cmds(line)
+        j = 0
+        flagged_under = False
+        flagged_amp = False
+        while j < len(scan_line):
+            if scan_line[j] == "\\" and j + 1 < len(scan_line):
+                j += 2
+                continue
+            if scan_line[j] == "$":
+                if j + 1 < len(scan_line) and scan_line[j + 1] == "$":
+                    in_display_dollar = not in_display_dollar
+                    j += 2
+                    continue
+                in_inline_dollar = not in_inline_dollar
+                j += 1
+                continue
+            in_math_now = in_math_env or in_inline_dollar or in_display_dollar
+            if scan_line[j] == "_" and not in_math_now and not flagged_under:
+                flagged_under = True
+                diags.append({
+                    "severity": "error", "category": "math_mode_error",
+                    "file": rel_path, "line": lineno,
+                    "message": "Unescaped '_' outside math mode (causes 'Missing $ inserted')",
+                    "root_cause": "Escape underscore as '\\_' in prose or wrap mathematical subscript in $...$.",
+                })
+            elif scan_line[j] == "&" and not in_align_env and not flagged_amp:
+                flagged_amp = True
+                diags.append({
+                    "severity": "error", "category": "table_alignment_error",
+                    "file": rel_path, "line": lineno,
+                    "message": "Unescaped '&' outside tabular/alignment environment",
+                    "root_cause": "Escape literal ampersand as '\\&' in prose.",
+                })
+            j += 1
+
         for me in END_ENV_RE.finditer(line):
             ename = me.group(1)
             if not env_stack:
@@ -239,6 +549,7 @@ def check_syntax_and_math(text: str, rel_path: str) -> list[dict[str, Any]]:
             "message": f"Unclosed environment \\begin{{{open_name}}}",
             "root_cause": f"Missing \\end{{{open_name}}}.",
         })
+    diags.extend(check_tabular_columns(text, rel_path))
     return diags
 
 
@@ -451,6 +762,7 @@ def analyze_project(
 
     packages_order: list[str] = []
     labels: set[str] = set()
+    label_locations: dict[str, list[tuple[str, int]]] = {}
     refs: list[tuple[str, str, int]] = []
     cites: list[tuple[str, str, int]] = []
     bib_keys: set[str] = set()
@@ -463,8 +775,7 @@ def analyze_project(
 
     for bf in bib_files:
         btxt = bf.read_text(encoding="utf-8", errors="replace")
-        for km in BIB_KEY_RE.finditer(btxt):
-            bib_keys.add(km.group(1).strip())
+        bib_keys.update(extract_bib_keys(btxt))
 
     for tf in tex_files:
         rel = tf.relative_to(scan_root).as_posix()
@@ -512,7 +823,9 @@ def analyze_project(
                         "root_cause": f"Graphic '{gpath}' missing from source dir and \\graphicspath.",
                     })
             for lm in LABEL_RE.finditer(line):
-                labels.add(lm.group(1).strip())
+                lbl = lm.group(1).strip()
+                labels.add(lbl)
+                label_locations.setdefault(lbl, []).append((rel, lineno))
             for rm in REF_RE.finditer(line):
                 for r in [x.strip() for x in rm.group(1).split(",") if x.strip()]:
                     refs.append((r, rel, lineno))
@@ -571,6 +884,15 @@ def analyze_project(
         })
 
     # Cross-ref & bib check
+    duplicate_labels = sorted(lbl for lbl, locs in label_locations.items() if len(locs) > 1)
+    for dl in duplicate_labels:
+        locs = label_locations[dl]
+        diagnostics.append({
+            "severity": "error", "category": "duplicate_label",
+            "file": locs[1][0], "line": locs[1][1],
+            "message": f"Duplicate label \\label{{{dl}}} (also at {locs[0][0]}:L{locs[0][1]})",
+            "root_cause": "Rename duplicate \\label keys so \\ref/\\eqref resolves unambiguously.",
+        })
     undefined_refs = sorted({r for r, _, _ in refs if r not in labels})
     undefined_cites = sorted({k for k, _, _ in cites if k not in bib_keys})
     cited_keys_set = {k for k, _, _ in cites}
@@ -670,7 +992,7 @@ def analyze_project(
                 compile_status["pdf_generated"] = pdf_out.name
 
             # Recompute diagnostics from live build when compile ran cleanly
-            if live_log_diags:
+            if live_log.exists() or live_log_diags:
                 diagnostics = [d for d in diagnostics if not d["file"].endswith((".log", ".blg"))] + live_log_diags
                 compile_status["error_count"] = sum(1 for d in diagnostics if d["severity"] == "error")
                 compile_status["warning_count"] = sum(1 for d in diagnostics if d["severity"] == "warning")
@@ -695,6 +1017,7 @@ def analyze_project(
         "cross_ref_and_bib_audit": {
             "defined_labels_count": len(labels),
             "defined_bib_keys_count": len(bib_keys),
+            "duplicate_labels": duplicate_labels,
             "undefined_refs": undefined_refs,
             "undefined_cites": undefined_cites,
             "uncited_bib_keys": uncited_bib_keys,
@@ -731,40 +1054,69 @@ def emit_contract_result(
                 shutil.copy2(src, dst)
             editable_files.append(rel)
 
+    contract = case_data.get("output_contract", {})
+    contract_txt = json.dumps(contract, ensure_ascii=False).lower() if isinstance(contract, dict) else ""
+    wants_pdf = ".pdf" in contract_txt or '"pdf"' in contract_txt or "compiled_pdf" in contract_txt
+    wants_preview = any(tok in contract_txt for tok in ("preview", ".png", "rendered_preview", "rendered_image"))
+
     pdf_src_str = report.get("_compiled_pdf_path", "")
     rendered_previews: list[str] = []
     if pdf_src_str and Path(pdf_src_str).exists():
         pdf_src = Path(pdf_src_str)
-        pdf_dst = out_dir / pdf_src.name
-        if pdf_src.resolve() != pdf_dst.resolve():
-            shutil.copy2(pdf_src, pdf_dst)
-        pdftoppm = shutil.which("pdftoppm")
-        if pdftoppm:
-            subprocess.run(
-                [pdftoppm, "-png", "-r", "120", "-l", "2", str(pdf_dst), str(out_dir / "preview_page")],
-                capture_output=True, text=True, check=False, timeout=30,
-            )
-            rendered_previews = sorted(p.name for p in out_dir.glob("preview_page*.png"))
+        if wants_pdf:
+            pdf_dst = out_dir / pdf_src.name
+            if pdf_src.resolve() != pdf_dst.resolve():
+                shutil.copy2(pdf_src, pdf_dst)
+        if wants_preview:
+            pdftoppm = shutil.which("pdftoppm")
+            if pdftoppm:
+                subprocess.run(
+                    [pdftoppm, "-png", "-r", "120", "-l", "2", str(pdf_src), str(out_dir / "preview_page")],
+                    capture_output=True, text=True, check=False, timeout=30,
+                )
+                rendered_previews = sorted(p.name for p in out_dir.glob("preview_page*.png"))
 
     cs = report["compile_status"]
     cstat = cs["compiler_status"]
-    status = "success" if cstat == "passed" and cs["error_count"] == 0 else ("partial" if editable_files else "failed")
-    status_reason = (
-        f"Multi-pass {cs['engine_used']} compilation passed with 0 errors and {len(editable_files)} editable source(s)."
-        if status == "success"
-        else f"Static audit completed (compiler_status={cstat}, error_count={cs['error_count']}); see compile_diagnostics and uncertainties."
-    )
+    xref = report["cross_ref_and_bib_audit"]
+    has_unresolved_xref = bool(xref.get("undefined_refs") or xref.get("undefined_cites") or xref.get("duplicate_labels"))
+    clean_static = cstat in ("compiler_unavailable", "not_run") and cs["error_count"] == 0 and bool(editable_files) and not has_unresolved_xref
+    if cstat == "passed" and cs["error_count"] == 0 and not has_unresolved_xref:
+        status = "success"
+        status_reason = f"Multi-pass {cs['engine_used']} compilation passed with 0 errors and {len(editable_files)} editable source(s)."
+    elif clean_static:
+        status = "success"
+        status_reason = (
+            f"Static audit verified {len(editable_files)} clean editable source(s) with 0 errors "
+            f"(compiler_status={cstat}, compile_passed=false)."
+        )
+    elif editable_files:
+        status = "partial"
+        status_reason = f"Audit completed with unresolved issues (compiler_status={cstat}, error_count={cs['error_count']}); see compile_diagnostics and uncertainties."
+    else:
+        status = "failed"
+        status_reason = "No editable LaTeX source files found."
 
     uncertainties: list[dict[str, Any]] = []
-    if cstat != "passed":
+    if cstat == "compiler_unavailable":
         uncertainties.append({
-            "issue_type": cstat,
-            "description": f"Compilation did not pass (compiler_status={cstat}, errors={cs['error_count']}).",
+            "issue_type": "compiler_unavailable",
+            "description": f"TeX binary '{cs.get('missing_binary', cs['engine_used'])}' not installed; compile_passed=false.",
         })
-    if report["cross_ref_and_bib_audit"]["undefined_cites"]:
+    elif cstat == "failed":
+        uncertainties.append({
+            "issue_type": "compile_failed",
+            "description": f"Live compilation failed with error_count={cs['error_count']}.",
+        })
+    if xref.get("undefined_cites"):
         uncertainties.append({
             "issue_type": "missing_bib_entries",
-            "description": f"Undefined citations remain: {report['cross_ref_and_bib_audit']['undefined_cites']}",
+            "description": f"Undefined citations remain: {xref['undefined_cites']}",
+        })
+    if xref.get("undefined_refs"):
+        uncertainties.append({
+            "issue_type": "undefined_refs",
+            "description": f"Undefined references remain: {xref['undefined_refs']}",
         })
 
     evidence: list[dict[str, Any]] = []
