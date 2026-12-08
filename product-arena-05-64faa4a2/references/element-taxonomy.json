@@ -31,9 +31,18 @@
       "required_fields": ["code_version", "env_spec", "run_commands", "data_access", "concrete_failure_scenarios"]
     }
   ],
+  "six_reproducibility_axes": [
+    "experimental_setup_apparatus",
+    "dataset_splits_and_preprocessing",
+    "baselines_and_controls",
+    "hyperparameters_and_seeds",
+    "evaluation_metrics_and_stats",
+    "ablation_and_compute_budget"
+  ],
   "verification_statuses": [
     "verified_from_source",
     "conflict_detected",
+    "not_reported_in_source",
     "missing_in_source",
     "needs_author_confirmation"
   ],

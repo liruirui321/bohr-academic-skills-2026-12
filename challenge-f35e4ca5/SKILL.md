@@ -1,105 +1,67 @@
 ---
 name: scientific-figure-evidence-parser
-version: 2.0.0
+version: 3.0.0
 description: >-
-  Multi-modal scientific figure, plot, and literal table parser (challenge-f35e4ca5,
-  Reading 02). Audits organizer_supplied_scope SHA-256 manifests, binds captions,
-  legends, sample sizes (n), and error-bar definitions (SD/SEM/CI), auto-crops
-  axis strips, panel grids, and pixel-ruler overlays via PIL/NumPy/SVG, calibrates
-  linear/log10/log2/dual-Y/scale-bar readings with uncertainty margins, and
-  validates /app/output/result.json cleanly without retry deadlocks.
+  Scientific figure, SVG vector, raster plot, and literal table parser
+  (challenge-f35e4ca5, Reading 02). Verifies scope SHA-256, extracts SVG axes,
+  log10/linear scales, legend-to-series bindings, error bars, and trend
+  direction, computes pixel_uncertainty_bound for rasters, keeps crops strictly
+  in /app/work/, and validates /app/output/result.json without retry deadlocks.
 ---
 
-# Scientific Figure & Table Evidence Parser (V2 / 科研图表解析)
+# Scientific Figure & Table Evidence Parser (科研图表解析)
 
-Use this **4-step workflow** to inspect scientific figures and literal source tables accurately, verify exact axes/units/bar heights/sample sizes/`SD/SEM/CI` without hallucinating, and write `/app/output/result.json` matching the live `output_contract`.
+Run this **4-step workflow** to parse supplied figures and literal tables accurately, verify axes/units/`log10` vs `linear` scales/legend bindings/error bars/`n`, and write `/app/output/result.json` matching `output_contract`.
 
-**Core Rules / 核心红线:**
-1. **Final Output Path**: Always write `/app/output/result.json` (plus any files required by `case.json`'s `output_contract`), keeping `case_id` verbatim when `case.json` is present.
-2. **Honor Live `output_contract`**: Match `status` (`"answered"` | `"partial"` | `"insufficient_evidence"` | `"input_error"`), `result`, `claims` (`kind`, `evidence`, `source_id`, `location`), and `uncertainties`.
-   - Use `"answered"` once all provided scope images and literal tables are parsed (even if unprovided figure captions or unreadable labels are listed as gaps).
-   - Use `"partial"` only when a provided image/table could not be parsed.
-3. **Never Fabricate / 严禁猜数补图**: Never invent points, axes, or error bars for caption-only figures whose image files were not supplied (`unprovided_objects_gaps`). Never equate missing unit with `"dimensionless"`. Always label pixel-digitized values `is_approximate: true` with error bounds.
+**Core Rules:**
+1. **Clean Output Contract**: Write `/app/output/result.json` (plus any explicit `output_contract` files), preserving `case_id` verbatim. Keep debug crops and ruler overlays strictly in `/app/work/`—never leave unrequested PNGs in `/app/output/`.
+2. **Honest Status**: Emit `status="success"` (or `"answered"` if explicitly required by `output_contract`) when all provided scope figures and tables parse cleanly—even if unprovided caption-only figures exist in `unprovided_objects_gaps`. Use `"partial"` only when a provided file is missing, corrupt, blurry/unreadable, or lacks essential units/error definitions.
+3. **Zero Fabrication**: Never invent points for `unprovided_objects_gaps`, never equate missing unit with `"dimensionless"`, and always attach `is_approximate: true` plus `pixel_uncertainty_bound` on digitized raster points without hallucinating 4-decimal precision from coarse/blurry rasters.
 
----
-
-## Step 1 — Audit Scope, Literal Tables & Text Bindings (盘点清单与上下文绑定)
-
-Run the auto-discovering scope & context binder (`/input`, `/app/input`, `./input`, or `cwd`; works with or without `case.json`):
+## Step 1 — Audit Scope, Tables, SVG Geometry & Context Bindings
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/inspect_figure_scope.py \
+  --crop-dir /app/work/figure_crops \
   --out /app/work/figure_scope_inventory.json \
   --md-out /app/work/figure_scope_inventory.md
 ```
 Inspect `/app/work/figure_scope_inventory.json`:
-- Verify `required_actual_image_files` (`sha256_match`, `width_px`, `height_px`, `is_grayscale`).
-- Read `extracted_literal_tables` verbatim (preserving headers, rows, groups, footnotes, and numeric precision without swapping columns).
-- Check `figure_context_bindings` for `n = ...`, `SD`/`SEM`/`95% CI`, `p`-values, and legend descriptions linked to each `Fig. N`.
-- Separate `unprovided_caption_only_figures` into `unprovided_objects_gaps`—do NOT fabricate missing images.
+- Confirm `sha256_match`, `readable`, `extracted_literal_tables` (JSON/XML/CSV/TSV verbatim), `figure_context_bindings` (`n`, `SD`/`SEM`/`95% CI`, `p`), and `unprovided_caption_only_figures`.
+- For `.svg` figures, inspect `svg_analysis`: `axes_and_units` (`linear` vs `log10` vs `log2`, units), `legend_series`, `series_data` trends, and calibrated `error_bars`.
 
----
-
-## Step 2 — Inspect Image Structure, Auto-Crop Regions & Calibrate Axes (裁图校验与坐标标定)
-
-Run the multi-modal figure analyzer & region cropper on every provided image (raster PNG/JPG or vector SVG):
+## Step 2 — Crop Regions, Verify Scale & Digitize Raster Plots
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/digitize_plot_region.py \
-  --inspect-image /input/artifacts/C01-fig1.png \
+  --inspect-image /input/artifacts/fig1.png \
   --crop-dir /app/work/figure_crops \
   --out /app/work/fig1_inspection.json
 ```
-*(Replace with the actual image paths from `figure_scope_inventory.json`.)*
-
-Inspect the original image AND the generated crops (`y_axis_strip.png`, `x_axis_strip.png`, `top_legend_strip.png`, `panel_*.png`, and `ruler_overlay.png` with pixel coordinates):
-1. **Classify Figure Archetype / 判别图型**: `"photo_or_schematic"`, `"line_scatter"`, `"spectrum"`, `"bar_box_stat"`, `"micrograph"`, or `"multi_panel"`.
-   - For `"photo_or_schematic"` without quantitative axes: set `axes_and_units.applicable = false` (`"not_applicable"`) and extract labeled components, panel tags (`A`/`B`), and scale bars if present.
-2. **Verify Quantitative Elements / 核准定量要素**: Read `axis_scale` (`linear`, `log10`, `log2`, `dual_y`), exact tick start/step, unit prefix (`mV` vs `V`, `nm` vs `μm`), legend color swatches (`dominant_non_bg_colors`), `n`, error-bar definition (`SD`/`SEM`/`CI`/`unreported`), and significance stars.
-3. **Calibrate Pixels to Data (when numerical readings are needed)**: Create `/app/work/digitize_spec.json` with two axis tick anchors (or `scale_bar` length, or `sample_color_rgb` + `sample_x_px`) and run:
+Check the crops in `/app/work/figure_crops/` (`y_axis_strip.png`, `x_axis_strip.png`, `top_legend_strip.png`, `ruler_overlay.png`) and `pixel_uncertainty_bound`. For numerical digitization, build `/app/work/digitize_spec.json` with tick anchors (`linear`, `log10`, `log2`, `dual_y`, or `scale_bar`) and `series_specs`:
 ```bash
 python3 -B /skills/weekly-skill/scripts/digitize_plot_region.py \
   --spec /app/work/digitize_spec.json \
   --out /app/work/digitized_points.json
 ```
+Verify `scale_verification` (never confuse `log10` with `linear` or `mV` with `V`), `series_trends`, and `pixel_uncertainty_bound`.
 
----
+## Step 3 — Write `/app/output/result.json` with Epistemic Claims
 
-## Step 3 — Assemble `/app/output/result.json` with Epistemic Claim Kinds (交付可核验结果)
+Include:
+- `case_id`, `status` (`"success"` | `"answered"` | `"partial"` | `"insufficient_evidence"` | `"input_error"`), and `status_reason`.
+- `result`: `figures[]` (`file`, `sha256`, `figure_type`, `axes_and_units`, `legend_series`, `error_bars`, `sample_sizes`, `digitized_points` with `is_approximate: true` and `pixel_uncertainty_bound`, `trend`), `source_tables[]`, and `unprovided_objects_gaps[]`.
+- `claims[]`: tagged `kind` (`"direct_visual_read"` | `"literal_table_value"` | `"reasonable_inference"` | `"cannot_determine"`), `evidence`, `source_id`, `location`.
+- `uncertainties[]`: unreported units (`"unit_not_reported"`), unreported error definitions (`"error_definition_unreported"`), blurry rasters, and unprovided figure gaps.
 
-Write `/app/output/result.json` containing:
-- `case_id` and `status` (`"answered"` | `"partial"` | `"insufficient_evidence"` | `"input_error"`).
-- `result`:
-  - `figures[]`: each provided image with `file`, `sha256`, `figure_type`, `panels`, `axes_and_units`, `legend_series`, `error_bars`, `sample_sizes`, `digitized_points` (`is_approximate: true`), and `visual_findings`.
-  - `source_tables[]`: verbatim headers, rows, footnotes, and conditions from `material.json`.
-  - `unprovided_objects_gaps[]`: figures mentioned only in text captions without image pixels.
-  - `scope_summary`: concise completion summary.
-- `claims[]`: every key conclusion tagged with:
-  - `kind`: `"direct_visual_read"` | `"literal_table_value"` | `"reasonable_inference"` | `"cannot_determine"`
-  - `evidence`: exact observed basis or verbatim table excerpt
-  - `source_id`: e.g., image path or `material.json` paragraph/table ID
-  - `location`: panel/region/table row-column/paragraph ID.
-- `uncertainties[]`: unreadable labels, unreported units (`"unit_not_reported"`), unreported error-bar definitions (`"error_definition_unreported"`), cropped/occluded regions, and `unprovided_objects_gaps`.
-
-### Edge-Case & Failure-Mode Playbook (常见失败模式与边界处理)
-- **No `case.json` Mode**: Scripts auto-discover images, `material.json`, and XML in `/input`, `/app/input`, `./input`, or `cwd` cleanly.
-- **Unprovided Caption-Only Figures**: Figures mentioned in text without image pixels belong in `unprovided_objects_gaps`—never invent data or mark `status: "partial"` for missing unrequested figures.
-- **SVG / Vector Figures**: `digitize_plot_region.py --inspect-image file.svg` extracts `<text>`, `<rect>`, and `<polyline>` data losslessly.
-- **Scale & Unit Discipline**: Never confuse `mV` vs `V`, `log10` vs `linear`, or missing unit vs `"dimensionless"`.
-
----
-
-## Step 4 — Run Zero-Deadlock Validation (运行防死锁验收)
+## Step 4 — Zero-Deadlock Validation
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/validate_figure_parse_output.py \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
+- `exit 1`: Missing/invalid `result.json`, empty deliverable, wrong `case_id`, or `TODO`/`TBD`/placeholder text. Fix and re-run once.
+- `exit 0` with `warnings`: Advisory scope/SHA/`pixel_uncertainty_bound`/sidecar checks; patch real omissions and finish.
 
-| Exit / Output | Meaning | Action |
-| --- | --- | --- |
-| `exit 1` | Missing/invalid `result.json`, empty deliverable, wrong `case_id`, or unreplaced placeholders (`TODO`/`TBD`/`placeholder`) | Fix the fatal error immediately and re-run once |
-| `exit 0` + `warnings` | Advisory checks (scope coverage, SHA-256, `is_approximate`, claim kinds, unprovided gaps) | Inspect warnings once; patch real omissions and finish cleanly |
-
-For archetype rules and epistemic claim definitions, see [figure-parsing-playbook.md](references/figure-parsing-playbook.md) and [output-contract-schema.json](references/output-contract-schema.json).
+See [figure-parsing-playbook.md](references/figure-parsing-playbook.md) and [output-contract-schema.json](references/output-contract-schema.json).

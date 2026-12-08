@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """
-Non-deadlocking V2 validator for product-arena-05-64faa4a2
-(Methods & Experiments Section Writing).
+Non-deadlocking reproducibility & numeric-parity validator for
+product-arena-05-64faa4a2 (Methods & Experiments Section Writing).
 
-Critical errors (exit 1) ONLY on:
-  - missing/invalid result.json
-  - empty deliverable / draft
+Critical errors (exit 1) ONLY on fatal schema/grounding/fabrication errors:
+  - missing/invalid result.json or empty deliverable
   - case_id mismatch when expected in live case.json
-  - unreplaced template placeholders
   - missing required output_contract fields/files
+  - unreplaced placeholder tokens (TODO/TBD/FIXME/lorem ipsum)
+  - invalid status enum or status='success' despite unresolved input conflicts
+  - numeric/unit/± parameter drift or fabricated value for not_reported_in_source param
 
-All 6-element schema/split/conflict/numeric/verbatim checks emit `warnings[]` (exit 0).
+Advisory schema/style/excerpt diagnostics emit `warnings[]` (exit 0).
 """
 
 from __future__ import annotations
@@ -18,11 +19,23 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from extract_experiment_facts import audit_draft_parity, values_equivalent  # noqa: E402
+
 ALLOWED_STATUS = {"success", "partial", "cannot_determine", "failed", "unable_to_determine"}
-ALLOWED_PARAM_STATUS = {"verified_from_source", "conflict_detected", "missing_in_source", "needs_author_confirmation"}
+ALLOWED_PARAM_STATUS = {
+    "verified_from_source",
+    "conflict_detected",
+    "not_reported_in_source",
+    "missing_in_source",
+    "needs_author_confirmation",
+}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|EXAMPLE-NOT-A-TEST-CASE)\b|\[insert\b|<placeholder>", re.I)
 GENERIC_LIMIT_RE = re.compile(
     r"^(?:future work will improve performance|there are some limitations|more experiments are needed|有待进一步研究|存在一定局限性)[.。!]?$",
@@ -124,7 +137,7 @@ def validate(
                 if not in_top and not in_nested:
                     missing_fields.append(field_name)
                 elif not in_top and in_nested:
-                    warnings.append(f"output_contract field '{field_name}' nested inside result.{field_name}; consider mirroring top-level.")
+                    warnings.append(f"output_contract field '{field_name}' nested inside result.{field_name}")
     elif isinstance(contract, list):
         for field_name in contract:
             if isinstance(field_name, str) and field_name not in res and not (isinstance(res.get("result"), dict) and field_name in res["result"]):
@@ -135,28 +148,46 @@ def validate(
     for mfile in missing_files:
         critical_errors.append(f"output_contract missing or empty file: {mfile}")
 
-    has_payload = any(bool(res.get(k)) for k in ("result", "deliverable", "draft_section", "methods_section"))
-    if not has_payload and res.get("status") not in ("failed", "cannot_determine", "unable_to_determine"):
-        critical_errors.append("Empty deliverable: result.json contains no substantive Methods payload")
-
-    raw_dump = json.dumps(res, ensure_ascii=False)
-    if PLACEHOLDER_RE.search(raw_dump):
-        critical_errors.append("Output contains forbidden placeholder text (TODO/TBD/FIXME/lorem ipsum/placeholder)")
-
-    # Advisory diagnostics (warnings only)
     status = res.get("status")
     if status not in ALLOWED_STATUS:
-        warnings.append(f"Non-standard status {status!r}")
+        critical_errors.append(f"Invalid status {status!r}; allowed: {sorted(ALLOWED_STATUS)}")
+    if status == "success" and len(res.get("uncertainties") or []) > 0:
+        warnings.append("status='success' should have empty uncertainties=[] on clean solvable cases")
     if not isinstance(res.get("status_reason"), str) or not str(res.get("status_reason", "")).strip():
         warnings.append("status_reason is missing or empty")
 
     body = res.get("result", {}) if isinstance(res.get("result"), dict) else {}
-    for rk in ("draft_section", "method_steps", "experimental_setup", "parameters", "datasets_and_splits", "baselines_and_controls", "reproducibility_and_limitations", "conflicts_and_gaps", "author_confirmation_items"):
+    draft = body.get("draft_section", {}) if isinstance(body.get("draft_section"), dict) else {}
+    draft_text = str(draft.get("text", "") or "").strip()
+    if not draft_text and isinstance(res.get("deliverable"), str):
+        draft_text = res["deliverable"].strip()
+    if not draft_text and draft.get("output_file") and (out_dir / str(draft["output_file"])).exists():
+        draft_text = (out_dir / str(draft["output_file"])).read_text(encoding="utf-8", errors="replace").strip()
+
+    has_payload = bool(draft_text) or any(bool(res.get(k)) for k in ("result", "deliverable", "draft_section", "methods_section"))
+    if (not has_payload or (status in ("success", "partial") and not draft_text and not body)) and status not in ("failed", "cannot_determine", "unable_to_determine"):
+        critical_errors.append("Empty deliverable: result.json contains no substantive Methods payload")
+
+    raw_dump = json.dumps(res, ensure_ascii=False)
+    if PLACEHOLDER_RE.search(raw_dump) or (draft_text and PLACEHOLDER_RE.search(draft_text)):
+        critical_errors.append("Output contains forbidden placeholder text (TODO/TBD/FIXME/lorem ipsum/placeholder)")
+
+    # Advisory 6-element structural checks
+    for rk in (
+        "draft_section",
+        "method_steps",
+        "experimental_setup",
+        "parameters",
+        "datasets_and_splits",
+        "baselines_and_controls",
+        "reproducibility_and_limitations",
+        "conflicts_and_gaps",
+        "author_confirmation_items",
+    ):
         if rk not in body:
             warnings.append(f"result missing recommended section '{rk}'")
 
-    draft = body.get("draft_section", {})
-    if isinstance(draft, dict) and draft.get("output_file"):
+    if draft.get("output_file"):
         df = out_dir / str(draft["output_file"])
         if not df.exists() or df.stat().st_size == 0:
             warnings.append(f"Declared draft_section.output_file missing or empty: {draft['output_file']}")
@@ -179,12 +210,54 @@ def validate(
             extracted_data = json.loads(extracted_json_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             pass
-    if extracted_data and extracted_data.get("conflicts"):
-        out_conflicts = body.get("conflicts_and_gaps", [])
-        if not out_conflicts:
-            warnings.append("Input materials contain cross-source parameter conflicts, yet conflicts_and_gaps is empty")
-        if status == "success":
-            warnings.append("status='success' despite unresolved cross-source parameter conflicts (consider 'partial')")
+
+    parity_rep: dict[str, Any] = {}
+    if extracted_data:
+        ext_conflicts = extracted_data.get("conflicts", [])
+        if ext_conflicts:
+            out_conflicts = body.get("conflicts_and_gaps", [])
+            if not out_conflicts:
+                warnings.append("Input materials contain cross-source parameter conflicts, yet conflicts_and_gaps is empty")
+            if status == "success":
+                critical_errors.append("status cannot be 'success' when unresolved cross-source parameter conflicts exist in input materials")
+
+        # Numeric/unit/± parity & anti-fabrication audit on draft + parameters[]
+        if draft_text and status in ("success", "partial"):
+            parity_rep = audit_draft_parity(extracted_data, draft_text)
+            for drift in parity_rep.get("param_value_drifts", []):
+                critical_errors.append(
+                    f"Numeric/unit parameter drift for '{drift['parameter']}': draft={drift['draft_value']!r} vs source={drift['source_values']}"
+                )
+            for fab in parity_rep.get("fabricated_not_reported_params", []):
+                critical_errors.append(
+                    f"Fabricated missing parameter '{fab['parameter']}={fab['fabricated_value']}' despite not_reported_in_source"
+                )
+            for pmd in parity_rep.get("plus_minus_drifts", []):
+                critical_errors.append(pmd)
+            for smm in parity_rep.get("split_mismatches", []):
+                warnings.append(smm)
+
+        # Cross-check structured parameters[] against extracted_data missing_parameters & verified values
+        missing_param_names = {m["name"] for m in extracted_data.get("missing_parameters", []) if m.get("verification_status") == "not_reported_in_source"}
+        known_by_name = {p["name"]: p for p in extracted_data.get("parameter_candidates", [])}
+        if isinstance(params, list):
+            for idx, p in enumerate(params):
+                if not isinstance(p, dict):
+                    continue
+                pname = str(p.get("name", "")).strip().lower()
+                pval = str(p.get("value", "")).strip()
+                pstat = str(p.get("verification_status", "")).strip()
+                if pname in missing_param_names and pstat == "verified_from_source":
+                    critical_errors.append(
+                        f"parameters[{idx}] claims '{pname}={pval}' is verified_from_source, but it was not_reported_in_source"
+                    )
+                elif pname in known_by_name and pstat == "verified_from_source":
+                    occs = known_by_name[pname].get("all_occurrences") or [known_by_name[pname]]
+                    punit = str(p.get("unit", "")).strip()
+                    if pval and not any(values_equivalent(pval, str(o.get("value", "")), punit, str(o.get("unit", ""))) for o in occs):
+                        critical_errors.append(
+                            f"parameters[{idx}] value '{pname}={pval}' contradicts extracted source occurrences"
+                        )
 
     repro = body.get("reproducibility_and_limitations", {})
     if isinstance(repro, dict):
@@ -209,6 +282,7 @@ def validate(
         "critical_errors": critical_errors,
         "errors": critical_errors,
         "warnings": warnings,
+        "parity_check": parity_rep,
         "contract_summary": {
             "case_id_expected": expected_case_id,
             "case_id_actual": res.get("case_id"),
@@ -219,7 +293,7 @@ def validate(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Non-deadlocking V2 validator for methods & experiments result.json.")
+    parser = argparse.ArgumentParser(description="Non-deadlocking validator for methods & experiments result.json.")
     parser.add_argument("--case-json", default="")
     parser.add_argument("--extracted-json", default="")
     parser.add_argument("--out-dir", default="")

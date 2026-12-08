@@ -52,7 +52,7 @@
             "properties": {
               "verification_status": {
                 "type": "string",
-                "enum": ["verified_from_source", "conflict_detected", "missing_in_source", "needs_author_confirmation"]
+                "enum": ["verified_from_source", "conflict_detected", "not_reported_in_source", "missing_in_source", "needs_author_confirmation"]
               }
             }
           }

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
-ALLOWED_STATUS = {"answered", "partial", "insufficient_evidence", "input_error"}
+ALLOWED_STATUS = {"success", "answered", "partial", "insufficient_evidence", "cannot_determine", "input_error"}
 ALLOWED_CLAIM_KINDS = {"direct_visual_read", "literal_table_value", "reasonable_inference", "cannot_determine"}
 
 
@@ -139,20 +139,28 @@ def validate(
         if fig.get("figure_type") == "photo_or_schematic" and isinstance(ax, dict) and ax.get("applicable") is True:
             warnings.append(f"figures[{idx}] ({fpath}) is photo_or_schematic with quantitative axes applicable=true")
         for pt in fig.get("digitized_points", []):
-            if isinstance(pt, dict) and pt.get("is_approximate") is not True:
-                warnings.append(f"figures[{idx}] digitized point missing is_approximate=true")
+            if isinstance(pt, dict):
+                if pt.get("is_approximate") is not True:
+                    warnings.append(f"figures[{idx}] digitized point missing is_approximate=true")
+                if "pixel_uncertainty_bound" not in pt and "uncertainty_margin" not in pt:
+                    warnings.append(f"figures[{idx}] digitized point missing pixel_uncertainty_bound")
 
-    if res.get("status") == "answered" and req_img_map:
+    if res.get("status") in ("answered", "success") and req_img_map:
         missing_imgs = set(req_img_map) - parsed_files
         if missing_imgs:
-            warnings.append(f"status='answered' but required_actual_image_files omitted from result.figures: {sorted(missing_imgs)}")
+            warnings.append(f"status={res.get('status')!r} but required_actual_image_files omitted from result.figures: {sorted(missing_imgs)}")
 
     req_tbls = [str(x) for x in scope.get("required_literal_source_table_ids", [])]
     seen_tbls = {str(t.get("table_id", "")) for t in body.get("source_tables", []) if isinstance(t, dict)}
-    if res.get("status") == "answered" and req_tbls:
+    if res.get("status") in ("answered", "success") and req_tbls:
         missing_tbls = set(req_tbls) - seen_tbls
         if missing_tbls:
-            warnings.append(f"status='answered' but required_literal_source_table_ids omitted: {sorted(missing_tbls)}")
+            warnings.append(f"status={res.get('status')!r} but required_literal_source_table_ids omitted: {sorted(missing_tbls)}")
+
+    contract_str = json.dumps(contract, ensure_ascii=False).lower()
+    for p in out_dir.iterdir():
+        if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and p.name.lower() not in contract_str:
+            warnings.append(f"Unrequested image sidecar in out_dir ({p.name}); keep debug overlays in /app/work/")
 
     for g in body.get("unprovided_objects_gaps", []) if isinstance(body.get("unprovided_objects_gaps"), list) else []:
         if isinstance(g, dict) and g.get("digitized_points"):
