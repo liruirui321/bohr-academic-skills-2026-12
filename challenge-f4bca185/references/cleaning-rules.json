@@ -1,9 +1,9 @@
 {
-  "rules_version": "1.0.0",
+  "rules_version": "2.0.0",
   "field_aliases": {
-    "source_row_id": ["source_row_id", "row_id", "record_id", "id"],
-    "source_doc": ["source_doc", "source_document_id", "paper_id", "doc_id", "doi", "source"],
-    "page": ["page", "page_num", "pg"],
+    "source_row_id": ["source_row_id", "row_id", "record_id", "id", "citekey", "citation_key", "key"],
+    "source_doc": ["source_doc", "source_document_id", "paper_id", "doc_id", "source"],
+    "page": ["page", "page_num", "pg", "pages"],
     "table_id": ["table_id", "table", "locator"],
     "entity": ["entity", "material", "sample", "catalyst", "compound", "adsorbent", "species"],
     "metric": ["metric", "property", "parameter", "indicator", "quantity"],
@@ -11,9 +11,31 @@
     "unit": ["unit", "raw_unit", "units"],
     "temperature": ["temperature", "temp", "t_c", "t_k"],
     "pressure": ["pressure", "p", "p_bar"],
-    "condition": ["condition", "conditions", "context", "experimental_condition"]
+    "condition": ["condition", "conditions", "context", "experimental_condition"],
+    "title": ["title", "article_title", "paper_title", "ti", "t1"],
+    "authors": ["authors", "author", "au", "a1", "creators"],
+    "journal": ["journal", "journal_title", "booktitle", "venue", "jo", "jf", "t2", "ja"],
+    "year": ["year", "pub_year", "publication_year", "py", "y1"],
+    "doi": ["doi", "do", "digital_object_identifier"],
+    "pmid": ["pmid", "pubmed_id", "pm", "an"],
+    "arxiv_id": ["arxiv_id", "arxiv", "eprint"],
+    "abstract": ["abstract", "ab", "summary"],
+    "volume": ["volume", "vol", "vl"],
+    "pages": ["pages", "page_range"]
   },
   "missing_tokens": ["", "na", "n/a", "nr", "not reported", "none", "null", "-", "—", "nd", "n.d."],
+  "bibliographic_rules": {
+    "R030": "Strip UTF-8 BOM and repair reversible UTF-8/Latin-1 mojibake while flagging unrecoverable U+FFFD.",
+    "R031": "Unescape HTML entities and convert LaTeX diacritics/braces to canonical Unicode.",
+    "R032": "Normalize whitespace and trim redundant trailing punctuation.",
+    "R040": "Normalize DOI URLs/prefixes to lowercase 10.xxxx/... without fabricating invalid DOIs.",
+    "R041": "Normalize PMID to digits-only string without fabricating invalid PMIDs.",
+    "R042": "Normalize arXiv URLs/prefixes to canonical identifier (preserving version separately).",
+    "R043": "Normalize heterogeneous author strings into consistent 'Last, First' list.",
+    "R044": "Normalize journal titles and parse integer publication year [1400, 2100] without fabricating invalid years.",
+    "R050": "Exact bibliographic duplicate merge (exact_doi / exact_pmid / exact_arxiv / exact_bib) with field completeness merge.",
+    "R051": "Normalized bibliographic duplicate merge (normalized_title + first_author_surname + year) with field completeness merge and identifier conflict guard."
+  },
   "unit_conversions": {
     "temperature": {
       "canonical": "K",

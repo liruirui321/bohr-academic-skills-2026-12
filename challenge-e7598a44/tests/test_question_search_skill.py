@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unit, 10 negative integrity, and Harbor compliance tests for challenge-e7598a44.
+Unit, V2 domain-upgrade, 10 negative integrity, and Harbor compliance tests for challenge-e7598a44.
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_question_search_skill.py
 """
 
@@ -36,7 +36,11 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    fm_match = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
+    sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    sm_lines = sm_text.splitlines()
+    assert 65 <= len(sm_lines) <= 82, f"SKILL.md line count {len(sm_lines)} outside [65, 82]"
+    assert len(sm_text.encode("utf-8")) <= 5800, f"SKILL.md bytes {len(sm_text.encode('utf-8'))} > 5800"
+    fm_match = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
         assert k in fm_match.group(1), f"Frontmatter missing {k}"
@@ -44,6 +48,140 @@ def test_harbor_compliance() -> None:
         json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert len(gh) == 1 and gh[0].endswith("/challenge-e7598a44")
+
+
+def test_clean_solvable_v2_facets() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-QDS-CLEAN",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "research_question": "Does Al2O3 ALD coating suppress dendrite growth vs bare LLZO in 2020-2025?",
+            "pico_facets": {
+                "population": ["LLZO"],
+                "intervention_or_method": ["atomic layer deposition", "Al2O3"],
+                "comparator": ["bare LLZO"],
+                "outcome": ["critical current density", "dendrite suppression"],
+                "constraints": ["2020-2025"],
+            },
+            "subquestions": [
+                {
+                    "subquestion_id": "SQ-1",
+                    "question_text": "Dendrite suppression on LLZO with ALD Al2O3 vs bare LLZO",
+                    "facets": {"object": "LLZO", "mechanism": "dendrite suppression", "method": "atomic layer deposition", "time_window": "2020-2025", "comparison": "bare LLZO", "evidence_requirement": "critical current density"},
+                    "keywords": ["llzo", "dendrite suppression"],
+                }
+            ],
+            "papers": [
+                {
+                    "paper_id": "P-FULL",
+                    "doi": "10.9999/clean.1",
+                    "year": 2023,
+                    "title": "Al2O3 Atomic Layer Deposition on LLZO vs Bare LLZO",
+                    "abstract": "Ultrathin Al2O3 ALD coating suppresses dendrite suppression and raises critical current density vs bare LLZO.",
+                    "supports_subquestions": ["SQ-1"],
+                },
+                {
+                    "paper_id": "P-PARTIAL",
+                    "doi": "10.9999/clean.2",
+                    "year": 2022,
+                    "title": "LLZO Symmetric Cell Cycling Review",
+                    "abstract": "Discusses LLZO critical current density in symmetric cells.",
+                    "supports_subquestions": ["SQ-1"],
+                },
+            ],
+            "query_rounds": [
+                {"round_id": "R1", "target_subquestion_ids": ["SQ-1"], "query_string": "LLZO AND ALD AND bare LLZO AND critical current density AND 2020-2025", "results": [{"doi": "10.9999/clean.1", "title": "Al2O3 Atomic Layer Deposition on LLZO vs Bare LLZO"}]},
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
+        (in_dir / "task.md").write_text("Clean PICO search unit test.", encoding="utf-8")
+        aud_p = tmp / "audit.json"
+        p = run_py(PLANNER, ["--input-dir", str(in_dir), "--out", str(aud_p)])
+        assert p.returncode == 0, p.stderr
+        aud = json.loads(aud_p.read_text(encoding="utf-8"))
+        assert aud["status"] == "success"
+        assert aud["stopping_decision"]["stop_reason"] == "evidence_sufficient"
+        assert aud["master_dropped_facets"] == []
+        rf = {r["paper_id"]: r for r in aud["record_facet_matrix"]}
+        assert rf["P-FULL"]["satisfies_all_required_facets"] is True
+        assert rf["P-PARTIAL"]["satisfies_all_required_facets"] is False
+        assert "comparator" in rf["P-PARTIAL"]["missing_facets"]
+
+
+def test_redteam_w6_regressions() -> None:
+    """Verify same-title/diff-DOI conflict, untagged noisy round, off-topic exclusion, and partial stop_reason."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-QDS-RT-REG",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "research_question": "Does MSN-siRNA reduce tumor volume vs naked siRNA in mouse xenografts (2021-2025)?",
+            "time_window": "2021-2025",
+            "pico_facets": {
+                "population": ["mouse xenograft"],
+                "intervention_or_method": ["mesoporous silica nanoparticle", "MSN-siRNA"],
+                "comparator": ["naked siRNA"],
+                "outcome": ["tumor volume reduction"],
+                "constraints": ["2021-2025"],
+            },
+            "subquestions": [
+                {
+                    "subquestion_id": "SQ-1",
+                    "question_text": "MSN-siRNA vs naked siRNA tumor volume reduction in mouse xenografts",
+                    "facets": {"object": "mouse xenograft", "mechanism": "RNAi", "method": "MSN-siRNA", "time_window": "2021-2025", "comparison": "naked siRNA", "evidence_requirement": "tumor volume reduction"},
+                    "keywords": ["mouse xenograft", "mesoporous silica nanoparticle", "tumor volume reduction"],
+                }
+            ],
+            "papers": [
+                {"paper_id": "R-01", "doi": "10.9999/rt.01", "year": 2023, "title": "Targeted MSN-siRNA Suppresses Xenograft Tumor Growth", "abstract": "Mouse xenograft model shows MSN-siRNA achieves tumor volume reduction vs naked siRNA."},
+                {"paper_id": "R-02", "doi": "10.9999/rt.99", "year": 2023, "title": "Targeted MSN-siRNA Suppresses Xenograft Tumor Growth", "abstract": "Conflicting DOI duplicate for mouse xenograft MSN-siRNA tumor volume reduction vs naked siRNA."},
+                {"paper_id": "R-OFF", "doi": "10.9999/rt.05", "year": 2022, "title": "Mesoporous Silica Nanoparticle Dye Adsorption in Textile Wastewater", "abstract": "Methylene blue dye adsorption onto mesoporous silica nanoparticle powders."},
+            ],
+            "query_rounds": [
+                {
+                    "round_id": "RT-NOISY",
+                    "target_subquestion_ids": ["SQ-1"],
+                    "query_string": "\"mesoporous silica nanoparticle\" AND \"tumor\"",
+                    "results": [
+                        {"id": "H1", "doi": "10.9999/rt.01", "title": "Targeted MSN-siRNA Suppresses Xenograft Tumor Growth"},
+                        {"id": "H2", "doi": "10.9999/rt.05", "title": "Mesoporous Silica Nanoparticle Dye Adsorption in Textile Wastewater"},
+                        {"id": "H3", "doi": "10.9999/rt.06", "title": "Brain Tumor Epidemiology Survey in Urban Hospitals"},
+                    ],
+                }
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
+        (in_dir / "task.md").write_text("Regression unit test.", encoding="utf-8")
+        aud_p = tmp / "aud.json"
+        p = run_py(PLANNER, ["--input-dir", str(in_dir), "--out", str(aud_p)])
+        assert p.returncode == 0, p.stderr
+        aud = json.loads(aud_p.read_text(encoding="utf-8"))
+
+        # 1. Same title + different DOIs -> identifier_conflict & only 1 full_facet_match (no double count)
+        uncs = {u["issue_type"] for u in aud["uncertainties"]}
+        assert "identifier_conflict" in uncs
+        assert aud["facet_summary"]["full_facet_match_count"] == 1
+        assert aud["facet_summary"]["full_facet_match_ids"] == ["R-01"]
+
+        # 2. Untagged off-topic hits detected in RT-NOISY -> noisy_low_precision + refinement
+        rdiag = aud["round_diagnostics"][0]
+        assert rdiag["diagnosis"] == "noisy_low_precision"
+        assert aud["iteration_rounds"][0]["noise_hits"] == 2
+        assert aud["query_refinements"][0]["action"] == "narrow_with_missing_facet"
+
+        # 3. R-OFF excluded from subquestion_evidence_matrix and evidence_candidates
+        sq1_papers = aud["subquestion_evidence_matrix"][0]["supporting_paper_ids"]
+        assert "R-OFF" not in sq1_papers
+        assert all(e["paper_id"] != "R-OFF" for e in aud["evidence_candidates"])
+
+        # 4. Partial status cannot claim evidence_sufficient
+        assert aud["status"] == "partial"
+        assert aud["stopping_decision"]["stop_reason"] == "partial_coverage_with_gaps"
 
 
 def test_positive_and_negatives() -> None:
@@ -73,7 +211,7 @@ def test_positive_and_negatives() -> None:
                 },
             ],
             "papers": [
-                {"paper_id": "P1", "doi": "10.9999/syn.q1", "title": "Synthetic Catalyst Dissolution Cycling", "abstract": "Measured dissolution under acid cycling."},
+                {"paper_id": "P1", "doi": "10.9999/syn.q1", "year": 2022, "title": "Synthetic Catalyst Dissolution Cycling", "abstract": "Measured dissolution under acid cycling."},
             ],
             "query_rounds": [
                 {"round_id": "R1", "target_subquestion_ids": ["SQ-1"], "query_string": "catalyst dissolution", "results": [{"doi": "10.9999/syn.q1", "title": "Synthetic Catalyst Dissolution Cycling"}]},
@@ -91,17 +229,18 @@ def test_positive_and_negatives() -> None:
         assert aud["iteration_rounds"][1]["is_diminishing_return"] is True
         assert aud["subquestion_evidence_matrix"][0]["coverage_status"] == "supported"
         assert aud["subquestion_evidence_matrix"][1]["coverage_status"] == "unsupported_in_snapshot"
+        assert aud["round_diagnostics"][0]["dropped_facets"]  # comparator/outcome dropped in R1
 
         valid_result = {
             "case_id": "SYN-QDS-UNIT",
             "status": "partial",
             "status_reason": "SQ-1 supported by P1; SQ-2 unsupported in local snapshot; R2 diminishing return flagged.",
             "result": {
+                "pico_decomposition": aud["pico_decomposition"],
+                "question_facet_coverage_matrix": aud["question_facet_coverage_matrix"],
+                "record_facet_matrix": aud["record_facet_matrix"],
                 "subquestions": aud["subquestions"],
-                "query_plan": [
-                    {"plan_id": "QP-1", "subquestion_id": "SQ-1", "execution_mode": "prerequisite"},
-                    {"plan_id": "QP-2", "subquestion_id": "SQ-2", "execution_mode": "parallel"},
-                ],
+                "query_plan": aud["query_plan"],
                 "iteration_rounds": aud["iteration_rounds"],
                 "subquestion_evidence_matrix": aud["subquestion_evidence_matrix"],
                 "stopping_decision": aud["stopping_decision"],
@@ -113,6 +252,14 @@ def test_positive_and_negatives() -> None:
         (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
         vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
+
+        # Non-deadlocking advisory warning check when V2 fields omitted
+        v1_compat = json.loads(json.dumps(valid_result))
+        v1_compat["result"].pop("pico_decomposition")
+        (out_dir / "result.json").write_text(json.dumps(v1_compat, indent=2), encoding="utf-8")
+        vp_compat = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
+        assert vp_compat.returncode == 0
+        assert json.loads(vp_compat.stdout)["warnings"]
 
         def expect_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_result))
@@ -132,9 +279,11 @@ def test_positive_and_negatives() -> None:
         expect_fail("N9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated sentence xyz"))
         expect_fail("N10_placeholder_text", lambda d: d.__setitem__("status_reason", "TODO search SQ-2"))
 
-        print("ALL challenge-e7598a44 TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
+        print("ALL challenge-e7598a44 TESTS PASSED (Harbor + V2 PICO/Facet + Positive + 10 Negative Checks)")
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
+    test_clean_solvable_v2_facets()
+    test_redteam_w6_regressions()
     test_positive_and_negatives()

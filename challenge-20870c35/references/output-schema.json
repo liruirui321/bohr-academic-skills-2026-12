@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Academic Presentation Output Contract (challenge-20870c35)",
+  "title": "Academic Presentation Output Contract (challenge-20870c35 v2.0)",
   "type": "object",
   "required": ["case_id", "result", "evidence", "status", "status_reason", "uncertainties"],
   "properties": {
@@ -25,9 +25,17 @@
           "properties": {
             "goal": {"type": "string"},
             "audience": {"type": "string"},
+            "audience_level": {
+              "type": "string",
+              "enum": ["specialist_conference", "interdisciplinary", "thesis_defense", "lab_group_meeting"]
+            },
             "duration_minutes": {"type": "number", "minimum": 1},
+            "talk_duration_minutes": {"type": "number", "minimum": 1},
+            "allocated_live_minutes": {"type": "number", "minimum": 0},
             "target_slide_count": {"type": ["integer", "string"]},
-            "actual_slide_count": {"type": "integer", "minimum": 1}
+            "actual_slide_count": {"type": "integer", "minimum": 1},
+            "core_slide_count": {"type": "integer", "minimum": 1},
+            "backup_slide_count": {"type": "integer", "minimum": 0}
           }
         },
         "slides": {
@@ -38,6 +46,10 @@
               "slide_number",
               "layout_name",
               "title",
+              "narrative_stage",
+              "slide_role",
+              "is_backup",
+              "allocated_minutes",
               "key_claim",
               "evidence_strength",
               "on_slide_bullets",
@@ -48,16 +60,38 @@
               "slide_number": {"type": "integer", "minimum": 1},
               "layout_name": {"type": "string"},
               "title": {"type": "string"},
+              "narrative_stage": {
+                "type": "string",
+                "enum": ["hook_gap", "method_design", "quantitative_evidence", "ablation_limitation", "takeaway", "backup_qa"]
+              },
+              "slide_role": {
+                "type": "string",
+                "enum": ["core_visual", "core_text", "backup_qa"]
+              },
+              "is_backup": {"type": "boolean"},
+              "allocated_minutes": {"type": "number", "minimum": 0},
               "key_claim": {"type": "string"},
               "evidence_strength": {"type": "string", "enum": ["strong", "moderate", "preliminary", "limitation", "framing"]},
               "on_slide_bullets": {"type": "array", "items": {"type": "string"}},
               "speaker_notes": {"type": "string"},
               "figure_table_refs": {"type": "array", "items": {"type": "string"}},
+              "evidence_refs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["source_document_id", "locator", "verbatim_excerpt"],
+                  "properties": {
+                    "source_document_id": {"type": "string"},
+                    "locator": {"type": "string"},
+                    "verbatim_excerpt": {"type": "string"}
+                  }
+                }
+              },
               "source_mappings": {
                 "type": "array",
                 "items": {
                   "type": "object",
-                  "required": ["source_document_id", "locator"],
+                  "required": ["source_document_id", "locator", "verbatim_excerpt"],
                   "properties": {
                     "source_document_id": {"type": "string"},
                     "locator": {"type": "string"},

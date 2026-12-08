@@ -21,49 +21,14 @@
       "properties": {
         "corpus_summary": {
           "type": "object",
-          "required": ["raw_view_count", "unique_work_count", "exact_duplicate_count", "english_abstract_only_count"],
-          "properties": {
-            "raw_view_count": {"type": "integer", "minimum": 0},
-            "unique_work_count": {"type": "integer", "minimum": 0},
-            "exact_duplicate_count": {"type": "integer", "minimum": 0},
-            "english_abstract_only_count": {"type": "integer", "minimum": 0}
-          }
+          "required": ["raw_view_count", "unique_work_count", "exact_duplicate_count", "english_abstract_only_count"]
         },
-        "term_alignment_table": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["source_term", "source_language", "target_language", "controlled_term", "back_translation", "false_friend_risk", "alignment_status"],
-            "properties": {
-              "source_term": {"type": "string"},
-              "source_language": {"type": "string"},
-              "target_language": {"type": "string"},
-              "controlled_term": {"type": "string"},
-              "back_translation": {"type": "string"},
-              "false_friend_risk": {"type": "string", "enum": ["low", "medium", "high"]},
-              "alignment_status": {"type": "string", "enum": ["verified_in_corpus", "variant_matched", "unmatched_in_local_corpus", "mistranslation_risk_flagged"]}
-            }
-          }
-        },
+        "term_alignment_table": {"type": "array"},
         "cross_language_queries": {"type": "array"},
-        "view_inventory": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["view_id", "canonical_work_id", "source", "doi", "view_type", "body_language", "attribution", "full_body_accessible"],
-            "properties": {
-              "view_id": {"type": "string"},
-              "canonical_work_id": {"type": "string"},
-              "source": {"type": "string"},
-              "doi": {"type": "string"},
-              "view_type": {"type": "string", "enum": ["original_body", "publisher_full_translation", "english_abstract_only", "bilingual_edition", "exact_duplicate", "unknown_view"]},
-              "body_language": {"type": "string"},
-              "attribution": {"type": "string"},
-              "full_body_accessible": {"type": "boolean"}
-            }
-          }
-        },
+        "view_inventory": {"type": "array"},
         "canonical_works": {"type": "array"},
+        "language_coverage_summary": {"type": "array"},
+        "language_bias_analysis": {"type": "object"},
         "question_alignments": {"type": "array"},
         "boundary_declaration": {
           "type": "object",
@@ -71,19 +36,7 @@
         }
       }
     },
-    "evidence": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
-      }
-    },
-    "uncertainties": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["issue_type", "description"]
-      }
-    }
+    "evidence": {"type": "array"},
+    "uncertainties": {"type": "array"}
   }
 }

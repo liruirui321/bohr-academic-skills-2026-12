@@ -2,6 +2,8 @@
 """
 10-point deterministic output & provenance validator for challenge-e7598a44
 (Research-Question-Driven Iterative Search).
+Exits 1 ONLY on fatal contract/integrity/grounding failures; emits advisory V2
+hints in warnings[] with exit 0 to prevent validator deadlocks.
 """
 
 from __future__ import annotations
@@ -14,7 +16,13 @@ from typing import Any
 
 ALLOWED_STATUS = {"success", "partial", "cannot_determine", "failed"}
 ALLOWED_COV_STATUS = {"supported", "conflicting_evidence", "partial_gap", "unsupported_in_snapshot"}
-ALLOWED_STOP_REASONS = {"evidence_sufficient", "marginal_gain_exhausted", "manual_review_required", "snapshot_boundary_reached"}
+ALLOWED_STOP_REASONS = {
+    "evidence_sufficient",
+    "marginal_gain_exhausted",
+    "manual_review_required",
+    "snapshot_boundary_reached",
+    "partial_coverage_with_gaps",
+}
 ALLOWED_EXEC_MODES = {"prerequisite", "parallel"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
 FALSE_LIVE_RE = re.compile(
@@ -33,7 +41,7 @@ def collect_corpus_strings(input_dir: Path | None, audit_data: dict[str, Any] | 
         chunks.append(json.dumps(audit_data, ensure_ascii=False))
     if input_dir and input_dir.exists():
         for p in sorted(input_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml"):
+            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml", ".ris", ".bib"):
                 try:
                     chunks.append(p.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
@@ -161,10 +169,11 @@ def validate(
             errors.append(f"subquestion_evidence_matrix IDs ({sorted(mat_ids)}) do not match subquestions ({sorted(sq_ids)})")
 
     stop = body.get("stopping_decision", {})
+    unc = res.get("uncertainties", [])
     if not isinstance(stop, dict) or stop.get("stop_reason") not in ALLOWED_STOP_REASONS:
         errors.append(f"stopping_decision.stop_reason invalid: {stop.get('stop_reason')!r}")
-    elif gaps_present and stop.get("stop_reason") == "evidence_sufficient":
-        errors.append("stopping_decision cannot claim 'evidence_sufficient' while gaps or conflicts remain")
+    elif (gaps_present or status == "partial") and stop.get("stop_reason") == "evidence_sufficient":
+        errors.append("stopping_decision cannot claim 'evidence_sufficient' while gaps, conflicts, or partial status remain")
 
     # 9. Boundary declaration & Evidence grounding
     bdec = body.get("boundary_declaration", {})
@@ -195,6 +204,11 @@ def validate(
     unc = res.get("uncertainties", [])
     if gaps_present and not unc and status == "success":
         errors.append("status cannot be 'success' with empty uncertainties when gaps or conflicts exist")
+
+    # Advisory V2 enrichment hints (non-deadlocking: warnings only, exit 0)
+    for v2_field in ("pico_decomposition", "question_facet_coverage_matrix", "record_facet_matrix"):
+        if not body.get(v2_field):
+            warnings.append(f"Advisory: V2 field '{v2_field}' absent in result")
 
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 

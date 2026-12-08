@@ -17,6 +17,11 @@
       "description": "Record providing only an English title/abstract while full body is unavailable or in another language."
     },
     {
+      "code": "non_english_abstract_only",
+      "counts_as_full_body": false,
+      "description": "Record providing only a non-English abstract (e.g., de_abstract_only, fr_abstract_only, zh_abstract_only, ja_abstract_only) without full body."
+    },
+    {
       "code": "bilingual_edition",
       "counts_as_full_body": true,
       "description": "Single publication containing parallel full text in two languages."

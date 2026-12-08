@@ -2,6 +2,8 @@
 """
 10-point deterministic validator for challenge-802a7115
 (Cross-Language Literature Search & View Alignment).
+Non-deadlocking: advisory V2 enrichment hints go to warnings[] with exit 0;
+only fatal contract/conservation/grounding/placeholder errors exit 1.
 """
 
 from __future__ import annotations
@@ -17,10 +19,22 @@ ALLOWED_VIEW_TYPES = {
     "original_body",
     "publisher_full_translation",
     "english_abstract_only",
+    "non_english_abstract_only",
+    "de_abstract_only",
+    "fr_abstract_only",
+    "zh_abstract_only",
+    "ja_abstract_only",
+    "pt_abstract_only",
+    "es_abstract_only",
     "bilingual_edition",
     "exact_duplicate",
     "unknown_view",
 }
+
+
+def is_abstract_only_view(view_type: Any) -> bool:
+    vt = str(view_type or "")
+    return vt == "english_abstract_only" or vt.endswith("_abstract_only")
 ALLOWED_ALIGN_STATUS = {
     "verified_in_corpus",
     "variant_matched",
@@ -44,7 +58,7 @@ def collect_corpus_strings(input_dir: Path | None, analysis_data: dict[str, Any]
         chunks.append(json.dumps(analysis_data, ensure_ascii=False))
     if input_dir and input_dir.exists():
         for p in sorted(input_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml"):
+            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml", ".ris", ".bib"):
                 try:
                     chunks.append(p.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
@@ -152,8 +166,8 @@ def validate(
             for req in ("view_id", "canonical_work_id", "source", "doi", "body_language", "attribution"):
                 if not str(v.get(req, "")).strip():
                     errors.append(f"view_inventory[{idx}] missing '{req}'")
-            if v.get("view_type") == "english_abstract_only" and v.get("full_body_accessible") is True:
-                errors.append(f"view_inventory[{idx}] ({vid}) is english_abstract_only yet sets full_body_accessible=True")
+            if is_abstract_only_view(v.get("view_type")) and v.get("full_body_accessible") is True:
+                errors.append(f"view_inventory[{idx}] ({vid}) is abstract-only ({v.get('view_type')}) yet sets full_body_accessible=True")
 
     # 7. Canonical works consistency
     works = body.get("canonical_works", [])
@@ -195,16 +209,20 @@ def validate(
             ex = str(ev.get("verbatim_excerpt", ""))
             if ex.strip() and corpus_norm and norm_cmp(ex) not in corpus_norm:
                 errors.append(f"evidence[{idx}] verbatim_excerpt is not grounded in local input/analysis corpus")
-            # Prevent abstract-only view from being cited as full_body_verified
             cited_vid = str(ev.get("view_id") or "")
-            if cited_vid in view_map and view_map[cited_vid].get("view_type") == "english_abstract_only" and ev.get("evidence_scope") == "full_body":
-                errors.append(f"evidence[{idx}] claims full_body scope on english_abstract_only view {cited_vid}")
+            if cited_vid in view_map and is_abstract_only_view(view_map[cited_vid].get("view_type")) and ev.get("evidence_scope") == "full_body":
+                errors.append(f"evidence[{idx}] claims full_body scope on abstract-only view {cited_vid}")
 
     # 10. Uncertainty honesty
     unc = res.get("uncertainties", [])
     if isinstance(cs.get("english_abstract_only_count"), int) and cs["english_abstract_only_count"] > 0:
         if not unc and status == "success":
             errors.append("status cannot be 'success' with empty uncertainties when english_abstract_only views exist")
+
+    # Advisory V2 enrichment hints (non-deadlocking: warnings only, exit 0)
+    for v2_field in ("language_coverage_summary", "language_bias_analysis"):
+        if not body.get(v2_field):
+            warnings.append(f"Advisory: V2 field '{v2_field}' absent in result")
 
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 

@@ -1,23 +1,23 @@
 # Cross-Language Search & View Alignment Playbook (`challenge-802a7115`)
 
-## 1. Work vs. View Separation
-A single scientific **work** may appear across multiple **views** in multilingual corpora:
-1. `original_body`: Original full-text publication in its native language (e.g., Portuguese `pt`, English `en`, Chinese `zh`, German `de`, Japanese `ja`).
-2. `publisher_full_translation`: Official full-text translation issued by the publisher or journal (linked via `translation_of`, `canonical_work_id`, or paired DOI).
-3. `english_abstract_only`: Metadata/abstract record in English where the full body is either absent or published in another language (`full_body_accessible: false`).
-4. `bilingual_edition`: Single record/PDF containing side-by-side full bodies in two languages.
-5. `exact_duplicate`: Exact re-export or mirror of an already-counted view.
+## 1. Cross-Script Work vs. View Deduplication
+A single scientific **work** may appear across multiple **views** and scripts (`en`, `zh`, `ja`, `de`, `fr`, `pt`, `es`):
+1. `original_body`, `publisher_full_translation`, `bilingual_edition`, `english_abstract_only`, `exact_duplicate`, `unknown_view`.
+2. **Cross-script deduplication tiers**:
+   - Tier 1: `work_id`/`canonical_work_id` or `translation_of` DOI link.
+   - Tier 2: Normalized DOI match (with collision guard if same-language titles have Jaccard `< 0.35`).
+   - Tier 3: Normalized original or English-normalized title (`title_en_normalized`) Jaccard `>= 0.85`.
+   - Tier 4: Normalized first-author surname + publication year + (`translated_title` Jaccard `>= 0.60` or shared multilingual concepts `>= 2`).
+   - Never double-count the same paper indexed in both English and Chinese/Japanese/German/Portuguese!
 
-**Conservation rule**:
-- Never count two views of the same underlying study as two separate studies (`unique_work_count <= raw_view_count - exact_duplicate_count`).
-- Always record both `metadata_language` and `body_language` separately.
+## 2. Controlled Multilingual Terminology & False-Cognate Traps
+- Map domain concepts across `en <-> zh <-> de/fr/ja/pt` (`细胞焦亡` <-> `pyroptosis` <-> `パイロトーシス` <-> `Pyroptose` <-> `piroptose`).
+- Distinguish true concept equivalents from **false cognates / literal calques**:
+  - German `Gift` = poison/toxin (NOT English `"gift"`), `aktuell`/`actuel`/`atual` = current (NOT `"actual"`), `contrôle` = monitoring/inspection.
+  - Literal calques `"cell scorched death"` (`细胞焦亡` -> `pyroptosis`) and `"iron death"` (`铁死亡` -> `ferroptosis`).
+- Flag high-risk lexical traps as `mistranslation_risk_flagged` with `literal_trap_warning`.
 
-## 2. Controlled Terminology & Back-Translation Protocol
-- **Avoid raw sentence machine translation**: decompose the research question into core scientific concepts (entity, mechanism, method, condition).
-- **Discipline-controlled terms**: map each concept to established domain terminology in each target language (e.g., `细胞焦亡` <-> `pyroptosis`, not literal `"cell scorched death"`).
-- **Back-translation verification**: back-translate non-native candidate terms to the source language and assign `false_friend_risk` (`low`, `medium`, `high`). Any `high` risk term (abbreviation collision, literal calque, or semantic drift) must be verified against actual corpus text before being used as evidence.
-
-## 3. Attribution & Boundary Rules
-- Every view in `view_inventory[]` must retain `view_id`, `canonical_work_id`, `source`, `doi` (or explicit `"missing"`), `view_type`, `body_language`, and `attribution`.
-- An `english_abstract_only` view **cannot** support claims about body-only methods, tables, or statistical values not present in the abstract.
-- Offline/local snapshot boundaries must be reported honestly (`live_remote_coverage: "not_checked_offline"`). Never claim coverage of unseen languages or newly fabricated studies.
+## 3. Per-Language Coverage & Language-Bias Gap Warnings
+- Report `language_coverage_summary[]` (`raw_view_count`, `unique_work_count`, `full_body_work_count`, `abstract_only_work_count`, `share_of_unique_works`).
+- Report `language_bias_analysis`: quantify `english_only_recall_rate` and raise an explicit `language_bias_gap` warning whenever non-English studies introduce differing or contradictory outcome directions (`conclusion_shift_detected: true`).
+- Preserve verbatim bilingual provenance (`title_original`, `title_en_normalized`, `original_script`) and never cite `english_abstract_only` as full-body proof.

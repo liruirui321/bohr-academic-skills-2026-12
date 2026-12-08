@@ -18,6 +18,8 @@
         "boundary_declaration"
       ],
       "properties": {
+        "pico_decomposition": {"type": "array"},
+        "master_boolean_query": {"type": "string"},
         "subquestions": {
           "type": "array",
           "items": {
@@ -27,6 +29,10 @@
         },
         "query_plan": {"type": "array"},
         "iteration_rounds": {"type": "array"},
+        "round_diagnostics": {"type": "array"},
+        "query_refinements": {"type": "array"},
+        "question_facet_coverage_matrix": {"type": "array"},
+        "record_facet_matrix": {"type": "array"},
         "subquestion_evidence_matrix": {
           "type": "array",
           "items": {

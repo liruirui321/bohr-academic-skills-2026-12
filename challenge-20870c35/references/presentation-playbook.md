@@ -1,31 +1,27 @@
-# Academic Presentation Organization Playbook (`challenge-20870c35`)
+# Academic Presentation Organization Playbook (`challenge-20870c35`, v2.0)
 
-## 1. Audience & Goal Calibration
+## 1. Audience-Level & Time-Budget Calibration
 
-| Scenario | Primary Goal | Background Depth | Evidence Focus | Pacing |
-| --- | --- | --- | --- | --- |
-| Lab Group Meeting | Clarify method choices, bottlenecks, next steps | Low (shared domain) | Failure cases, ablations, raw checks | 1.0–1.5 min/slide |
-| Thesis Defense | Prove originality, rigor, scope boundaries | Medium | Core mechanism, baselines, limitations | 1.0–1.5 min/slide |
-| Review / Grant Panel | Justify conclusion strength & feasibility | Medium–High | High-level problem, key quantitative gain, risk mitigation | 1.5–2.0 min/slide |
-| Conference Talk | Communicate one memorable takeaway clearly | High (broad audience) | Hook, visual intuition, headline metric | 1.0 min/slide |
+| `audience_level` | Primary Goal | Background & Jargon | Time Allocation Rule |
+| --- | --- | --- | --- |
+| `specialist_conference` | Prove novelty & headline SOTA gain quickly | Domain jargon ok; <= 1 framing slide | `1.0–1.5 min/core slide`; `sum <= talk_duration_minutes` |
+| `interdisciplinary` | Convey intuition & cross-field value | Define acronyms; avoid unglossed math walls | `1.2–2.0 min/core slide`; move equations to `backup_qa` |
+| `thesis_defense` | Defend originality, rigor & boundaries | Formal definitions + full baseline contrast | `1.2–2.0 min/core slide`; triage appendix to `backup_qa` |
+| `lab_group_meeting` | Diagnose bottlenecks & align next steps | Minimal background; foreground ablations/failures | `1.0–1.8 min/core slide`; raw logs to `backup_qa` |
 
-## 2. Single-Claim & Non-Duplicate Notes Discipline
+## 2. Strict 1-Claim-Per-Slide Arc & Evidence Binding
 
-- **One Slide = One Claim**: `key_claim` is an active, falsifiable takeaway sentence (not a generic topic label like "Results").
-- **Evidence Strength Tagging**: Label every `key_claim` honestly as `strong` (replicated/statistically tested), `moderate`, `preliminary`, or `limitation`.
-- **On-Slide vs. Speaker Notes**:
-  - `on_slide_bullets`: concise phrases (`<= 5` bullets, `<= 15` words per bullet when possible) plus figure/table callouts.
-  - `speaker_notes`: full spoken flow (opening bridge -> walk through figure axes/comparisons -> closing transition to next slide). Must **not** copy-paste `on_slide_bullets`.
+- **Narrative Arc**: Order live slides cleanly along `hook_gap -> method_design -> quantitative_evidence -> ablation_limitation -> takeaway` rather than dumping paper sections verbatim.
+- **Unique `key_claim`**: Every slide must state one falsifiable takeaway sentence (never generic labels like `"Results"` or `"Methods"` and never duplicating another slide's claim).
+- **Verbatim Metric & Figure Binding**: Every quantitative number, percentage, p-value, or `Fig./Table` on a slide must bind via `evidence_refs` / `source_mappings` to an actual `/input` `source_document_id`, `locator`, and `verbatim_excerpt`. **Zero ungrounded metric claims or vague slide-only hype.**
+- **Zero Overstuffed Slides**: Keep `on_slide_bullets <= 5` concise phrases (`<= 140 chars` each); place transitions, pacing cues, and spoken context in distinct `speaker_notes` (Jaccard `<= 0.72`).
 
-## 3. Master Template & Starting Deck Rules
+## 3. Visual vs. Backup-Slide Triage
 
-- When `/input` supplies a `.pptx` template or starting deck:
-  - Inspect `slide_layouts[]` and select matching layouts (`Title Slide`, `Title and Content`, `Two Content`, `Section Header`, etc.) rather than building blank unstyled shapes.
-  - Keep existing master colors, typography, and slide dimensions intact.
-  - When adapting a starting deck, preserve required IDs/sections and document edits in change records.
+- Tag each slide `slide_role` (`core_visual` | `core_text` | `backup_qa`) and `is_backup` (`true`/`false`).
+- When appendix tables, extended ablations, or sensitivity sweeps exceed `talk_duration_minutes`, move them to `backup_qa` (`is_backup: true`, `allocated_minutes: 0`) and cross-reference them in `qa_prep[].target_slide`.
 
-## 4. Visual Preview & Honest Uncertainty Handling
+## 4. Master Template, Preview & Honest Status Rules
 
-- Always attempt real PDF + PNG rendering (`soffice --headless --convert-to pdf` + `pdftoppm -png`) and verify non-empty preview outputs.
-- If `soffice` is not available, record `render_status: "renderer_unavailable"` honestly in `render_artifacts` and `uncertainties[]`. Never fabricate preview screenshots.
-- Technical OOXML validity checks do **not** certify scientific accuracy; every numeric claim and figure caption on slides must map back to `/input` source documents.
+- Preserve master `slide_layouts[]`, theme dimensions, and image aspect ratios without text/figure overlap.
+- Attempt real PDF/PNG preview rendering (`soffice` + `pdftoppm`). If `soffice` is absent, set `render_status: "renderer_unavailable"` honestly in `render_artifacts` while keeping `status: "success"` and `uncertainties: []` on clean solvable decks.

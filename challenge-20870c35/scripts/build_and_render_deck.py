@@ -55,6 +55,9 @@ def build_deck(plan: dict[str, Any], template_path: Path | None, input_dir: Path
         slide = prs.slides.add_slide(layout)
 
         title_text = str(s.get("title") or f"Slide {idx}")
+        is_backup = bool(s.get("is_backup")) or s.get("slide_role") == "backup_qa" or s.get("narrative_stage") == "backup_qa"
+        if is_backup and not title_text.lower().startswith(("backup", "[backup")):
+            title_text = f"[Backup Q&A] {title_text}"
         if slide.shapes.title:
             slide.shapes.title.text = title_text
         else:
@@ -74,7 +77,7 @@ def build_deck(plan: dict[str, Any], template_path: Path | None, input_dir: Path
         lines_to_render: list[str] = []
         if claim and idx > 1:
             tag = f" [{strength}]" if strength else ""
-            lines_to_render.append(f"Takeaway{tag}: {claim}")
+            lines_to_render.append(f"Claim{tag}: {claim}")
         lines_to_render.extend(bullets)
 
         if body_ph is not None:
@@ -93,22 +96,31 @@ def build_deck(plan: dict[str, Any], template_path: Path | None, input_dir: Path
                 p.text = f"• {line}"
                 p.font.size = Pt(15)
 
-        # Optional image placement
+        # Optional image placement preserving aspect ratio
         img_rel = s.get("image_path")
         if img_rel:
             img_file = Path(img_rel) if Path(img_rel).is_absolute() else (input_dir / str(img_rel))
             if img_file.exists() and img_file.is_file():
-                slide.shapes.add_picture(str(img_file), Inches(8.2), Inches(1.5), width=Inches(4.5))
+                pic = slide.shapes.add_picture(str(img_file), Inches(8.2), Inches(1.5), width=Inches(4.4))
+                if pic.height > Inches(4.8):
+                    scale = Inches(4.8) / pic.height
+                    pic.height = Inches(4.8)
+                    pic.width = int(pic.width * scale)
 
-        # Speaker notes (always distinct spoken narrative)
+        # Speaker notes (distinct spoken narrative + pacing/stage cues)
         notes_text = str(s.get("speaker_notes") or "").strip()
         if notes_text:
+            stage = s.get("narrative_stage")
+            alloc = s.get("allocated_minutes")
+            prefix = f"[Stage: {stage} | Pacing: {alloc} min]\n" if (stage and alloc is not None) else ""
             notes_slide = slide.notes_slide
-            notes_slide.notes_text_frame.text = notes_text
+            notes_slide.notes_text_frame.text = f"{prefix}{notes_text}"
 
         built_slides.append({
             "slide_number": idx,
             "assigned_layout": layout.name,
+            "slide_role": s.get("slide_role", "backup_qa" if is_backup else "core_text"),
+            "allocated_minutes": s.get("allocated_minutes"),
             "has_notes": bool(notes_text),
         })
 
@@ -189,7 +201,8 @@ def main() -> int:
         brief = json.loads(Path(args.brief).read_text(encoding="utf-8"))
         tp = brief.get("constraints", {}).get("template_path")
         if tp:
-            tpl = Path(tp)
+            cand_tpl = Path(tp)
+            tpl = cand_tpl if cand_tpl.is_absolute() else (input_dir / cand_tpl)
 
     deck_info = build_deck(plan, tpl, input_dir, Path(args.out_pptx))
     render_info = render_previews(Path(args.out_pptx), Path(args.preview_dir))

@@ -1,84 +1,65 @@
 ---
 name: cross-language-literature-search
-version: 1.0.0
+version: 2.0.0
 description: >-
-  Source-bound cross-language scientific literature search, terminology alignment, and
-  work/view deduplication skill (challenge-802a7115). Aligns bidirectional cross-language
-  queries across multilingual corpora (e.g., Portuguese, English, Chinese, Japanese, German),
-  distinguishes original bodies, publisher full translations, English-abstract-only records,
-  and exact duplicates, preserves DOI/source/body-language attribution, verifies terminology
-  via back-translation risk checks, and prevents fabricated live coverage or full-text claims.
+  Source-bound cross-language scientific literature search, multilingual terminology &
+  false-cognate auditing, cross-script deduplication, and language-bias analysis skill
+  (challenge-802a7115). Maps concept equivalents across en/zh/de/fr/ja/pt, separates true
+  equivalents from literal/false-cognate traps, deduplicates across DOI and cross-script
+  translated title/author-year, accounts per-language coverage and bias shifts, preserves
+  bilingual verbatim provenance, and validates outputs without deadlocking.
 ---
 
 # Cross-Language Literature Search & View Alignment (`challenge-802a7115`)
 
-Follow this 5-step protocol for every case (`/input/case.json`, `/input/task.md`, and supplied multilingual records, Crossref/EuropePMC/publisher payloads, or PDFs). Work under `/app/work`, write final deliverables to `/app/output` (including `result.json` with `case_id` and all `output_contract` fields), and never fabricate live remote coverage, unseen languages, or unverified full-text content.
+Audit `/input` (`case.json`, `task.md`, `.json`/`.jsonl`/`.csv`/`.tsv`/`.ris`/`.bib`/`.pdf`, Crossref/EuropePMC/CNKI/J-STAGE/SciELO payloads). Work under `/app/work`, deliver `/app/output/result.json` (matching `case_id` and `output_contract`) with zero unrequested sidecars, and never fabricate live coverage, unseen languages, or unverified full-text claims.
 
 ---
 
-## Step 1 — Inventory Input Scope, Languages & Views
+## Step 1 — Inventory Languages, Scripts & Views (`< 2s`)
 
 Run the zero-dependency cross-language analyzer first:
 ```bash
-python3 -B /skills/weekly-skill/scripts/analyze_crosslingual.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/analyze_crosslingual.py \
   --input-dir /input \
   --out /app/work/crosslingual_analysis.json \
   --md-out /app/work/crosslingual_report.md
 ```
-Confirm from `/app/work/crosslingual_analysis.json`:
-- `case_id`, `output_contract`, research questions, and declared source/target languages in `case.json` and `task.md`.
-- Every local file discovered (JSON, CSV/TSV, PDF previews via `pdftotext` when available).
-- Exact separation between **metadata/abstract language** and **actual body language** (`body_language`). Never assume full-text language from a translated title or English abstract.
+Inspect `/app/work/crosslingual_analysis.json`:
+- Verify `case_id`, `output_contract`, `pdf_previews` (`needs_ocr`), and `boundary_declaration` (`live_remote_coverage: "not_checked_offline"`, `unseen_language_claim: false`, `new_study_claim: false`).
+- Keep `metadata_language` separate from actual `body_language`, and preserve `title_original`, `title_en_normalized`, and `original_script`.
 
 ---
 
-## Step 2 — Build Controlled Terminology & Back-Translation Table
+## Step 2 — Multilingual Terminology & False-Cognate Auditing
 
-1. Extract domain concepts from each research question and map them across declared languages into `term_alignment_table[]`:
-   - `source_term`, `source_language`, `target_language`, `controlled_term` (discipline-standard phrasing, not literal machine translation), `synonyms_and_variants[]`, `back_translation`, and `false_friend_risk` (`low`, `medium`, `high`).
-2. Flag high-risk lexical traps (false friends, polysemous abbreviations, literal word-for-word calques) and record `alignment_status` (`verified_in_corpus`, `variant_matched`, `unmatched_in_local_corpus`, `mistranslation_risk_flagged`).
-3. Keep all query transformations deterministic and auditable—record exact per-language query strings in `cross_language_queries[]`.
-
----
-
-## Step 3 — Classify Views & Deduplicate to Canonical Works
-
-Never double-count translations or exact copies as independent studies:
-1. Classify every retrieved/supplied record (`view_inventory[]`) into one of the canonical `view_type` enums defined in [view-taxonomy.json](references/view-taxonomy.json):
-   - `original_body`: primary full-text work in its original publication language (e.g., Portuguese or English).
-   - `publisher_full_translation`: authorized publisher full-text translation linked to a primary work.
-   - `english_abstract_only`: English title/abstract record where full body is absent or in another language (`full_body_accessible: false`).
-   - `bilingual_edition`: parallel-text publication containing two full language bodies.
-   - `exact_duplicate`: identical work/view repeated across sources or exports.
-2. Deduplicate views into canonical works (`canonical_works[]`) using normalized DOI, PMID, `work_id`/`translation_of`, or title+author+year matching.
-3. Preserve arithmetic conservation:
-   - `raw_view_count` = total input view records
-   - `exact_duplicate_count` = views flagged `exact_duplicate`
-   - `unique_work_count <= raw_view_count - exact_duplicate_count`
-   - Every view in `view_inventory[]` must map to a `canonical_work_id` and preserve `source`, `doi` (or explicit `"missing"`), `body_language`, `view_type`, and `attribution`.
+1. Inspect `term_alignment_table[]` (`en <-> zh <-> de/fr/ja/pt`) and `cross_language_queries[]`:
+   - Separate discipline-controlled equivalents (`细胞焦亡` <-> `pyroptosis`) from false cognates (`Gift` poison vs gift, `aktuell`/`atual` current vs actual) and literal calques (`"cell scorched death"`, `"iron death"`).
+   - Flag high-risk lexical traps as `mistranslation_risk_flagged` with `back_translation` and `literal_trap_warning`.
+   - Keep `cross_language_queries[]` deterministic per declared/observed target language using controlled terms.
 
 ---
 
-## Step 4 — Align Evidence & Enforce Cross-Language Boundaries
+## Step 3 — Cross-Script Deduplication, Language Coverage & Bias Gaps
 
-1. Match each research question (`question_alignments[]`) to canonical works and specific views, quoting `verbatim_excerpt` directly from the source record or extracted PDF text.
-2. **Hard boundary rules**:
-   - Do **not** cite an `english_abstract_only` view as proof of full-body experimental details absent from the abstract.
-   - Do **not** claim live remote database coverage (`live_remote_coverage: "not_checked_offline"`), coverage of unseen languages outside input scope, or newly invented studies.
-   - Explicitly record language mismatches, missing DOIs, translation divergences, and abstract-only limits inside `uncertainties[]`.
-3. Write `/app/output/result.json` matching [output-schema.json](references/output-schema.json).
+1. Classify every record in `view_inventory[]` using [view-taxonomy.json](references/view-taxonomy.json) (`original_body`, `publisher_full_translation`, `english_abstract_only`, `bilingual_edition`, `exact_duplicate`, `unknown_view`).
+2. Deduplicate into `canonical_works[]` across DOI, `work_id`/`translation_of`, normalized title, and **cross-script** translated title or first-author+year+concept (`unique_work_count <= raw_view_count - exact_duplicate_count`) so multilingual versions are NEVER double-counted.
+3. Report per-language coverage (`language_coverage_summary[]`) and `language_bias_analysis` — flag `language_bias_gap` when non-English works shift or contradict English-only conclusions.
 
 ---
 
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
+## Step 4 — Bilingual Evidence Grounding, Status & Non-Deadlocking Validation
 
+1. Align `question_alignments[]` (`matched_work_ids[]` vs `abstract_only_work_ids[]`); never cite `english_abstract_only` as `full_body` proof. Quote verbatim bilingual excerpts preserving original script + English normalization.
+2. Set `status: "success"` on clean solvable local benchmarks (full bodies accessible, valid DOIs, zero false-cognate/OCR/conflict/language-bias blockers); use `"partial"` when genuine limits exist, and write `/app/output/result.json` matching [output-schema.json](references/output-schema.json).
+3. Run the deterministic validator before delivery:
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_crosslingual_output.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_crosslingual_output.py \
   --case-json /input/case.json \
   --analysis-json /app/work/crosslingual_analysis.json \
   --out-dir /app/output \
+  --input-dir /input \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (work/view conservation error, missing `body_language`/`view_type`/`attribution`, unverified `abstract_only` full-text claim, ungrounded `verbatim_excerpt`, false live/unseen-language claim, or placeholder text) until exit code `0`.
-
-For detailed matching, back-translation audit, and deduplication rules, read [crosslingual-playbook.md](references/crosslingual-playbook.md).
+- **Exit `1`**: Fatal contract/conservation/abstract-only/grounding error — fix and re-run once. **Exit `0` with `warnings[]`**: Advisory hints only.
+- See [crosslingual-playbook.md](references/crosslingual-playbook.md) for cross-script dedup and back-translation rules.

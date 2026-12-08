@@ -1,42 +1,76 @@
 {
-  "templates_version": "1.0.0",
+  "templates_version": "2.0.0",
+  "narrative_arc_stages": [
+    "hook_gap",
+    "method_design",
+    "quantitative_evidence",
+    "ablation_limitation",
+    "takeaway",
+    "backup_qa"
+  ],
   "archetypes": [
     {
-      "id": "group_meeting_progress",
-      "audience": "lab_peers_and_advisor",
-      "typical_minutes": 15,
+      "id": "specialist_conference",
+      "audience_level": "specialist_conference",
+      "typical_minutes": 12,
+      "minutes_per_core_slide": [1.0, 1.5],
+      "jargon_policy": "Standard domain terms allowed; compress textbook background to <= 1 slide.",
+      "backup_triage_trigger": "Move extended ablations, hyperparameter grids, and supplementary tables to backup_qa.",
       "slide_sequence": [
-        "Title & Core Question",
-        "Bottleneck / Motivation",
-        "Experimental or Algorithmic Setup",
-        "Key Results & Diagnostic Plots",
-        "Failure Modes & Ablations",
-        "Next Milestones & Open Risks"
+        {"stage": "hook_gap", "role": "core_text", "title": "Problem Gap & Core Claim"},
+        {"stage": "method_design", "role": "core_visual", "title": "Core Mechanism & Architecture"},
+        {"stage": "quantitative_evidence", "role": "core_visual", "title": "Primary Quantitative Benchmark"},
+        {"stage": "ablation_limitation", "role": "core_visual", "title": "Ablations & Boundary Conditions"},
+        {"stage": "takeaway", "role": "core_text", "title": "Takeaway & Practical Scope"},
+        {"stage": "backup_qa", "role": "backup_qa", "title": "Backup: Extended Sensitivity & Appendix Tables"}
       ]
     },
     {
-      "id": "thesis_defense_or_review",
-      "audience": "review_committee",
+      "id": "interdisciplinary",
+      "audience_level": "interdisciplinary",
+      "typical_minutes": 10,
+      "minutes_per_core_slide": [1.2, 2.0],
+      "jargon_policy": "Define domain acronyms explicitly on first slide; prioritize conceptual intuition over dense equations.",
+      "backup_triage_trigger": "Keep math proofs and per-dataset sub-tables in backup_qa slides.",
+      "slide_sequence": [
+        {"stage": "hook_gap", "role": "core_visual", "title": "Shared Real-World Gap & Why It Matters"},
+        {"stage": "method_design", "role": "core_visual", "title": "Intuitive Pipeline (Plain-Language Mechanism)"},
+        {"stage": "quantitative_evidence", "role": "core_visual", "title": "Headline Quantitative Gain"},
+        {"stage": "ablation_limitation", "role": "core_text", "title": "Scope Boundaries & Open Risks"},
+        {"stage": "takeaway", "role": "core_text", "title": "Single Memorable Takeaway"},
+        {"stage": "backup_qa", "role": "backup_qa", "title": "Backup: Formal Definitions & Supplementary Tables"}
+      ]
+    },
+    {
+      "id": "thesis_defense",
+      "audience_level": "thesis_defense",
       "typical_minutes": 20,
+      "minutes_per_core_slide": [1.2, 2.0],
+      "jargon_policy": "Rigorous formal definitions with explicit baseline comparisons and falsifiable scope.",
+      "backup_triage_trigger": "Triage appendix sensitivity analyses and full error breakdowns into backup_qa anchored to qa_prep[].",
       "slide_sequence": [
-        "Title & Thesis Statement",
-        "Research Gap & Concrete Objective",
-        "Method Architecture & Design Rationale",
-        "Primary Validation vs Baselines",
-        "Mechanism / Error Analysis",
-        "Limitations, Scope & Takeaway Summary",
-        "Backup: Extended Data & Q&A Anchors"
+        {"stage": "hook_gap", "role": "core_text", "title": "Thesis Statement & Research Gap"},
+        {"stage": "method_design", "role": "core_visual", "title": "Method Design & Identification Strategy"},
+        {"stage": "quantitative_evidence", "role": "core_visual", "title": "Primary Validation vs. Baselines"},
+        {"stage": "ablation_limitation", "role": "core_visual", "title": "Ablations, Controls & Limitations"},
+        {"stage": "takeaway", "role": "core_text", "title": "Original Contribution & Takeaway"},
+        {"stage": "backup_qa", "role": "backup_qa", "title": "Backup: Appendix Sensitivity & Defense Q&A"}
       ]
     },
     {
-      "id": "lightning_conference_talk",
-      "audience": "broad_conference_peers",
-      "typical_minutes": 8,
+      "id": "lab_group_meeting",
+      "audience_level": "lab_group_meeting",
+      "typical_minutes": 15,
+      "minutes_per_core_slide": [1.0, 1.8],
+      "jargon_policy": "Shared lab context; skip high-level motivation and foreground diagnostics, failure modes, and next experiments.",
+      "backup_triage_trigger": "Move raw per-run logs and secondary plots to backup_qa.",
       "slide_sequence": [
-        "Hook & Single Takeaway",
-        "Core Mechanism (Visual)",
-        "Headline Benchmark Result",
-        "Practical Scope & Conclusion"
+        {"stage": "hook_gap", "role": "core_text", "title": "Current Bottleneck & Hypothesis"},
+        {"stage": "method_design", "role": "core_visual", "title": "Experimental / Algorithmic Setup"},
+        {"stage": "quantitative_evidence", "role": "core_visual", "title": "Diagnostic Metrics vs. Baseline"},
+        {"stage": "ablation_limitation", "role": "core_visual", "title": "Failure Modes & Ablations"},
+        {"stage": "takeaway", "role": "core_text", "title": "Next Concrete Milestone"},
+        {"stage": "backup_qa", "role": "backup_qa", "title": "Backup: Extended Run Logs & Hyperparameters"}
       ]
     }
   ]

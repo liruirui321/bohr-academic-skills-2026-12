@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Unit, 10 negative integrity, and Harbor compliance tests for challenge-802a7115.
+Unit, V2 cross-script/bias/false-cognate, 10 negative integrity, and Harbor compliance tests
+for challenge-802a7115.
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_crosslingual_skill.py
 """
 
@@ -36,7 +37,11 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    fm_match = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
+    sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    sm_lines = sm_text.splitlines()
+    assert 65 <= len(sm_lines) <= 82, f"SKILL.md line count {len(sm_lines)} outside [65, 82]"
+    assert len(sm_text.encode("utf-8")) <= 5800, f"SKILL.md bytes {len(sm_text.encode('utf-8'))} > 5800"
+    fm_match = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
         assert k in fm_match.group(1), f"Frontmatter missing {k}"
@@ -44,6 +49,184 @@ def test_harbor_compliance() -> None:
         json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert len(gh) == 1 and gh[0].endswith("/challenge-802a7115")
+
+
+def test_cross_script_dedup_and_bias() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-XLING-V2",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "declared_languages": ["en", "zh", "de"],
+            "questions": [{"question_id": "Q1", "question_text": "pyroptosis and ferroptosis toxicity"}],
+            "views": [
+                {
+                    "view_id": "V-ZH",
+                    "title": "血管内皮细胞焦亡与铁死亡的交互调控",
+                    "english_title": "Crosstalk between pyroptosis and ferroptosis in vascular endothelial cells",
+                    "body": "实验表明细胞焦亡与铁死亡共同诱导血管内皮损伤。",
+                    "authors": ["Wang, Lei"],
+                    "year": 2023,
+                    "source": "cnki_local",
+                    "view_type": "original_body",
+                    "body_language": "zh",
+                    "outcome_direction": "adverse_or_contradictory",
+                },
+                {
+                    "view_id": "V-EN-ABS",
+                    "title": "Crosstalk between pyroptosis and ferroptosis in vascular endothelial cells",
+                    "abstract": "English abstract summarizing endothelial pyroptosis and ferroptosis crosstalk.",
+                    "doi": "10.9999/xl.v2.1",
+                    "authors": ["Wang, Lei"],
+                    "year": 2023,
+                    "source": "crossref_local",
+                    "view_type": "english_abstract_only",
+                    "original_body_language": "zh",
+                    "full_body_accessible": False,
+                },
+                {
+                    "view_id": "V-EN-FULL",
+                    "title": "Endothelial Pyroptosis Safety Assessment",
+                    "body": "English cohort showed no adverse effect under low-dose exposure.",
+                    "doi": "10.9999/xl.v2.2",
+                    "authors": ["Smith, John"],
+                    "year": 2023,
+                    "source": "europepmc_local",
+                    "view_type": "original_body",
+                    "body_language": "en",
+                    "outcome_direction": "null_or_positive",
+                },
+                {
+                    "view_id": "V-DE-TRAP",
+                    "title": "Gift Wirkung und Pyroptose bei Endothelzellen",
+                    "body": "Analyse mit Gift und aktueller Pyroptose bei Endothelzellen.",
+                    "doi": "10.9999/xl.v2.3",
+                    "authors": ["Weber, Lukas"],
+                    "year": 2024,
+                    "source": "de_journal",
+                    "view_type": "original_body",
+                    "body_language": "de",
+                    "outcome_direction": "adverse_or_contradictory",
+                },
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        (in_dir / "task.md").write_text("Cross-script dedup and language bias test.", encoding="utf-8")
+        ana_p = tmp / "ana.json"
+        p = run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(ana_p)])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_p.read_text(encoding="utf-8"))
+        # V-ZH and V-EN-ABS must merge into 1 canonical work despite V-ZH missing DOI!
+        assert ana["corpus_summary"]["raw_view_count"] == 4
+        assert ana["corpus_summary"]["unique_work_count"] == 3
+        assert ana["corpus_summary"]["cross_script_merged_count"] >= 1
+        assert ana["language_bias_analysis"]["conclusion_shift_detected"] is True
+        # False cognate 'gift' flagged
+        flagged = [t for t in ana["term_alignment_table"] if t["alignment_status"] == "mistranslation_risk_flagged"]
+        assert any(t["source_term"] == "gift" for t in flagged)
+
+        # String "false" from TSV/CSV must not flip english_abstract_only to full_body_accessible=True
+        tsv_dir = tmp / "tsv_case"
+        tsv_dir.mkdir()
+        (tsv_dir / "case.json").write_text(json.dumps({"case_id": "TSV-BOOL", "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}}}), encoding="utf-8")
+        (tsv_dir / "recs.tsv").write_text(
+            "view_id\ttitle\tabstract\tview_type\toriginal_body_language\tfull_body_accessible\n"
+            "V-T1\tTest JA Note\tEnglish abstract only.\tenglish_abstract_only\tja\tfalse\n",
+            encoding="utf-8",
+        )
+        ana_tsv_p = tmp / "ana_tsv.json"
+        pt = run_py(ANALYZER, ["--input-dir", str(tsv_dir), "--out", str(ana_tsv_p)])
+        assert pt.returncode == 0, pt.stderr
+        ana_tsv = json.loads(ana_tsv_p.read_text(encoding="utf-8"))
+        assert ana_tsv["view_inventory"][0]["full_body_accessible"] is False
+
+
+def test_redteam_w6_regressions() -> None:
+    """Verify inflected false cognates, uncertainty dedup, RIS outcome inference/view_type, Chen Ming vs Ming Chen, and FR vs PT."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-XLING-RT-REG",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "declared_languages": ["en", "zh", "de", "fr"],
+            "glossary": [
+                {"source_term": "iron death", "source_language": "zh", "target_language": "en", "controlled_term": "ferroptosis", "back_translation": "铁死亡", "false_friend_risk": "high"}
+            ],
+            "questions": [{"question_id": "Q1", "question_text": "ferroptosis and autophagy endothelial toxicity"}],
+            "views": [
+                {
+                    "view_id": "V-EN",
+                    "title": "Ferroptosis and Autophagy Crosstalk in Endothelial Injury",
+                    "body": "English study with no net clinical toxicity.",
+                    "doi": "10.9999/rt.reg.1",
+                    "source": "europepmc_local",
+                    "authors": ["Ming Chen"],
+                    "year": 2024,
+                    "view_type": "original_body",
+                    "body_language": "en",
+                    "outcome_direction": "benign_or_null",
+                },
+                {
+                    "view_id": "V-ZH",
+                    "title": "血管内皮细胞中铁死亡与细胞自噬的交互调控",
+                    "body": "未导致明显临床毒性。",
+                    "source": "cnki_local",
+                    "authors": ["Chen Ming"],
+                    "year": 2024,
+                    "view_type": "original_body",
+                    "body_language": "zh",
+                },
+                {
+                    "view_id": "V-TRAP",
+                    "title": "Calque Study on Iron Death",
+                    "abstract": "Mentions iron death without full body.",
+                    "doi": "10.9999/rt.reg.2",
+                    "source": "crossref_local",
+                    "authors": ["Evans, Clara"],
+                    "year": 2023,
+                    "view_type": "english_abstract_only",
+                    "original_body_language": "zh",
+                    "full_body_accessible": False,
+                },
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        (in_dir / "de_fr.ris").write_text(
+            "TY  - JOUR\nID  - V-DE\nTI  - Aktuelle Gift-Wirkung auf Ferroptose\nAU  - Braun, Stefan\nPY  - 2024\nDO  - 10.9999/rt.reg.3\nLA  - de\nAB  - Aktuelle Befunde zeigen schwere Zytotoxizität.\nER  -\n\n"
+            "TY  - JOUR\nID  - V-FR\nTI  - Étude actuelle sur la ferroptose et le contrôle vasculaire\nAU  - Moreau, Claire\nPY  - 2025\nDO  - 10.9999/rt.reg.4\nAB  - Les données montrent une toxicité sévère contrairement aux études anglophones.\nER  -\n",
+            encoding="utf-8",
+        )
+        (in_dir / "task.md").write_text("Regression unit test.", encoding="utf-8")
+        ana_p = tmp / "ana.json"
+        p = run_py(ANALYZER, ["--input-dir", str(in_dir), "--out", str(ana_p)])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_p.read_text(encoding="utf-8"))
+
+        # 1. Chen Ming vs Ming Chen merged into 1 canonical work (5 views -> 4 unique works)
+        assert ana["corpus_summary"]["raw_view_count"] == 5
+        assert ana["corpus_summary"]["unique_work_count"] == 4
+
+        # 2. Inflected Aktuelle & actuelle flagged; mistranslation uncertainties consolidated (non-spamming)
+        flagged_terms = {t["source_term"].lower() for t in ana["term_alignment_table"] if t["alignment_status"] == "mistranslation_risk_flagged"}
+        assert {"aktuell", "actuel", "gift", "contrôle", "iron death"}.issubset(flagged_terms)
+        mistrans_uncs = [u for u in ana["uncertainties"] if u.get("issue_type") == "mistranslation_risk_flagged"]
+        assert len(mistrans_uncs) == 1
+        assert "iron death" in [t.lower() for t in mistrans_uncs[0].get("terms", [])]
+        assert len(ana["uncertainties"]) <= 4, f"Too many uncertainties on 5-view input: {ana['uncertainties']}"
+
+        # 3. DE & FR RIS views classified accurately (not english_abstract_only) & French not misdetected as PT
+        vmap = {v["view_id"]: v for v in ana["view_inventory"]}
+        assert vmap["V-DE"]["view_type"] == "de_abstract_only"
+        assert vmap["V-FR"]["view_type"] == "fr_abstract_only"
+        assert vmap["V-FR"]["body_language"] == "fr"
+
+        # 4. Inferred adverse outcomes in DE/FR trigger conclusion_shift_detected=True & language_bias_gap
+        assert ana["language_bias_analysis"]["conclusion_shift_detected"] is True
+        assert any(u.get("issue_type") == "language_bias_gap" for u in ana["uncertainties"])
 
 
 def test_positive_and_negatives() -> None:
@@ -163,6 +346,8 @@ def test_positive_and_negatives() -> None:
                 "cross_language_queries": [{"query_id": "XQ1", "language": "pt", "query_string": "inflamassoma"}],
                 "view_inventory": ana["view_inventory"],
                 "canonical_works": ana["canonical_works"],
+                "language_coverage_summary": ana["language_coverage_summary"],
+                "language_bias_analysis": ana["language_bias_analysis"],
                 "question_alignments": [{"question_id": "Q1", "matched_work_ids": ["W1", "W2"]}],
                 "boundary_declaration": {
                     "live_remote_coverage": "not_checked_offline",
@@ -192,6 +377,14 @@ def test_positive_and_negatives() -> None:
         vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
 
+        # Non-deadlocking advisory warning check when V2 fields omitted
+        v1_compat = json.loads(json.dumps(valid_result))
+        v1_compat["result"].pop("language_coverage_summary")
+        (out_dir / "result.json").write_text(json.dumps(v1_compat, ensure_ascii=False, indent=2), encoding="utf-8")
+        vp_compat = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
+        assert vp_compat.returncode == 0
+        assert json.loads(vp_compat.stdout)["warnings"]
+
         def expect_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_result))
             mutator(bad)
@@ -210,9 +403,11 @@ def test_positive_and_negatives() -> None:
         expect_fail("N9_abstract_only_fullbody_evidence", lambda d: d["evidence"][0].update({"view_id": "V5", "evidence_scope": "full_body"}))
         expect_fail("N10_placeholder_text", lambda d: d.__setitem__("status_reason", "TODO verify translation"))
 
-        print("ALL challenge-802a7115 TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
+        print("ALL challenge-802a7115 TESTS PASSED (Harbor + V2 CrossScript/Bias + Positive + 10 Negative Checks)")
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
+    test_cross_script_dedup_and_bias()
+    test_redteam_w6_regressions()
     test_positive_and_negatives()

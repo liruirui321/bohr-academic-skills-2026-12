@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Unit, >=8 negative integrity, and Harbor compliance tests for challenge-f4bca185.
-Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_cleaning_skill.py
+Unit, bibliographic multi-format, >=12 negative integrity, and Harbor compliance
+tests for challenge-f4bca185.
 """
 
 from __future__ import annotations
@@ -24,19 +24,26 @@ def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def test_harbor_compliance() -> None:
-    files = [p for p in SKILL_DIR.rglob("*") if p.is_file()]
+    files = [p for p in SKILL_DIR.rglob("*") if p.is_file() and "__pycache__" not in p.parts and ".pytest_cache" not in p.parts]
     assert 1 <= len(files) <= 50
     total = 0
     for f in files:
         assert not f.is_symlink()
         rel = f.relative_to(SKILL_DIR).as_posix()
-        assert "__pycache__" not in rel and not rel.endswith((".pyc", ".log", ".pdf", ".docx"))
+        assert not rel.endswith((".pyc", ".log", ".pdf", ".docx"))
         sz = f.stat().st_size
         assert sz <= 500 * 1024
         total += sz
         f.read_text(encoding="utf-8")
     assert total <= 2 * 1024 * 1024
-    fm = re.match(r"^---\n(.*?)\n---", (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"), re.DOTALL)
+
+    sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    n_lines = len(sm_text.splitlines())
+    n_bytes = len(sm_text.encode("utf-8"))
+    assert 65 <= n_lines <= 82, f"SKILL.md lines={n_lines} outside [65, 82]"
+    assert n_bytes <= 5800, f"SKILL.md bytes={n_bytes} > 5800"
+
+    fm = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
     assert fm
     for k in ("name:", "version:", "description:"):
         assert k in fm.group(1)
@@ -59,9 +66,9 @@ def test_positive_and_negatives() -> None:
             w = csv.writer(fh)
             w.writerow(["row_id", "paper_id", "page", "material", "property", "val", "units", "temperature", "extra_note"])
             w.writerow(["R1", "P1", "2", "MOF-Syn1", "uptake", "0.25", "g/g", "298 K", "Table 1"])
-            w.writerow(["R2", "P1", "2", "MOF-Syn1", "uptake", "0.25", "g/g", "298 K", "Table 1"])  # exact dup of R1
-            w.writerow(["R3", "P1", "2", "MOF-Syn1", "uptake", "0.25", "g/g", "323 K", "Table 1"])  # distinct temp -> MUST NOT merge
-            w.writerow(["R4", "P2", "4", "MOF-Syn1", "uptake", "110.0", "mg/g", "298 K", "Table 2"])  # conflict with R1 (250 vs 110)
+            w.writerow(["R2", "P1", "2", "MOF-Syn1", "uptake", "0.25", "g/g", "298 K", "Table 1"])
+            w.writerow(["R3", "P1", "2", "MOF-Syn1", "uptake", "0.25", "g/g", "323 K", "Table 1"])
+            w.writerow(["R4", "P2", "4", "MOF-Syn1", "uptake", "110.0", "mg/g", "298 K", "Table 2"])
             w.writerow(["R5", "P2", "4", "MOF-Syn2", "uptake", "NR", "mg/g", "298 K", "missing"])
             w.writerow(["R6", "P2", "4", "MOF-Syn3", "uptake", "14.2", "MYSTERY_U", "298 K", "unknown unit"])
 
@@ -78,7 +85,8 @@ def test_positive_and_negatives() -> None:
 
         bundle_path = tmp / "cleaned_bundle.json"
         out_csv = out_dir / "cleaned_data.csv"
-        p = run_py(CLEANER, ["--input-dir", str(in_dir), "--out-json", str(bundle_path), "--out-csv", str(out_csv)])
+        out_res = out_dir / "result.json"
+        p = run_py(CLEANER, ["--input-dir", str(in_dir), "--out-json", str(bundle_path), "--out-csv", str(out_csv), "--out-result", str(out_res)])
         assert p.returncode == 0, p.stderr
         bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
 
@@ -88,41 +96,20 @@ def test_positive_and_negatives() -> None:
         assert bundle["summary_stats"]["unknown_unit_count"] == 1
         assert bundle["summary_stats"]["missing_value_count"] == 1
         assert bundle["summary_stats"]["scientific_conflict_count"] == 1
-        # Verify R3 (323 K) was NOT merged with R1 (298 K)
+        assert bundle["count_reconciliation"]["reconciled"] is True
         kept_ids = {r["source_row_id"] for r in bundle["cleaned_records"]}
         assert {"R1", "R3", "R4", "R5", "R6"} == kept_ids
 
-        valid_res = {
-            "case_id": "SYN-CLN-UNIT",
-            "status": "partial",
-            "status_reason": "Standardized 5 unique rows, merged 1 exact duplicate, preserved missing cell, quarantined 1 unknown unit and 1 scientific conflict.",
-            "result": {
-                "summary_stats": bundle["summary_stats"],
-                "cleaned_records": bundle["cleaned_records"],
-                "merged_duplicates": bundle["merged_duplicates"],
-                "change_log": bundle["change_log"],
-                "pending_review": bundle["pending_review"],
-                "unmapped_columns": bundle["unmapped_columns"],
-            },
-            "evidence": [
-                {
-                    "element_id": "EV1",
-                    "source_document_id": "extracted.csv",
-                    "locator": "R1",
-                    "verbatim_excerpt": "MOF-Syn1,uptake,0.25,g/g,298 K",
-                }
-            ],
-            "uncertainties": bundle["uncertainties"],
-        }
-        (out_dir / "result.json").write_text(json.dumps(valid_res, indent=2), encoding="utf-8")
-        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--cleaned-bundle", str(bundle_path), "--out-dir", str(out_dir)])
+        valid_res = json.loads(out_res.read_text(encoding="utf-8"))
+
+        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--cleaned-bundle", str(bundle_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
 
         def expect_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_res))
             mutator(bad)
             (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
-            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--cleaned-bundle", str(bundle_path), "--out-dir", str(out_dir)])
+            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--cleaned-bundle", str(bundle_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
             assert v.returncode == 1, f"Negative test '{name}' passed unexpectedly: {v.stdout}"
 
         expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
@@ -136,9 +123,180 @@ def test_positive_and_negatives() -> None:
         expect_fail("N9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated source row 999 mg/g"))
         expect_fail("N10_placeholder_text", lambda d: d.__setitem__("status_reason", "TODO resolve unknown units later"))
 
-        print("ALL challenge-f4bca185 TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
+
+def test_bibliographic_multiformat_cleaning_and_reconciliation() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        out_dir = tmp / "output"
+        in_dir.mkdir()
+        out_dir.mkdir()
+
+        (in_dir / "case.json").write_text(
+            json.dumps({
+                "case_id": "SYN-BIB-CLEAN",
+                "output_contract": {
+                    "result_json": {"type": "path", "required": True, "value": "result.json"},
+                    "cleaned_csv": {"type": "path", "required": True, "value": "cleaned_data.csv"},
+                },
+            }),
+            encoding="utf-8",
+        )
+        # BibTeX with BOM, LaTeX diacritics, HTML entities, DOI URL prefix
+        bib_content = (
+            '\ufeff@article{muller2023,\n'
+            '  title = {{M\\"uller} Catalysts &amp; Photodegradation   Studies,},\n'
+            '  author = {Hans M\\"uller and Marie Curie},\n'
+            '  journal = {Journal of   Catalysis &amp; Energy},\n'
+            '  year = {2023},\n'
+            '  doi = {https://doi.org/10.1016/J.JCAT.2023.1001}\n'
+            '}\n'
+            '@article{chen2024,\n'
+            '  title = {Graph Pretraining for \\\'Evaluation},\n'
+            '  author = {Wei Chen and Alice Doe},\n'
+            '  journal = {Nature Machine Intelligence},\n'
+            '  year = {2024},\n'
+            '  eprint = {arXiv:2401.09876v2},\n'
+            '  pmid = {PMID: 38123456}\n'
+            '}\n'
+        )
+        (in_dir / "refs.bib").write_bytes(bib_content.encode("utf-8"))
+
+        # RIS duplicate of muller2023 via DOI (adds abstract/volume/pages!) + new record
+        ris_content = (
+            "TY  - JOUR\n"
+            "ID  - RIS-01\n"
+            "TI  - Müller Catalysts & Photodegradation Studies\n"
+            "AU  - Müller, Hans\n"
+            "AU  - Curie, Marie\n"
+            "JO  - Journal of Catalysis & Energy\n"
+            "PY  - 2023\n"
+            "DO  - 10.1016/j.jcat.2023.1001\n"
+            "VL  - 42\n"
+            "SP  - 101\n"
+            "EP  - 115\n"
+            "AB  - Full abstract supplied only in RIS export.\n"
+            "ER  -\n"
+        )
+        (in_dir / "refs.ris").write_text(ris_content, encoding="utf-8")
+
+        # CSV with mojibake duplicate of chen2024 matched via normalized title+author+year (fills DOI!) + unique record
+        csv_content = (
+            "\ufeffrecord_id,title,authors,journal,year,doi\n"
+            'CSV-01,Graph Pretraining for Ã‰valuation,"Chen, Wei; Doe, Alice",Nature Machine Intelligence,2024,10.1038/nmi.2024.55\n'
+            "CSV-02,Clean   Benchmarking of Solar Fuels,,Applied Energy,2022,http://dx.doi.org/10.1016/J.APEN.2022.999\n"
+        )
+        (in_dir / "extra.csv").write_bytes(csv_content.encode("utf-8"))
+
+        bundle_path = tmp / "cleaned_bundle.json"
+        out_csv = out_dir / "cleaned_data.csv"
+        out_res = out_dir / "result.json"
+        p = run_py(CLEANER, ["--input-dir", str(in_dir), "--out-json", str(bundle_path), "--out-csv", str(out_csv), "--out-result", str(out_res)])
+        assert p.returncode == 0, p.stderr
+        bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+
+        # Clean solvable messy bibliography MUST produce status="success"
+        assert bundle["status"] == "success", bundle
+        rc = bundle["count_reconciliation"]
+        assert rc["raw_records"] == 5
+        assert rc["exact_duplicates_removed"] == 1  # RIS-01 matched exact_doi
+        assert rc["normalized_duplicates_removed"] == 1  # CSV-01 matched normalized_title+first_author+year
+        assert rc["unique_records"] == 3
+        assert rc["reconciled"] is True
+
+        by_doi = {r.get("doi_canonical"): r for r in bundle["cleaned_records"] if r.get("doi_canonical")}
+        muller_rec = by_doi["10.1016/j.jcat.2023.1001"]
+        assert muller_rec["title_clean"] == "Müller Catalysts & Photodegradation Studies"
+        assert muller_rec["abstract"] == "Full abstract supplied only in RIS export."
+        chen_rec = by_doi["10.1038/nmi.2024.55"]
+        assert chen_rec["title_clean"] == "Graph Pretraining for Évaluation"
+        assert chen_rec["pmid_canonical"] == "38123456"
+        assert chen_rec["arxiv_canonical"] == "2401.09876"
+        assert "10.1016/j.apen.2022.999" in by_doi
+
+        vp = run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--cleaned-bundle", str(bundle_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+        assert vp.returncode == 0, vp.stdout + vp.stderr
 
 
-if __name__ == "__main__":
-    test_harbor_compliance()
-    test_positive_and_negatives()
+def test_w6_regression_rich_abstract_ris_ids_hybrid_and_validator_guards() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        out_dir = tmp / "output"
+        in_dir.mkdir()
+        out_dir.mkdir()
+
+        (in_dir / "case.json").write_text(json.dumps({"case_id": "REG-W6-F4BC"}), encoding="utf-8")
+        (in_dir / "01_stub.csv").write_text(
+            'record_id,title,authors,journal,year,abstract\n'
+            'CSV-1,Solar Fuel Benchmarking Across Oxide Photoanodes,"Lin, Mei",Applied Energy,2021,Short stub.\n'
+            'CSV-BAD,Forthcoming Study,"Patel, Raj",Fuel,forthcoming,\n',
+            encoding="utf-8",
+        )
+        (in_dir / "02_rich.ris").write_text(
+            "TY  - JOUR\nTI  - Solar Fuel Benchmarking Across Oxide Photoanodes\nAU  - Lin, Mei\nJO  - Applied Energy\nPY  - 2021\nAB  - Comprehensive mechanistic abstract from RIS exceeding stub length.\nER  -\n",
+            encoding="utf-8",
+        )
+        (in_dir / "a.ris").write_text("TY  - JOUR\nTI  - Paper Alpha\nAU  - Kim, A\nPY  - 2020\nER  -\n", encoding="utf-8")
+        (in_dir / "b.ris").write_text("TY  - JOUR\nTI  - Paper Beta\nAU  - Lee, B\nPY  - 2021\nER  -\n", encoding="utf-8")
+        (in_dir / "hybrid.csv").write_text(
+            'source_row_id,title,authors,year,doi,entity,metric,value,unit\n'
+            'H1,Paper One,"Doe, John",2023,10.1000/HYB,Cat-1,yield,80,%\n'
+            'H2,Paper One,"Doe, John",2023,https://doi.org/10.1000/hyb,Cat-2,yield,85,%\n',
+            encoding="utf-8",
+        )
+
+        bundle_path = tmp / "cleaned_bundle.json"
+        out_csv = out_dir / "cleaned_data.csv"
+        out_res = out_dir / "result.json"
+        p = run_py(CLEANER, ["--input-dir", str(in_dir), "--out-json", str(bundle_path), "--out-csv", str(out_csv), "--out-result", str(out_res)])
+        assert p.returncode == 0, p.stderr
+        bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+        assert bundle["status"] == "partial"  # CSV-BAD has invalid_year='forthcoming'
+        by_id = {r["source_row_id"]: r for r in bundle["cleaned_records"]}
+        assert by_id["CSV-1"]["abstract"] == "Comprehensive mechanistic abstract from RIS exceeding stub length."
+        assert any("abstract" in m.get("merged_fields_filled", []) for m in bundle["merged_duplicates"])
+        assert "a-RIS-0001" in by_id and "b-RIS-0001" in by_id
+        assert by_id["H1"]["doi_canonical"] == "10.1000/hyb" and by_id["H2"]["doi_canonical"] == "10.1000/hyb"
+        csv_header = out_csv.read_text(encoding="utf-8").splitlines()[0]
+        assert "doi_canonical" in csv_header and "title_clean" in csv_header
+
+        orig = out_res.read_text(encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--cleaned-bundle", str(bundle_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)]).returncode == 0
+
+        # Guard 1: fabricated year on 'forthcoming'
+        bad1 = json.loads(orig)
+        next(r for r in bad1["result"]["cleaned_records"] if r["source_row_id"] == "CSV-BAD")["year_clean"] = 2025
+        out_res.write_text(json.dumps(bad1), encoding="utf-8")
+        v1 = run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--cleaned-bundle", str(bundle_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+        assert v1.returncode == 1, v1.stdout
+
+        # Guard 2: forced status='success' while invalid_year remains
+        bad2 = json.loads(orig)
+        bad2["status"] = "success"
+        out_res.write_text(json.dumps(bad2), encoding="utf-8")
+        v2 = run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--cleaned-bundle", str(bundle_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+        assert v2.returncode == 1, v2.stdout
+
+
+def test_clean_missing_values_do_not_force_partial(tmp_path: Path) -> None:
+    in_dir, out_dir = tmp_path / "in", tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+    (in_dir / "case.json").write_text(json.dumps({"case_id": "CLN-MISSING-OK"}), encoding="utf-8")
+    (in_dir / "meas.csv").write_text(
+        "source_row_id,source_doc,entity,metric,temperature,value,unit\n"
+        "M1,meas.csv,Cat-A,temp,25 C,25,°C\n"
+        "M2,meas.csv,Cat-A,uptake,298 K,NA,mg/g\n"
+        "M3,meas.csv,Cat-B,uptake,298 K,—,mg/g\n",
+        encoding="utf-8",
+    )
+    bundle_p = tmp_path / "bundle.json"
+    res_p = out_dir / "result.json"
+    p = run_py(CLEANER, ["--input-dir", str(in_dir), "--out-json", str(bundle_p), "--out-csv", str(out_dir / "cleaned_data.csv"), "--out-result", str(res_p)])
+    assert p.returncode == 0, p.stderr
+    b = json.loads(bundle_p.read_text(encoding="utf-8"))
+    assert b["summary_stats"]["missing_value_count"] == 2
+    assert b["status"] == "success"
+    assert b["uncertainties"] == []
+    assert run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--cleaned-bundle", str(bundle_p), "--out-dir", str(out_dir), "--input-dir", str(in_dir)]).returncode == 0

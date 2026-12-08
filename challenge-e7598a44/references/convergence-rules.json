@@ -10,7 +10,8 @@
     "evidence_sufficient",
     "marginal_gain_exhausted",
     "manual_review_required",
-    "snapshot_boundary_reached"
+    "snapshot_boundary_reached",
+    "partial_coverage_with_gaps"
   ],
   "execution_modes": ["prerequisite", "parallel"]
 }

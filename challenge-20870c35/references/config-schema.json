@@ -8,20 +8,39 @@
       "minimum": 2,
       "maximum": 8,
       "default": 5,
-      "description": "Maximum concise bullets per content slide."
+      "description": "Maximum concise bullets per content slide to prevent overstuffed slides."
+    },
+    "max_bullet_chars": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 220,
+      "default": 140,
+      "description": "Maximum characters per single on-slide bullet."
     },
     "max_note_bullet_jaccard": {
       "type": "number",
       "minimum": 0.2,
       "maximum": 0.9,
       "default": 0.72,
-      "description": "Upper bound on token overlap between speaker_notes and on_slide_bullets to prevent verbatim copying."
+      "description": "Upper bound on token overlap between speaker_notes and on_slide_bullets."
+    },
+    "enforce_time_budget": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Require sum(core slide allocated_minutes) <= talk_duration_minutes."
+    },
+    "forbid_ungrounded_metrics": {
+      "type": "boolean",
+      "const": true,
+      "default": true,
+      "description": "Reject any quantitative slide metric absent from /input source documents."
     },
     "require_source_mapping_per_slide": {
       "type": "boolean",
       "const": true,
       "default": true,
-      "description": "Every content slide must cite source_document_id and page/section/figure/table."
+      "description": "Every slide must bind key_claim and metrics to source_document_id, locator, and verbatim_excerpt."
     },
     "require_real_preview_when_renderer_present": {
       "type": "boolean",
