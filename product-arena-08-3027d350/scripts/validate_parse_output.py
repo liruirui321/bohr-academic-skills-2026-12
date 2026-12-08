@@ -122,10 +122,16 @@ def validate(case_json_path: Path | None, parsed_json_path: Path | None, out_dir
         try:
             pdata = json.loads(parsed_json_path.read_text(encoding="utf-8"))
             doc_pages = {d.get("source_document_id", ""): int(d.get("page_count", 0)) for d in pdata.get("documents", [])}
-            corpus_norm = {
-                d.get("source_document_id", ""): norm_cmp(" ".join(b.get("text", "") for b in d.get("blocks", [])))
-                for d in pdata.get("documents", [])
-            }
+            corpus_norm = {}
+            for d in pdata.get("documents", []):
+                parts = [b.get("text", "") for b in d.get("blocks", [])]
+                for tbl in d.get("tables", []):
+                    parts.append(tbl.get("caption", ""))
+                    parts.extend(str(c) for row in tbl.get("rows", []) for c in row)
+                    parts.append(tbl.get("markdown", ""))
+                for item in d.get("equations", []) + d.get("captions", []) + d.get("footnotes", []):
+                    parts.append(item.get("text", ""))
+                corpus_norm[d.get("source_document_id", "")] = norm_cmp(" ".join(parts))
             unreadable = [(d.get("source_document_id"), d.get("unreadable_pages")) for d in pdata.get("documents", []) if d.get("unreadable_pages")]
             if unreadable and str(res.get("status")) in ("success", "answered") and not res.get("uncertainties"):
                 warnings.append(f"Parsed docs flagged unreadable pages {unreadable} while uncertainties is empty.")

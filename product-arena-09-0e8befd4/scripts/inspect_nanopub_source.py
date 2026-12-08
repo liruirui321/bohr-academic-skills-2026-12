@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
 Zero-dependency (Python 3.9+ stdlib) source metadata, paragraph, sentence, and
-atomic-statement splitter for product-arena-09-0e8befd4 (Reading 14: Nanopublication, V2).
+atomic-statement splitter for product-arena-09-0e8befd4 (Reading 14: Nanopublication).
 
 Auto-discovers /input, /app/input, ./input (never runs rglob('*') over Path.cwd()),
-tolerates missing case.json, and emits candidate atomic clauses with predicate hints.
+tolerates missing case.json, uses UTF-8/latin-1 fallbacks, and detects negation/polarity.
 """
 
 from __future__ import annotations
@@ -22,14 +22,45 @@ from typing import Any
 ABBREV_RE = re.compile(r"\b(?:Fig|Figs|Eq|Eqs|Tab|Ref|Refs|Dr|Prof|et al|e\.g|i\.e|vs|ca|No)\.", re.I)
 SENT_SPLIT_RE = re.compile(r"(?<=[.!?。！？])\s+(?=[A-Z0-9\u4e00-\u9fff])")
 CLAUSE_SPLIT_RE = re.compile(
-    r"\s*(?:;\s*|,\s*(?:whereas|while|however|although|conversely)\b\s*|\band\s+(?=[A-Z0-9][a-zA-Z0-9_-]*\s+(?:achieved|yielded|showed|reduced|increased|inhibited|outperformed|caused|demonstrated)))",
+    r"\s*(?:;\s*|,\s*(?:whereas|while|however|although|conversely)\b\s*|"
+    r",\s*but\s+(?=[A-Z0-9][a-zA-Z0-9_-]*\s)|"
+    r"\band\s+(?=[A-Z0-9][a-zA-Z0-9_-]*\s+(?:achieved|yielded|showed|reduced|increased|inhibited|did not|does not|outperformed|caused|demonstrated)))",
     re.I,
 )
-NUM_METRIC_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:%|mg/g|W/cm2|°C|K|MPa|ms|s|nm|μm|AUC|F1)?\b")
+RESPECTIVELY_SINGLE_RE = re.compile(
+    r"^(.+?)\s+and\s+(.+?)\s+([a-z]{3,})\s+"
+    r"(.+?)\s+and\s+(.+?),?\s+[Rr]espectively\.?$"
+)
+RESPECTIVELY_PAIR_RE = re.compile(
+    r"^(.+?)\s+and\s+(.+?)\s+([a-z]{3,})\s+"
+    r"(.+?)\s+and\s+(.+?)\s+(by|at|with|in|to|on|for|under)\s+"
+    r"(.+?)\s+and\s+(.+?),?\s+[Rr]espectively\.?$"
+)
+NUM_METRIC_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:%|mg/g|W/cm2|°C|K|MPa|ms|s|nm|μm|uM|µM|mM|nM|AUC|F1|fold)(?=\s|[,.;:)\]]|$)|\b\d+\.\d+\b"
+)
+NEGATION_RE = re.compile(
+    r"\b(does not|do not|did not|cannot|can not|could not|would not|failed to|"
+    r"no significant|no effect|no difference|not associated with|not significant|"
+    r"never|without\s+(?:significant|any|measurable|detectable)\s+(?:effect|change|difference|inhibition|improvement|reduction)|"
+    r"absence of|lack of|neither\b.+\bnor|null effect)\b",
+    re.I,
+)
+PDF_TEXT_LITERAL_RE = re.compile(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*T[jJ]")
 
 
 def norm_ws(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
+
+
+def read_text_safe(path: Path) -> str:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
 def local_tag(tag: str) -> str:
@@ -57,7 +88,7 @@ def load_case_data(input_dir: Path) -> dict[str, Any]:
         p = input_dir / name
         if p.exists() and p.is_file():
             try:
-                d = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+                d = json.loads(read_text_safe(p))
                 if isinstance(d, dict):
                     return d
             except json.JSONDecodeError:
@@ -73,26 +104,108 @@ def split_sentences(text: str) -> list[str]:
 
 def infer_predicate_hint(clause: str) -> str:
     low = clause.lower()
-    if any(w in low for w in ("outperform", "higher than", "exceeded", "surpassed", "better than")):
+    if re.search(r"\b(?:outperform\w*|higher than|exceeded|surpassed|better than)\b", low):
         return "STATO:outperforms"
-    if any(w in low for w in ("inhibit", "reduced", "suppressed", "decreased")):
+    if re.search(r"\b(?:inhibit\w*|reduc\w*|suppress\w*|decreas\w*)\b", low):
         return "NCIT:inhibits"
-    if any(w in low for w in ("caused", "induced", "resulted in", "led to")):
+    if re.search(r"\b(?:caus\w*|induc\w*|resulted in|led to)\b", low):
         return "RO:causes"
-    if any(w in low for w in ("using", "utilized", "applied", "employed")):
+    if re.search(r"\b(?:using|utilized|applied|employed)\b", low):
         return "OBI:uses"
-    if any(w in low for w in ("contradict", "inconsistent with")):
+    if re.search(r"\b(?:contradict\w*|inconsistent with)\b", low):
         return "SIO:contradicts"
-    if NUM_METRIC_RE.search(clause):
+    no_fig = re.sub(r"\b(?:Fig(?:ure)?|Table|Tab)\.?\s*\d+\b", "", clause, flags=re.I)
+    if NUM_METRIC_RE.search(no_fig):
         return "IAO:measured_in"
     return "SIO:associated_with"
 
 
-def split_atomic_statements(sentence: str) -> list[dict[str, str]]:
-    clauses = [norm_ws(c) for c in CLAUSE_SPLIT_RE.split(sentence) if len(norm_ws(c)) >= 12]
-    if not clauses:
-        clauses = [sentence] if len(norm_ws(sentence)) >= 12 else []
-    return [{"text": cl, "suggested_predicate": infer_predicate_hint(cl)} for cl in clauses]
+def detect_polarity_and_negation(clause: str) -> tuple[str, str | None]:
+    m = NEGATION_RE.search(clause)
+    if m:
+        return "negative", norm_ws(m.group(0))
+    return "positive", None
+
+
+def _expand_respectively(sentence: str) -> list[tuple[str, str]] | None:
+    s_norm = norm_ws(sentence)
+    pm = RESPECTIVELY_PAIR_RE.match(s_norm)
+    if pm:
+        s1, s2, verb, t1, t2, prep, v1, v2 = (norm_ws(g) for g in pm.groups())
+        return [(f"{s1} {verb} {t1} {prep} {v1}", sentence), (f"{s2} {verb} {t2} {prep} {v2}", sentence)]
+    rm = RESPECTIVELY_SINGLE_RE.match(s_norm)
+    if not rm:
+        return None
+    s1, s2, verb, o1, o2 = (norm_ws(g) for g in rm.groups())
+    o2_parts = o2.split(None, 1)
+    if len(o2_parts) == 2 and re.match(r"^\d+(?:\.\d+)?%?$", o1):
+        o1 = f"{o1} {o2_parts[1]}"
+    return [(f"{s1} {verb} {o1}", sentence), (f"{s2} {verb} {o2}", sentence)]
+
+
+def split_atomic_statements(sentence: str) -> list[dict[str, Any]]:
+    resp = _expand_respectively(sentence)
+    if resp:
+        out = []
+        for atom_txt, span in resp:
+            pol, neg = detect_polarity_and_negation(atom_txt)
+            out.append({
+                "text": atom_txt,
+                "source_span": span,
+                "suggested_predicate": infer_predicate_hint(atom_txt),
+                "polarity": pol,
+                "negation_cue": neg,
+                "split_origin": "respectively",
+            })
+        return out
+
+    raw_clauses = [norm_ws(c) for c in CLAUSE_SPLIT_RE.split(sentence) if len(norm_ws(c)) >= 12]
+    if not raw_clauses:
+        raw_clauses = [norm_ws(sentence)] if len(norm_ws(sentence)) >= 12 else []
+
+    out: list[dict[str, Any]] = []
+    for cl in raw_clauses:
+        cl_resp = _expand_respectively(cl)
+        if cl_resp:
+            for atom_txt, span in cl_resp:
+                pol, neg = detect_polarity_and_negation(atom_txt)
+                out.append({
+                    "text": atom_txt,
+                    "source_span": span,
+                    "suggested_predicate": infer_predicate_hint(atom_txt),
+                    "polarity": pol,
+                    "negation_cue": neg,
+                    "split_origin": "respectively",
+                })
+        else:
+            pol, neg = detect_polarity_and_negation(cl)
+            out.append({
+                "text": cl,
+                "source_span": cl,
+                "suggested_predicate": infer_predicate_hint(cl),
+                "polarity": pol,
+                "negation_cue": neg,
+                "split_origin": "clause" if len(raw_clauses) > 1 else "single",
+            })
+    return out
+
+
+def _extract_pdf_literal_fallback(raw_bytes: bytes) -> list[str]:
+    chunks = []
+    for m in PDF_TEXT_LITERAL_RE.finditer(raw_bytes):
+        s = m.group(1).replace(rb"\(", b"(").replace(rb"\)", b")").replace(rb"\\", b"\\")
+        txt = norm_ws(s.decode("latin-1", errors="ignore"))
+        if txt:
+            chunks.append(txt)
+    return [" ".join(chunks)] if chunks else []
+
+
+def _page_needs_ocr(pg_txt: str) -> bool:
+    stripped = re.sub(r"\s+", "", pg_txt)
+    if not stripped:
+        return False
+    words = re.findall(r"[A-Za-z0-9\u4e00-\u9fff]{2,}", pg_txt)
+    return len(stripped) < 15 and len(words) < 3
 
 
 def parse_input_file(path: Path, case_data: dict[str, Any]) -> dict[str, Any]:
@@ -114,9 +227,12 @@ def parse_input_file(path: Path, case_data: dict[str, Any]) -> dict[str, Any]:
 
     if suf == ".pdf":
         meta["has_pdf_pages"] = True
+        raw_bytes = path.read_bytes()
+        if b"/Encrypt" in raw_bytes:
+            meta["encrypted"] = True
         pdfinfo = shutil.which("pdfinfo")
         pdftotext = shutil.which("pdftotext")
-        if pdfinfo:
+        if pdfinfo and not meta["encrypted"]:
             pr = subprocess.run([pdfinfo, str(path)], capture_output=True, text=True, timeout=15, check=False)
             if "encrypted: yes" in pr.stdout.lower() or "password" in (pr.stderr or "").lower():
                 meta["encrypted"] = True
@@ -124,22 +240,23 @@ def parse_input_file(path: Path, case_data: dict[str, Any]) -> dict[str, Any]:
             pr = subprocess.run([pdftotext, str(path), "-"], capture_output=True, text=True, timeout=15, check=False)
             if pr.returncode == 0:
                 for pg_i, pg_txt in enumerate(pr.stdout.split("\f"), start=1):
-                    if len(re.sub(r"\s+", "", pg_txt)) < 40 and pg_txt.strip() == "":
+                    if not pg_txt.strip():
                         continue
-                    if len(re.sub(r"\s+", "", pg_txt)) < 40:
+                    if _page_needs_ocr(pg_txt):
                         meta["needs_ocr_pages"].append(pg_i)
                     for b_i, chunk in enumerate(re.split(r"\n\s*\n", pg_txt), start=1):
                         t = norm_ws(chunk)
                         if t:
                             paragraphs.append({"paragraph_id": f"{sid}-p{pg_i}-b{b_i}", "section": f"page_{pg_i}", "page": pg_i, "text": t})
         if not paragraphs and not meta["encrypted"]:
-            if b"/Encrypt" in path.read_bytes():
-                meta["encrypted"] = True
-            else:
-                meta["needs_ocr_pages"].append(1)
+            fb = _extract_pdf_literal_fallback(raw_bytes)
+            for b_i, t in enumerate(fb, start=1):
+                paragraphs.append({"paragraph_id": f"{sid}-p1-b{b_i}", "section": "page_1", "page": 1, "text": t})
+        if not paragraphs and not meta["encrypted"]:
+            meta["needs_ocr_pages"].append(1)
 
     elif suf in (".md", ".txt"):
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        raw = read_text_safe(path)
         sec = "Body"
         buf: list[str] = []
         idx = 0
@@ -169,7 +286,7 @@ def parse_input_file(path: Path, case_data: dict[str, Any]) -> dict[str, Any]:
 
     elif suf == ".xml":
         try:
-            root = ET.parse(path).getroot()
+            root = ET.fromstring(read_text_safe(path))
             for el in root.iter():
                 lt = local_tag(el.tag)
                 if lt == "article-title" and meta["title"] == sid:
@@ -188,7 +305,7 @@ def parse_input_file(path: Path, case_data: dict[str, Any]) -> dict[str, Any]:
 
     elif suf == ".json":
         try:
-            data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            data = json.loads(read_text_safe(path))
         except json.JSONDecodeError:
             data = {}
         if isinstance(data, dict):
@@ -211,36 +328,36 @@ def parse_input_file(path: Path, case_data: dict[str, Any]) -> dict[str, Any]:
     for p in paragraphs:
         for s_i, st in enumerate(split_sentences(p["text"]), start=1):
             sent_id = f"{p['paragraph_id']}-s{s_i}"
-            sentences.append(
-                {
+            sentences.append({
+                "sentence_id": sent_id,
+                "source_id": sid,
+                "paragraph_id": p["paragraph_id"],
+                "section": p["section"],
+                "page": p["page"],
+                "text": st,
+            })
+            for c_i, atom in enumerate(split_atomic_statements(st), start=1):
+                atomic_candidates.append({
+                    "candidate_id": f"{sent_id}-c{c_i}",
                     "sentence_id": sent_id,
                     "source_id": sid,
                     "paragraph_id": p["paragraph_id"],
                     "section": p["section"],
                     "page": p["page"],
-                    "text": st,
-                }
-            )
-            for c_i, atom in enumerate(split_atomic_statements(st), start=1):
-                atomic_candidates.append(
-                    {
-                        "candidate_id": f"{sent_id}-c{c_i}",
-                        "sentence_id": sent_id,
-                        "source_id": sid,
-                        "paragraph_id": p["paragraph_id"],
-                        "section": p["section"],
-                        "page": p["page"],
-                        "text": atom["text"],
-                        "suggested_predicate": atom["suggested_predicate"],
-                    }
-                )
+                    "text": atom["text"],
+                    "source_span": atom["source_span"],
+                    "suggested_predicate": atom["suggested_predicate"],
+                    "polarity": atom["polarity"],
+                    "negation_cue": atom["negation_cue"],
+                    "split_origin": atom["split_origin"],
+                })
 
     return {"metadata": meta, "paragraphs": paragraphs, "sentences": sentences, "atomic_candidates": atomic_candidates}
 
 
 def inspect_input_dir(input_dir: Path, allow_recursive: bool = False) -> dict[str, Any]:
     case_data = load_case_data(input_dir)
-    task_md = (input_dir / "task.md").read_text(encoding="utf-8", errors="replace") if (input_dir / "task.md").exists() else ""
+    task_md = read_text_safe(input_dir / "task.md") if (input_dir / "task.md").exists() else ""
 
     sources: list[dict[str, Any]] = []
     if input_dir.exists():
@@ -267,7 +384,7 @@ def render_markdown(idx: dict[str, Any]) -> str:
         lines.append(f"## `{m['source_id']}` — {m['title']} (DOI: `{m['doi']}`, Year: `{m['year']}`)")
         for c in src.get("atomic_candidates", [])[:120]:
             pg = f"p.{c['page']} " if c.get("page") is not None else ""
-            lines.append(f"- **[{c['candidate_id']}]** `{c['suggested_predicate']}` ({pg}{c['section']}): {c['text']}")
+            lines.append(f"- **[{c['candidate_id']}]** `{c['suggested_predicate']}` ({c['polarity']}, {pg}{c['section']}): {c['text']}")
         lines.append("")
     return "\n".join(lines)
 

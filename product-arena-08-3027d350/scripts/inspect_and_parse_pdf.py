@@ -18,6 +18,8 @@ Auto-discovers `/input`, `/app/input`, `./input`, or cwd; works with or without
 from __future__ import annotations
 
 import argparse
+import base64
+import html.parser
 import json
 import os
 import re
@@ -47,6 +49,12 @@ except ImportError:  # pragma: no cover
 
 GREEK_MATH_RE = re.compile(r"[α-ωΑ-ΩΔΣΠΩΦΨμ±≤≥≈≠×÷∑∫∂∇→←↔°℃Å]")
 CID_PUA_RE = re.compile(r"\(cid:\d+\)|\ufffd|[\ue000-\uf8ff]")
+NUM_QTY_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])"
+    r"[+-−]?\d+(?:\.\d+)?%?(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?%?)?"
+    r"(?:\s*[×x]\s*10\^?\{?[+-]?\d+\}?)?"
+    r"(?:\s*(?:mg/kg|mg/mL|μg/mL|ug/mL|mmol/L|mol/L|mAh/g|Wh/kg|W/cm\^?2|mA/cm\^?2|mg/g|g/L|ng/mL|pg/mL|kcal/mol|kJ/mol|m/s|%|°C|℃|K|mV|eV|nm|μm|um|mm|cm|mL|mg|kg|M|Hz|kHz|MHz|GPa|MPa|kPa|bar|min|h|s))?"
+)
 HEADING_RE = re.compile(
     r"^(?:"
     r"(?:abstract|introduction|background|methods?|materials\s+and\s+methods|"
@@ -185,50 +193,251 @@ def _decode_pdf_literal(raw_bytes: bytes) -> str:
             continue
         out.append(ch)
         i += 1
+    if out.startswith(b"\xfe\xff"):
+        return bytes(out[2:]).decode("utf-16-be", errors="replace")
     try:
         return out.decode("utf-8")
     except UnicodeDecodeError:
         return out.decode("latin-1", errors="replace")
 
 
+def _decode_pdf_hex(hex_bytes: bytes) -> str:
+    cleaned = re.sub(rb"\s+", b"", hex_bytes)
+    if len(cleaned) % 2 == 1:
+        cleaned += b"0"
+    try:
+        raw = bytes.fromhex(cleaned.decode("ascii"))
+    except ValueError:
+        return ""
+    if raw.startswith(b"\xfe\xff"):
+        return raw[2:].decode("utf-16-be", errors="replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1", errors="replace")
+
+
+def _decompress_pdf_stream(chunk: bytes) -> bytes:
+    stripped = chunk.strip()
+    try:
+        return zlib.decompress(stripped)
+    except zlib.error:
+        pass
+    if b"~>" in stripped:
+        a85_src = stripped[: stripped.index(b"~>")]
+        if a85_src.startswith(b"<~"):
+            a85_src = a85_src[2:]
+        try:
+            dec85 = base64.a85decode(a85_src, adobe=False)
+            try:
+                return zlib.decompress(dec85)
+            except zlib.error:
+                return dec85
+        except (ValueError, Exception):
+            pass
+    return chunk
+
+
+def _scan_pdf_literal(st: bytes, start: int) -> tuple[bytes, int]:
+    """Scan a PDF literal string starting at '(' with balanced parenthesis depth."""
+    n = len(st)
+    i = start + 1
+    depth = 1
+    buf = bytearray()
+    while i < n and depth > 0:
+        b = st[i]
+        if b == 0x5C and i + 1 < n:
+            buf.append(b)
+            buf.append(st[i + 1])
+            i += 2
+            continue
+        if b == 0x28:  # '('
+            depth += 1
+            buf.append(b)
+        elif b == 0x29:  # ')'
+            depth -= 1
+            if depth > 0:
+                buf.append(b)
+        else:
+            buf.append(b)
+        i += 1
+    return bytes(buf), i
+
+
+def _parse_stream_text_lines(st: bytes, page_h: float = 792.0) -> list[dict[str, Any]]:
+    lines: list[dict[str, Any]] = []
+    cur_x, cur_y = 0.0, 0.0
+    line_leading = 14.0
+    font_size = 10.0
+    n = len(st)
+    i = 0
+
+    def _emit_line(raw_txt: str) -> None:
+        raw_clean = re.sub(r"[ \t]*[\r\n]+[ \t]*", " ", raw_txt).strip()
+        txt = norm_ws(raw_clean)
+        if txt:
+            ymin = max(0.0, page_h - cur_y)
+            est_w = max(40.0, len(txt) * font_size * 0.43)
+            lines.append({
+                "xMin": cur_x,
+                "yMin": ymin,
+                "xMax": cur_x + est_w,
+                "yMax": ymin + max(10.0, font_size * 1.2),
+                "text": txt,
+                "raw_text": raw_clean,
+                "words": [],
+                "font_size": round(font_size, 2),
+                "is_bold": False,
+            })
+
+    num_pair_re = re.compile(rb"\s*([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+(Td|TD)\b")
+    tm_re = re.compile(
+        rb"\s*[+-]?\d+(?:\.\d+)?\s+[+-]?\d+(?:\.\d+)?\s+[+-]?\d+(?:\.\d+)?\s+[+-]?\d+(?:\.\d+)?\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+Tm\b"
+    )
+    tl_re = re.compile(rb"\s*([+-]?\d+(?:\.\d+)?)\s+TL\b")
+    tf_re = re.compile(rb"\s*/[^\s/<>\[\]()]+?\s+([+-]?\d+(?:\.\d+)?)\s+Tf\b")
+    hex_tj_re = re.compile(rb"<([0-9A-Fa-f\s]+)>\s*(?:Tj|')")
+
+    while i < n:
+        ch = st[i]
+        if ch in (9, 10, 12, 13, 32):
+            i += 1
+            continue
+        if st[i : i + 2] == b"BT" and (i == 0 or st[i - 1] in b" \t\r\n") and (i + 2 == n or st[i + 2] in b" \t\r\n/<(["):
+            cur_x, cur_y = 0.0, 0.0
+            i += 2
+            continue
+        if st[i : i + 2] == b"ET" and (i == 0 or st[i - 1] in b" \t\r\n") and (i + 2 == n or st[i + 2] in b" \t\r\n/<(["):
+            cur_x, cur_y = 0.0, 0.0
+            i += 2
+            continue
+        if st[i : i + 2] == b"T*" and (i == 0 or st[i - 1] in b" \t\r\n") and (i + 2 == n or st[i + 2] in b" \t\r\n/<(["):
+            cur_y -= line_leading
+            i += 2
+            continue
+        if ch == 0x28:  # '('
+            lit_bytes, nxt = _scan_pdf_literal(st, i)
+            m_op = re.match(rb"\s*(?:Tj|')", st[nxt : nxt + 8])
+            if m_op:
+                _emit_line(_decode_pdf_literal(lit_bytes))
+                i = nxt + m_op.end()
+            else:
+                i = nxt
+            continue
+        if ch == 0x5B:  # '[' TJ array
+            j = i + 1
+            parts: list[str] = []
+            while j < n and st[j] != 0x5D:
+                if st[j] == 0x28:
+                    lit_b, j = _scan_pdf_literal(st, j)
+                    parts.append(_decode_pdf_literal(lit_b))
+                elif st[j] == 0x3C:
+                    hm = re.match(rb"<([0-9A-Fa-f\s]+)>", st[j:])
+                    if hm:
+                        parts.append(_decode_pdf_hex(hm.group(1)))
+                        j += hm.end()
+                    else:
+                        j += 1
+                else:
+                    nm = re.match(rb"([+-]?\d+(?:\.\d+)?)", st[j:])
+                    if nm:
+                        if float(nm.group(1)) <= -160.0:
+                            parts.append(" ")
+                        j += nm.end()
+                    else:
+                        j += 1
+            if j < n and st[j] == 0x5D:
+                j += 1
+            m_tj = re.match(rb"\s*TJ\b", st[j : j + 8])
+            if m_tj:
+                _emit_line("".join(parts))
+                i = j + m_tj.end()
+            else:
+                i = j
+            continue
+        if ch == 0x3C:
+            hm = hex_tj_re.match(st, i)
+            if hm:
+                _emit_line(_decode_pdf_hex(hm.group(1)))
+                i = hm.end()
+                continue
+        m_tm = tm_re.match(st, i)
+        if m_tm:
+            cur_x, cur_y = float(m_tm.group(1)), float(m_tm.group(2))
+            i = m_tm.end()
+            continue
+        m_td = num_pair_re.match(st, i)
+        if m_td:
+            cur_x += float(m_td.group(1))
+            cur_y += float(m_td.group(2))
+            i = m_td.end()
+            continue
+        m_tf = tf_re.match(st, i)
+        if m_tf:
+            sz = abs(float(m_tf.group(1)))
+            if sz > 0:
+                font_size = sz
+            i = m_tf.end()
+            continue
+        m_tl = tl_re.match(st, i)
+        if m_tl:
+            line_leading = abs(float(m_tl.group(1))) or 14.0
+            i = m_tl.end()
+            continue
+        i += 1
+    return lines
+
+
 def fallback_stdlib_pdf_pages(pdf_path: Path) -> list[dict[str, Any]]:
     raw = pdf_path.read_bytes()
-    streams: list[bytes] = []
-    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw, re.DOTALL):
-        chunk = m.group(1)
-        try:
-            streams.append(zlib.decompress(chunk))
-        except zlib.error:
-            streams.append(chunk)
+    obj_streams: dict[int, bytes] = {}
+    for m in re.finditer(rb"(\d+)\s+\d+\s+obj\b(.*?)endobj", raw, re.DOTALL):
+        obj_num = int(m.group(1))
+        body = m.group(2)
+        sm = re.search(rb"stream\r?\n(.*?)\r?\n?endstream", body, re.DOTALL)
+        if sm:
+            obj_streams[obj_num] = _decompress_pdf_stream(sm.group(1))
+
+    # Map /Type /Page objects to their /Contents stream(s) when structured
+    page_contents: list[tuple[float, float, list[int]]] = []
+    for m in re.finditer(rb"\d+\s+\d+\s+obj\b(.*?)endobj", raw, re.DOTALL):
+        body = m.group(1)
+        if re.search(rb"/Type\s*/Page\b(?!s)", body):
+            mb = re.search(rb"/MediaBox\s*\[\s*[+-]?\d+(?:\.\d+)?\s+[+-]?\d+(?:\.\d+)?\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s*\]", body)
+            pw = float(mb.group(1)) if mb else 612.0
+            ph = float(mb.group(2)) if mb else 792.0
+            cm_arr = re.search(rb"/Contents\s*\[(.*?)\]", body, re.DOTALL)
+            cm_one = re.search(rb"/Contents\s+(\d+)\s+\d+\s+R", body)
+            refs: list[int] = []
+            if cm_arr:
+                refs = [int(r) for r in re.findall(rb"(\d+)\s+\d+\s+R", cm_arr.group(1))]
+            elif cm_one:
+                refs = [int(cm_one.group(1))]
+            page_contents.append((pw, ph, refs))
 
     pages: list[dict[str, Any]] = []
+    if page_contents:
+        for pno, (pw, ph, refs) in enumerate(page_contents, start=1):
+            lines: list[dict[str, Any]] = []
+            for ref in refs:
+                if ref in obj_streams:
+                    lines.extend(_parse_stream_text_lines(obj_streams[ref], page_h=ph))
+            if lines:
+                med_sz = round(statistics.median(l["font_size"] for l in lines), 2)
+                pages.append({"page": pno, "width": pw, "height": ph, "lines": lines, "native_tables": [], "image_count": 0, "body_font_size": med_sz, "method": "stdlib_pdf_stream"})
+        if pages:
+            return pages
+
+    # Fallback: scan all streams in file order
+    streams: list[bytes] = []
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\n?endstream", raw, re.DOTALL):
+        streams.append(_decompress_pdf_stream(m.group(1)))
+
     for idx, st in enumerate(streams, start=1):
-        lines: list[dict[str, Any]] = []
-        cur_x, cur_y = 50.0, 750.0
-        for tok in re.finditer(
-            rb"([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+(?:Td|TD)\b|"
-            rb"1\s+0\s+0\s+1\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+Tm\b|"
-            rb"\(((?:\\.|[^\\)])*)\)\s*(?:Tj|')|"
-            rb"\[(.*?)\]\s*TJ",
-            st,
-            re.DOTALL,
-        ):
-            if tok.group(1) is not None:
-                cur_x += float(tok.group(1))
-                cur_y += float(tok.group(2))
-            elif tok.group(3) is not None:
-                cur_x, cur_y = float(tok.group(3)), float(tok.group(4))
-            elif tok.group(5) is not None:
-                txt = norm_ws(_decode_pdf_literal(tok.group(5)))
-                if txt:
-                    lines.append({"xMin": cur_x, "yMin": 800.0 - cur_y, "xMax": cur_x + max(40.0, len(txt) * 5.0), "yMax": 812.0 - cur_y, "text": txt, "words": [], "font_size": 10.0, "is_bold": False})
-            elif tok.group(6) is not None:
-                parts = [_decode_pdf_literal(p.group(1)) for p in re.finditer(rb"\(((?:\\.|[^\\)])*)\)", tok.group(6))]
-                txt = norm_ws("".join(parts))
-                if txt:
-                    lines.append({"xMin": cur_x, "yMin": 800.0 - cur_y, "xMax": cur_x + max(40.0, len(txt) * 5.0), "yMax": 812.0 - cur_y, "text": txt, "words": [], "font_size": 10.0, "is_bold": False})
+        lines = _parse_stream_text_lines(st, page_h=792.0)
         if lines:
-            pages.append({"page": idx, "width": 612.0, "height": 792.0, "lines": lines, "native_tables": [], "image_count": 0, "method": "stdlib_pdf_stream"})
+            med_sz = round(statistics.median(l["font_size"] for l in lines), 2)
+            pages.append({"page": idx, "width": 612.0, "height": 792.0, "lines": lines, "native_tables": [], "image_count": 0, "body_font_size": med_sz, "method": "stdlib_pdf_stream"})
     return pages
 
 
@@ -253,45 +462,68 @@ def extract_with_pymupdf(pdf_path: Path) -> list[dict[str, Any]]:
                 spans = ln.get("spans", [])
                 if not spans:
                     continue
-                pieces: list[str] = []
-                sizes: list[float] = []
-                bold_chars = 0
-                total_chars = 0
-                for sp in spans:
-                    stxt = sp.get("text", "")
-                    if not stxt:
-                        continue
-                    sz = float(sp.get("size", 10.0) or 10.0)
-                    flags = int(sp.get("flags", 0) or 0)
-                    is_super = bool(flags & 1)
-                    is_bold = bool(flags & 16) or ("bold" in str(sp.get("font", "")).lower())
-                    if stxt.strip():
-                        sizes.append(sz)
-                        span_sizes.append(sz)
-                        total_chars += len(stxt.strip())
-                        if is_bold:
-                            bold_chars += len(stxt.strip())
-                    if is_super and len(stxt.strip()) <= 6 and pieces:
-                        pieces.append(f"^{{{stxt.strip()}}}")
+                # Split a PyMuPDF line into separate horizontal segments if a wide column gutter gap exists
+                col_gap_thresh = max(18.0, 0.04 * pw)
+                segments: list[list[dict[str, Any]]] = [[spans[0]]]
+                for sp in spans[1:]:
+                    prev_sp = segments[-1][-1]
+                    prev_box = prev_sp.get("bbox") or [0, 0, 0, 0]
+                    cur_box = sp.get("bbox") or [0, 0, 0, 0]
+                    gap = float(cur_box[0]) - float(prev_box[2])
+                    if gap >= col_gap_thresh:
+                        segments.append([sp])
                     else:
-                        pieces.append(stxt)
-                joined = norm_ws("".join(pieces))
-                if not joined:
-                    continue
-                bbox = ln.get("bbox", [0, 0, 0, 0])
-                avg_sz = round(sum(sizes) / len(sizes), 2) if sizes else 10.0
-                lines.append(
-                    {
-                        "xMin": float(bbox[0]),
-                        "yMin": float(bbox[1]),
-                        "xMax": float(bbox[2]),
-                        "yMax": float(bbox[3]),
-                        "text": joined,
-                        "words": [],
-                        "font_size": avg_sz,
-                        "is_bold": (bold_chars / max(1, total_chars)) > 0.6,
-                    }
-                )
+                        segments[-1].append(sp)
+
+                for seg in segments:
+                    pieces: list[str] = []
+                    sizes: list[float] = []
+                    bold_chars = 0
+                    total_chars = 0
+                    x0s, y0s, x1s, y1s = [], [], [], []
+                    for sp in seg:
+                        stxt = sp.get("text", "")
+                        if not stxt:
+                            continue
+                        sb = sp.get("bbox") or ln.get("bbox", [0, 0, 0, 0])
+                        if pieces and x1s and (float(sb[0]) - x1s[-1]) >= 8.0:
+                            pieces.append("   ")
+                        x0s.append(float(sb[0]))
+                        y0s.append(float(sb[1]))
+                        x1s.append(float(sb[2]))
+                        y1s.append(float(sb[3]))
+                        sz = float(sp.get("size", 10.0) or 10.0)
+                        flags = int(sp.get("flags", 0) or 0)
+                        is_super = bool(flags & 1)
+                        is_bold = bool(flags & 16) or ("bold" in str(sp.get("font", "")).lower())
+                        if stxt.strip():
+                            sizes.append(sz)
+                            span_sizes.append(sz)
+                            total_chars += len(stxt.strip())
+                            if is_bold:
+                                bold_chars += len(stxt.strip())
+                        if is_super and len(stxt.strip()) <= 6 and pieces:
+                            pieces.append(f"^{{{stxt.strip()}}}")
+                        else:
+                            pieces.append(stxt)
+                    raw_joined = re.sub(r"[ \t]*[\r\n]+[ \t]*", " ", "".join(pieces)).strip()
+                    joined = norm_ws(raw_joined)
+                    if not joined or not x0s:
+                        continue
+                    avg_sz = round(sum(sizes) / len(sizes), 2) if sizes else 10.0
+                    lines.append(
+                        {
+                            "xMin": min(x0s),
+                            "yMin": min(y0s),
+                            "xMax": max(x1s),
+                            "yMax": max(y1s),
+                            "text": joined,
+                            "raw_text": raw_joined,
+                            "words": [],
+                            "font_size": avg_sz,
+                            "is_bold": (bold_chars / max(1, total_chars)) > 0.6,
+                        }
+                    )
 
         native_tables: list[dict[str, Any]] = []
         if hasattr(page, "find_tables"):
@@ -419,8 +651,9 @@ def assign_column(ln: dict[str, Any], gutters: list[float], page_w: float) -> tu
         return True, 0
     if width > 0.60 * page_w:
         return True, 0
+    pad = max(15.0, 0.03 * page_w)
     for g in gutters:
-        if ln["xMin"] < g - 4.0 and ln["xMax"] > g + 4.0 and width > 0.32 * page_w:
+        if ln["xMin"] < g - pad and ln["xMax"] > g + pad and width > 0.35 * page_w:
             return True, 0
     cx = 0.5 * (ln["xMin"] + ln["xMax"])
     for idx, g in enumerate(gutters):
@@ -441,6 +674,7 @@ def strip_running_chrome(pages_raw: list[dict[str, Any]]) -> dict[int, dict[str,
                         margin_counts.setdefault(norm_key, set()).add(pg["page"])
 
     repeated_chrome = {k for k, ps in margin_counts.items() if len(ps) >= 2}
+    single_chrome_re = re.compile(r"(?:©|copyright|preprint|manuscript|page\s+\d+\s+of\s+\d+)", re.I)
     out: dict[int, dict[str, list[dict[str, Any]]]] = {}
     for pg in pages_raw:
         ph = pg["height"] or 792.0
@@ -449,7 +683,9 @@ def strip_running_chrome(pages_raw: list[dict[str, Any]]) -> dict[int, dict[str,
             norm_key = re.sub(r"\d+", "#", ln["text"].lower()).strip()
             in_top = ln["yMin"] < 0.08 * ph
             in_bot = ln["yMax"] > 0.92 * ph
-            if (in_top or in_bot) and (norm_key in repeated_chrome or PAGE_NUM_ONLY_RE.match(ln["text"])):
+            in_edge = ln["yMin"] < 0.06 * ph or ln["yMax"] > 0.94 * ph
+            is_single_chrome = in_edge and bool(single_chrome_re.search(ln["text"])) and len(ln["text"]) < 100
+            if (in_top or in_bot) and (norm_key in repeated_chrome or PAGE_NUM_ONLY_RE.match(ln["text"]) or is_single_chrome):
                 (headers if in_top else footers).append(ln)
             else:
                 body.append(ln)
@@ -578,9 +814,11 @@ def group_lines_into_blocks(ordered_lines: list[dict[str, Any]], page_num: int, 
         prev_h = max(8.0, prev["yMax"] - prev["yMin"])
         starts_structural = bool(
             HEADING_RE.match(ln["text"]) or FIG_CAPTION_RE.match(ln["text"]) or TABLE_CAPTION_RE.match(ln["text"])
+            or len(split_row_by_gaps(ln)) >= 2
         )
         prev_is_heading = bool(HEADING_RE.match(prev["text"]) and len(prev["text"]) < 120)
-        if not same_col or y_gap > 1.35 * prev_h or starts_structural or prev_is_heading:
+        prev_is_caption = bool((TABLE_CAPTION_RE.match(prev["text"]) or FIG_CAPTION_RE.match(prev["text"])) and len(prev["text"]) < 140)
+        if not same_col or y_gap > 1.35 * prev_h or starts_structural or prev_is_heading or prev_is_caption:
             flush()
         buf.append(ln)
     flush()
@@ -612,7 +850,7 @@ def split_row_by_gaps(ln: dict[str, Any]) -> list[str]:
             else:
                 cells[-1] = cells[-1] + " " + words[i + 1]["text"]
         return [norm_ws(c) for c in cells]
-    return [norm_ws(c) for c in re.split(r"\s{2,}|\t", ln["text"]) if norm_ws(c)]
+    return [norm_ws(c) for c in re.split(r"\s{2,}|\t", ln.get("raw_text") or ln["text"]) if norm_ws(c)]
 
 
 def extract_tables_from_page(page_meta: dict[str, Any], body_lines: list[dict[str, Any]], blocks: list[dict[str, Any]], doc_id: str) -> list[dict[str, Any]]:
@@ -663,6 +901,7 @@ def extract_tables_from_page(page_meta: dict[str, Any], body_lines: list[dict[st
         else:
             if len(candidate_rows) >= 2:
                 cap = tbl_caps[len(tables)]["text"] if len(tables) < len(tbl_caps) else ""
+                cont_m = TABLE_CONT_RE.search(cap)
                 widths = {len(r) for r in candidate_rows}
                 tables.append(
                     {
@@ -673,13 +912,14 @@ def extract_tables_from_page(page_meta: dict[str, Any], body_lines: list[dict[st
                         "rows": candidate_rows,
                         "markdown": format_markdown_table(candidate_rows),
                         "merged_cell_warning": len(widths) > 1,
-                        "continues_table_num": None,
+                        "continues_table_num": cont_m.group(1) if cont_m else None,
                         "extraction_method": "bbox_gap_grid",
                     }
                 )
             candidate_rows = []
     if len(candidate_rows) >= 2:
         cap = tbl_caps[len(tables)]["text"] if len(tables) < len(tbl_caps) else ""
+        cont_m = TABLE_CONT_RE.search(cap)
         widths = {len(r) for r in candidate_rows}
         tables.append(
             {
@@ -690,7 +930,7 @@ def extract_tables_from_page(page_meta: dict[str, Any], body_lines: list[dict[st
                 "rows": candidate_rows,
                 "markdown": format_markdown_table(candidate_rows),
                 "merged_cell_warning": len(widths) > 1,
-                "continues_table_num": None,
+                "continues_table_num": cont_m.group(1) if cont_m else None,
                 "extraction_method": "bbox_gap_grid",
             }
         )
@@ -744,51 +984,102 @@ def parse_single_pdf(pdf_path: Path, tools: dict[str, Any], run_ocr: bool = Fals
         return doc_rec
 
     pages_raw: list[dict[str, Any]] = []
+    empty_pages_meta: list[dict[str, Any]] = []
+
+    def _has_text(pages: list[dict[str, Any]]) -> bool:
+        return any(bool(pg.get("lines")) for pg in pages)
+
     if fitz is not None:
         try:
-            pages_raw = extract_with_pymupdf(pdf_path)
-            if pages_raw:
+            cand = extract_with_pymupdf(pdf_path)
+            if _has_text(cand):
+                pages_raw = cand
                 doc_rec["extraction_backend"] = "pymupdf"
+            elif cand:
+                empty_pages_meta = cand
         except Exception:
             pages_raw = []
 
     if not pages_raw and pdfplumber is not None:
         try:
+            cand = []
             with pdfplumber.open(str(pdf_path)) as pdf:
                 for pno, pg in enumerate(pdf.pages, start=1):
-                    words = pg.extract_words() or []
-                    lns = [
-                        {"xMin": float(w["x0"]), "yMin": float(w["top"]), "xMax": float(w["x1"]), "yMax": float(w["bottom"]), "text": w["text"], "words": [w], "font_size": 10.0, "is_bold": False}
-                        for w in words
-                    ]
-                    pages_raw.append({"page": pno, "width": float(pg.width), "height": float(pg.height), "lines": lns, "native_tables": [], "image_count": len(pg.images or []), "method": "pdfplumber"})
-            if pages_raw:
+                    pw = float(pg.width or 612.0)
+                    words = sorted(pg.extract_words() or [], key=lambda w: (round(float(w["top"]), 1), float(w["x0"])))
+                    grouped_rows: list[list[dict[str, Any]]] = []
+                    for w in words:
+                        if grouped_rows and abs(float(w["top"]) - float(grouped_rows[-1][0]["top"])) <= 3.0:
+                            grouped_rows[-1].append(w)
+                        else:
+                            grouped_rows.append([w])
+                    lns: list[dict[str, Any]] = []
+                    gap_thresh = max(18.0, 0.04 * pw)
+                    for row_w in grouped_rows:
+                        row_w.sort(key=lambda w: float(w["x0"]))
+                        segs: list[list[dict[str, Any]]] = [[row_w[0]]]
+                        for w in row_w[1:]:
+                            if float(w["x0"]) - float(segs[-1][-1]["x1"]) >= gap_thresh:
+                                segs.append([w])
+                            else:
+                                segs[-1].append(w)
+                        for seg in segs:
+                            lns.append({
+                                "xMin": min(float(w["x0"]) for w in seg),
+                                "yMin": min(float(w["top"]) for w in seg),
+                                "xMax": max(float(w["x1"]) for w in seg),
+                                "yMax": max(float(w["bottom"]) for w in seg),
+                                "text": norm_ws(" ".join(w["text"] for w in seg)),
+                                "words": [{"xMin": float(w["x0"]), "yMin": float(w["top"]), "xMax": float(w["x1"]), "yMax": float(w["bottom"]), "text": w["text"]} for w in seg],
+                                "font_size": 10.0,
+                                "is_bold": False,
+                            })
+                    cand.append({"page": pno, "width": pw, "height": float(pg.height), "lines": lns, "native_tables": [], "image_count": len(pg.images or []), "method": "pdfplumber"})
+            if _has_text(cand):
+                pages_raw = cand
                 doc_rec["extraction_backend"] = "pdfplumber"
+            elif cand and not empty_pages_meta:
+                empty_pages_meta = cand
         except Exception:
             pages_raw = []
 
     if not pages_raw and bins.get("pdftotext"):
         rc, xml_out, _ = run_cmd([bins["pdftotext"], "-bbox-layout", str(pdf_path), "-"])
         if rc == 0 and "<page" in xml_out:
-            pages_raw = parse_bbox_xml(xml_out)
-            doc_rec["extraction_backend"] = "pdftotext_bbox"
+            cand = parse_bbox_xml(xml_out)
+            if _has_text(cand):
+                pages_raw = cand
+                doc_rec["extraction_backend"] = "pdftotext_bbox"
+
+    # Prefer stdlib_pdf_stream (which keeps real X/Y coords for 2-col & chrome isolation) before pypdf flat text
+    if not pages_raw:
+        cand = fallback_stdlib_pdf_pages(pdf_path)
+        if _has_text(cand):
+            pages_raw = cand
+            doc_rec["extraction_backend"] = "stdlib_pdf_stream"
 
     if not pages_raw and PdfReader is not None:
         try:
             reader = PdfReader(str(pdf_path))
+            cand = []
             for pno, pg in enumerate(reader.pages, start=1):
                 txt = pg.extract_text() or ""
-                lns = [{"xMin": 50.0, "yMin": 60.0 + i * 14.0, "xMax": 540.0, "yMax": 72.0 + i * 14.0, "text": norm_ws(ln), "words": [], "font_size": 10.0, "is_bold": False} for i, ln in enumerate(txt.splitlines()) if norm_ws(ln)]
-                pages_raw.append({"page": pno, "width": 612.0, "height": 792.0, "lines": lns, "native_tables": [], "image_count": 0, "method": "pypdf"})
-            if pages_raw:
+                raw_lns = [ln.rstrip() for ln in txt.splitlines() if norm_ws(ln)]
+                lns = []
+                for i, raw_ln in enumerate(raw_lns):
+                    clean_ln = norm_ws(raw_ln)
+                    is_footer = bool(PAGE_NUM_ONLY_RE.match(clean_ln)) and (i <= 1 or i >= len(raw_lns) - 2)
+                    y_val = 760.0 if is_footer and i >= len(raw_lns) - 2 else (20.0 if is_footer else 70.0 + i * 14.0)
+                    lns.append({"xMin": 50.0, "yMin": y_val, "xMax": 540.0, "yMax": y_val + 12.0, "text": clean_ln, "raw_text": raw_ln, "words": [], "font_size": 10.0, "is_bold": False})
+                cand.append({"page": pno, "width": 612.0, "height": 792.0, "lines": lns, "native_tables": [], "image_count": 0, "method": "pypdf"})
+            if _has_text(cand):
+                pages_raw = cand
                 doc_rec["extraction_backend"] = "pypdf"
         except Exception:
             pages_raw = []
 
-    if not pages_raw:
-        pages_raw = fallback_stdlib_pdf_pages(pdf_path)
-        if pages_raw:
-            doc_rec["extraction_backend"] = "stdlib_pdf_stream"
+    if not pages_raw and empty_pages_meta:
+        pages_raw = empty_pages_meta
 
     if not pages_raw and info["page_count"] > 0:
         pages_raw = [{"page": p, "width": 612.0, "height": 792.0, "lines": [], "native_tables": [], "image_count": 1, "method": "none"} for p in range(1, info["page_count"] + 1)]
@@ -893,21 +1184,354 @@ def parse_single_pdf(pdf_path: Path, tools: dict[str, Any], run_ocr: bool = Fals
                     )
             prev_prose = b
 
+    # Link cross-page continued tables and collect numerical quantities
+    first_table_by_num: dict[str, str] = {}
+    for tbl in doc_rec["tables"]:
+        cap = tbl.get("caption") or ""
+        m_num = TABLE_CAPTION_RE.match(cap)
+        tnum = tbl.get("continues_table_num")
+        if tnum and tnum in first_table_by_num:
+            tbl["continues_from_table_id"] = first_table_by_num[tnum]
+        elif m_num:
+            num_m = re.search(r"\d+[A-Za-z]?", m_num.group(0))
+            if num_m:
+                first_table_by_num.setdefault(num_m.group(0), tbl["table_id"])
+
+    num_samples: list[dict[str, Any]] = []
+    seen_num: set[tuple[str, str]] = set()
+    for b in all_blocks:
+        for m in NUM_QTY_RE.finditer(b["text"]):
+            val = norm_ws(m.group(0))
+            if len(val) >= 2 and (b["block_id"], val) not in seen_num:
+                seen_num.add((b["block_id"], val))
+                num_samples.append({"value": val, "page": b["page"], "block_id": b["block_id"]})
     doc_rec["blocks"] = all_blocks
+    doc_rec["numerical_quantities"] = num_samples[:120]
     doc_rec["layout_types_detected"] = sorted(layout_set)
     return doc_rec
+
+
+class _SimpleHTMLDocParser(html.parser.HTMLParser):
+    """Stdlib HTML structural extractor preserving headings, paragraphs, captions, and tables."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.elements: list[dict[str, Any]] = []
+        self._tag_stack: list[str] = []
+        self._buf: list[str] = []
+        self._in_table = False
+        self._cur_rows: list[list[str]] = []
+        self._cur_row: list[str] = []
+        self._in_cell = False
+        self._cell_colspan = 1
+        self._has_span = False
+        self._cell_buf: list[str] = []
+        self._table_caption = ""
+        self._skip = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        self._tag_stack.append(t)
+        if t in ("script", "style"):
+            self._skip += 1
+            return
+        if t == "table":
+            self._in_table = True
+            self._cur_rows = []
+            self._table_caption = ""
+            self._has_span = False
+        elif t == "tr" and self._in_table:
+            self._cur_row = []
+        elif t in ("td", "th") and self._in_table:
+            self._in_cell = True
+            self._cell_buf = []
+            amap = dict(attrs)
+            try:
+                self._cell_colspan = max(1, int(amap.get("colspan") or 1))
+            except ValueError:
+                self._cell_colspan = 1
+            try:
+                rowspan = max(1, int(amap.get("rowspan") or 1))
+            except ValueError:
+                rowspan = 1
+            if self._cell_colspan > 1 or rowspan > 1:
+                self._has_span = True
+        elif t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "figcaption", "caption", "li"):
+            self._buf = []
+
+    def handle_data(self, data: str) -> None:
+        if self._skip > 0:
+            return
+        if self._in_cell:
+            self._cell_buf.append(data)
+        else:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if self._tag_stack and self._tag_stack[-1] == t:
+            self._tag_stack.pop()
+        if t in ("script", "style"):
+            self._skip = max(0, self._skip - 1)
+            return
+        if t in ("td", "th") and self._in_table and self._in_cell:
+            cell = norm_ws("".join(self._cell_buf))
+            self._cur_row.append(cell)
+            for _ in range(self._cell_colspan - 1):
+                self._cur_row.append("")
+            self._in_cell = False
+            self._cell_buf = []
+        elif t == "tr" and self._in_table:
+            if any(self._cur_row):
+                self._cur_rows.append(self._cur_row)
+            self._cur_row = []
+        elif t == "caption" and self._in_table:
+            self._table_caption = norm_ws("".join(self._buf))
+            self._buf = []
+        elif t == "table" and self._in_table:
+            if self._cur_rows:
+                self.elements.append({"kind": "table", "caption": self._table_caption, "rows": self._cur_rows, "has_span": self._has_span})
+            self._in_table = False
+            self._cur_rows = []
+        elif t in ("h1", "h2", "h3", "h4", "h5", "h6") and not self._in_table:
+            txt = norm_ws("".join(self._buf))
+            if txt:
+                self.elements.append({"kind": "heading", "level": int(t[1]), "text": txt})
+            self._buf = []
+        elif t in ("p", "figcaption", "li") and not self._in_table:
+            txt = norm_ws("".join(self._buf))
+            if txt:
+                kind = "figure_caption" if t == "figcaption" else "paragraph"
+                self.elements.append({"kind": kind, "text": txt})
+            self._buf = []
+
+
+def _finalize_non_pdf(path: Path, blocks: list[dict[str, Any]], tables: list[dict[str, Any]], layout: str) -> dict[str, Any] | None:
+    if not blocks and not tables:
+        return None
+    headings, equations, captions, footnotes, nums = [], [], [], [], []
+    seen_num: set[tuple[str, str]] = set()
+    for b in blocks:
+        btype = b["block_type"]
+        if btype == "heading":
+            headings.append({"block_id": b["block_id"], "page": 1, "level": b.get("heading_level") or 1, "text": b["text"]})
+        elif btype == "equation":
+            equations.append({"equation_id": f"{b['block_id']}-eq", "page": 1, "block_id": b["block_id"], "text": b["text"]})
+        elif btype in ("figure_caption", "table_caption"):
+            captions.append({"block_id": b["block_id"], "page": 1, "kind": btype, "text": b["text"]})
+        elif btype == "footnote":
+            footnotes.append({"block_id": b["block_id"], "page": 1, "text": b["text"]})
+        for m in NUM_QTY_RE.finditer(b["text"]):
+            val = norm_ws(m.group(0))
+            if len(val) >= 2 and (b["block_id"], val) not in seen_num:
+                seen_num.add((b["block_id"], val))
+                nums.append({"value": val, "page": 1, "block_id": b["block_id"]})
+    for tbl in tables:
+        tid = tbl.get("table_id", f"{path.name}-t")
+        for cell in [tbl.get("caption", ""), *(str(c) for r in tbl.get("rows", []) for c in r)]:
+            for m in NUM_QTY_RE.finditer(cell):
+                val = norm_ws(m.group(0))
+                if len(val) >= 2 and (tid, val) not in seen_num:
+                    seen_num.add((tid, val))
+                    nums.append({"value": val, "page": 1, "block_id": tid})
+    return {
+        "source_document_id": path.name,
+        "file_path": str(path),
+        "page_count": 1,
+        "encrypted": False,
+        "extraction_backend": f"text_{path.suffix.lower().lstrip('.')}",
+        "layout_types_detected": [layout],
+        "unreadable_pages": [],
+        "running_headers_footers": [],
+        "blocks": blocks,
+        "headings": headings,
+        "tables": tables,
+        "equations": equations,
+        "captions": captions,
+        "footnotes": footnotes,
+        "numerical_quantities": nums[:120],
+        "uncertainties": [],
+    }
 
 
 def parse_non_pdf_file(path: Path) -> dict[str, Any] | None:
     suf = path.suffix.lower()
     blocks: list[dict[str, Any]] = []
+    tables: list[dict[str, Any]] = []
+
+    def add_blk(btype: str, text: str, level: int | None = None, bid: str | None = None) -> None:
+        t = norm_ws(text)
+        if not t:
+            return
+        blocks.append({
+            "block_id": bid or f"{path.name}-b{len(blocks) + 1}",
+            "page": 1,
+            "column_index": 0,
+            "block_type": btype,
+            "heading_level": level,
+            "text": t,
+            "has_special_symbols": bool(GREEK_MATH_RE.search(t)),
+            "has_encoding_anomaly": bool(CID_PUA_RE.search(t)),
+        })
+
     if suf in (".md", ".txt"):
         raw = path.read_text(encoding="utf-8", errors="replace")
-        for idx, chunk in enumerate(re.split(r"\n\s*\n", raw), start=1):
-            t = norm_ws(chunk)
-            if t:
-                blocks.append({"block_id": f"{path.name}-b{idx}", "page": 1, "column_index": 0, "block_type": "heading" if t.startswith("#") else "paragraph", "text": t})
-    elif suf == ".json" and path.name != "case.json":
+        for chunk in re.split(r"\n\s*\n", raw):
+            lines = [ln.rstrip() for ln in chunk.splitlines() if ln.strip()]
+            if not lines:
+                continue
+            if len(lines) >= 2 and all("|" in ln for ln in lines[:2]):
+                rows = []
+                for idx_r, ln in enumerate(lines):
+                    if idx_r == 1 and re.match(r"^\s*\|?[\s:|-]+\|[\s:|-]*$", ln):
+                        continue
+                    cells = [norm_ws(c) for c in ln.strip().strip("|").split("|")]
+                    if any(cells):
+                        rows.append(cells)
+                if rows:
+                    tables.append({
+                        "table_id": f"{path.name}-t{len(tables) + 1}",
+                        "page": 1,
+                        "caption": "",
+                        "col_count": max(len(r) for r in rows),
+                        "rows": rows,
+                        "markdown": format_markdown_table(rows),
+                        "merged_cell_warning": len({len(r) for r in rows}) > 1,
+                    })
+                    continue
+            t = norm_ws(" ".join(lines))
+            if lines[0].lstrip().startswith("#"):
+                lvl = len(lines[0].lstrip()) - len(lines[0].lstrip().lstrip("#"))
+                add_blk("heading", t.lstrip("#").strip(), level=min(6, max(1, lvl)))
+            elif FIG_CAPTION_RE.match(t):
+                add_blk("figure_caption", t)
+            elif TABLE_CAPTION_RE.match(t):
+                add_blk("table_caption", t)
+            elif EQ_NUM_RE.search(t) or (t.startswith("$$") and t.endswith("$$")):
+                add_blk("equation", t)
+            elif FOOTNOTE_RE.match(t) or t.startswith("[^"):
+                add_blk("footnote", t)
+            else:
+                lvl = infer_heading_level(t, 10.0, 10.0, False)
+                add_blk("heading" if (lvl is not None and len(t) < 120) else "paragraph", t, level=lvl if lvl is not None and len(t) < 120 else None)
+        return _finalize_non_pdf(path, blocks, tables, "markdown_stream")
+
+    if suf in (".html", ".htm"):
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        hp = _SimpleHTMLDocParser()
+        hp.feed(raw)
+        hp.close()
+        for el in hp.elements:
+            if el["kind"] == "table":
+                rows = el["rows"]
+                tables.append({
+                    "table_id": f"{path.name}-t{len(tables) + 1}",
+                    "page": 1,
+                    "caption": el.get("caption", ""),
+                    "col_count": max(len(r) for r in rows),
+                    "rows": rows,
+                    "markdown": format_markdown_table(rows),
+                    "merged_cell_warning": bool(el.get("has_span")) or len({len(r) for r in rows}) > 1,
+                })
+            elif el["kind"] == "heading":
+                add_blk("heading", el["text"], level=el.get("level", 1))
+            elif el["kind"] == "figure_caption":
+                add_blk("figure_caption", el["text"])
+            else:
+                t = el["text"]
+                btype = "table_caption" if TABLE_CAPTION_RE.match(t) else ("equation" if EQ_NUM_RE.search(t) else "paragraph")
+                add_blk(btype, t)
+        return _finalize_non_pdf(path, blocks, tables, "html_dom")
+
+    if suf == ".xml":
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            return None
+        for elem in root.iter():
+            tag = elem.tag.split("}", 1)[-1].lower()
+            if tag in ("article-title", "title"):
+                add_blk("heading", "".join(elem.itertext()), level=1)
+            elif tag == "p":
+                add_blk("paragraph", "".join(elem.itertext()))
+            elif tag in ("disp-formula", "formula"):
+                add_blk("equation", "".join(elem.itertext()))
+            elif tag == "caption":
+                add_blk("figure_caption", "".join(elem.itertext()))
+            elif tag == "fn":
+                add_blk("footnote", "".join(elem.itertext()))
+            elif tag == "table":
+                rows = []
+                for tr in elem.iter():
+                    if tr.tag.split("}", 1)[-1].lower() == "tr":
+                        rcells = [norm_ws("".join(c.itertext())) for c in tr if c.tag.split("}", 1)[-1].lower() in ("td", "th")]
+                        if any(rcells):
+                            rows.append(rcells)
+                if rows:
+                    tables.append({
+                        "table_id": f"{path.name}-t{len(tables) + 1}",
+                        "page": 1,
+                        "caption": "",
+                        "col_count": max(len(r) for r in rows),
+                        "rows": rows,
+                        "markdown": format_markdown_table(rows),
+                        "merged_cell_warning": len({len(r) for r in rows}) > 1,
+                    })
+        return _finalize_non_pdf(path, blocks, tables, "xml_dom")
+
+    if suf == ".tex":
+        def _norm_tex(s: str) -> str:
+            s = s.replace(r"\%", "%").replace(r"\pm", "±")
+            s = re.sub(r"\\text\{([^{}]*)\}", r"\1", s)
+            s = s.replace("$", "")
+            return norm_ws(s)
+
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r"\\(title|section|subsection|subsubsection)\*?\{([^{}]+)\}|\\begin\{(equation|align)\*?\}(.*?)\\end\{\3\*?\}|\\begin\{tabular\}\{[^}]*\}(.*?)\\end\{tabular\}|\\caption\{([^{}]+)\}", raw, re.DOTALL):
+            if m.group(1):
+                lvl_map = {"title": 1, "section": 1, "subsection": 2, "subsubsection": 3}
+                add_blk("heading", _norm_tex(m.group(2)), level=lvl_map[m.group(1)])
+            elif m.group(4):
+                add_blk("equation", _norm_tex(m.group(4)))
+            elif m.group(5):
+                rows = []
+                for rline in re.split(r"\\\\", m.group(5)):
+                    cleaned = re.sub(r"\\(?:hline|toprule|midrule|bottomrule)\b", "", rline)
+                    cells = [_norm_tex(c) for c in cleaned.split("&")]
+                    if any(cells):
+                        rows.append(cells)
+                if rows:
+                    tables.append({
+                        "table_id": f"{path.name}-t{len(tables) + 1}",
+                        "page": 1,
+                        "caption": "",
+                        "col_count": max(len(r) for r in rows),
+                        "rows": rows,
+                        "markdown": format_markdown_table(rows),
+                        "merged_cell_warning": len({len(r) for r in rows}) > 1,
+                    })
+            elif m.group(6):
+                cap_txt = _norm_tex(m.group(6))
+                btype = "table_caption" if TABLE_CAPTION_RE.match(cap_txt) else "figure_caption"
+                add_blk(btype, cap_txt)
+                if btype == "table_caption" and tables and not tables[-1].get("caption"):
+                    tables[-1]["caption"] = cap_txt
+                    cont_m = TABLE_CONT_RE.search(cap_txt)
+                    if cont_m:
+                        tables[-1]["continues_table_num"] = cont_m.group(1)
+        # Also extract plain paragraphs between structured environments without duplicating headings/captions
+        body_clean = re.sub(r"\\begin\{tabular\}.*?\\end\{tabular\}", "\n\n", raw, flags=re.DOTALL)
+        body_clean = re.sub(r"\\begin\{(equation|align)\*?\}.*?\\end\{\1\*?\}", "\n\n", body_clean, flags=re.DOTALL)
+        body_clean = re.sub(r"\\(?:title|section|subsection|subsubsection|caption)\*?\{[^{}]+\}", "\n\n", body_clean)
+        for chunk in re.split(r"\n\s*\n", body_clean):
+            t_pre = re.sub(r"\\text\{([^{}]*)\}", r"\1", chunk.replace(r"\%", "%").replace(r"\pm", "±"))
+            t = norm_ws(re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", t_pre).replace("{", "").replace("}", "").replace("$", ""))
+            if len(t) > 15 and not t.startswith("%"):
+                add_blk("paragraph", t)
+        return _finalize_non_pdf(path, blocks, tables, "latex_source")
+
+    if suf == ".json" and path.name != "case.json":
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
@@ -921,26 +1545,10 @@ def parse_non_pdf_file(path: Path) -> dict[str, Any] | None:
                 t = norm_ws(str(p))
                 pid = f"{path.name}-b{idx}"
             if t:
-                blocks.append({"block_id": pid, "page": 1, "column_index": 0, "block_type": "paragraph", "text": t})
-    if not blocks:
-        return None
-    return {
-        "source_document_id": path.name,
-        "file_path": str(path),
-        "page_count": 1,
-        "encrypted": False,
-        "extraction_backend": f"text_{suf.lstrip('.')}",
-        "layout_types_detected": ["text_stream"],
-        "unreadable_pages": [],
-        "running_headers_footers": [],
-        "blocks": blocks,
-        "headings": [b for b in blocks if b["block_type"] == "heading"],
-        "tables": [],
-        "equations": [],
-        "captions": [],
-        "footnotes": [],
-        "uncertainties": [],
-    }
+                add_blk("paragraph", t, bid=pid)
+        return _finalize_non_pdf(path, blocks, tables, "json_stream")
+
+    return None
 
 
 def render_markdown(payload: dict[str, Any]) -> str:
@@ -978,19 +1586,34 @@ def inspect_and_parse(input_dir: Path, run_ocr: bool = False) -> dict[str, Any]:
     for p in iter_input_files(input_dir):
         if p.suffix.lower() == ".pdf":
             documents.append(parse_single_pdf(p, tools, run_ocr=run_ocr))
-        elif p.name not in ("case.json", "task.md") and p.suffix.lower() in (".json", ".md", ".txt"):
+        elif p.name not in ("case.json", "task.md") and p.suffix.lower() in (".json", ".md", ".txt", ".html", ".htm", ".xml", ".tex"):
             non_pdf = parse_non_pdf_file(p)
             if non_pdf:
                 documents.append(non_pdf)
 
+    all_unc = [u for d in documents for u in d.get("uncertainties", [])]
+    has_blocking = any(
+        d.get("encrypted") or d.get("unreadable_pages")
+        or any(u.get("issue_type") in ("encrypted_pdf", "ocr_required", "image_only_table", "symbol_encoding_uncertainty") for u in d.get("uncertainties", []))
+        for d in documents
+    )
+    if not documents or all(d.get("encrypted") or (d.get("page_count", 0) > 0 and len(d.get("unreadable_pages", [])) >= d.get("page_count", 0) and not d.get("blocks")) for d in documents):
+        status = "unreadable"
+    elif has_blocking:
+        status = "partial"
+    else:
+        status = "success"
+
     return {
         "case_id": case_data.get("case_id", ""),
+        "status": status,
         "input_dir": str(input_dir),
         "has_case_json": case_path.exists(),
         "output_contract": case_data.get("output_contract", {}),
         "task_excerpt": task_text[:1500],
         "tools": tools,
         "documents": documents,
+        "uncertainties": all_unc,
     }
 
 

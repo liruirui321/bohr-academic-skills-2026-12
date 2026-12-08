@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Non-deadlocking V2 validator + Controlled-Predicate Nanopub JSON-LD validator
+Non-deadlocking validator + 4-named-graph JSON-LD/TriG & polarity-grounding linter
 for product-arena-09-0e8befd4 (Reading 14: Nanopublication).
 
 Critical errors (exit 1) ONLY on:
@@ -10,8 +10,8 @@ Critical errors (exit 1) ONLY on:
   - unreplaced template placeholders
   - missing required output_contract fields/files
 
-All atomicity, controlled-predicate, JSON-LD, verbatim-span, and pubinfo checks
-emit structured `warnings[]` with exit 0 so the agent never gets trapped in loops.
+All atomicity, controlled-predicate, JSON-LD/TriG, polarity, URI, verbatim-span,
+and pubinfo checks emit structured `warnings[]` with exit 0.
 """
 
 from __future__ import annotations
@@ -29,12 +29,24 @@ ALLOWED_PREDICATES = {
     "SIO:contradicts", "DCTERMS:references",
 }
 ALLOWED_EV_TYPES = {"direct_evidence", "indirect_inference", "cited_prior_work", "unverified"}
-COMPOUND_LEAK_RE = re.compile(r";\s*[A-Za-z].{20,}|,\s*(?:whereas|while)\s+[A-Z].{20,}", re.I)
+COMPOUND_LEAK_RE = re.compile(r";\s*[A-Za-z].{20,}|,\s*(?:whereas|while)\s+[A-Z].{20,}|\brespectively\b", re.I)
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|EXAMPLE-NOT-A-TEST-CASE)\b|\[insert\b|<placeholder>", re.I)
+NEG_CUE_RE = re.compile(r"\b(?:does not|do not|did not|cannot|can not|failed to|no significant|no effect|not associated with)\b", re.I)
+UNGROUNDED_URI_RE = re.compile(r"(?:doi\.org/unreported|example\.org/|example\.com/)", re.I)
 
 
 def norm_cmp(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().lower()
+
+
+def read_text_safe(path: Path) -> str:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
 def discover_case_json(explicit: Path | None) -> Path | None:
@@ -49,35 +61,73 @@ def discover_case_json(explicit: Path | None) -> Path | None:
 def validate_jsonld_file(jsonld_file: Path, warnings: list[str]) -> dict[str, Any]:
     if not jsonld_file.exists():
         warnings.append(f"Declared jsonld_path missing: {jsonld_file.name}")
-        return {"jsonld_valid": False, "graph_nodes": 0}
+        return {"jsonld_valid": False, "graph_nodes": 0, "four_graph_count": 0}
     try:
-        jld = json.loads(jsonld_file.read_text(encoding="utf-8"))
+        jld = json.loads(read_text_safe(jsonld_file))
     except json.JSONDecodeError as exc:
         warnings.append(f"Invalid JSON in {jsonld_file.name}: {exc}")
-        return {"jsonld_valid": False, "graph_nodes": 0}
+        return {"jsonld_valid": False, "graph_nodes": 0, "four_graph_count": 0}
     ctx = jld.get("@context")
     graph = jld.get("@graph")
     if not isinstance(ctx, dict) or not isinstance(graph, list):
         warnings.append(f"{jsonld_file.name} missing valid '@context' object or '@graph' array")
-        return {"jsonld_valid": False, "graph_nodes": 0}
-    for i, node in enumerate(graph):
-        if not isinstance(node, dict) or node.get("@type") != "np:Nanopublication":
-            warnings.append(f"JSON-LD @graph[{i}] missing @type='np:Nanopublication'")
-            continue
+        return {"jsonld_valid": False, "graph_nodes": 0, "four_graph_count": 0}
+
+    for req_pfx in ("np", "prov", "pav", "xsd", "ro"):
+        if req_pfx not in ctx:
+            warnings.append(f"{jsonld_file.name} @context missing prefix '{req_pfx}'")
+    if "dct" not in ctx and "dcterms" not in ctx:
+        warnings.append(f"{jsonld_file.name} @context missing prefix 'dct'/'dcterms'")
+
+    np_heads = [n for n in graph if isinstance(n, dict) and n.get("@type") == "np:Nanopublication"]
+    if graph and not np_heads:
+        warnings.append(f"{jsonld_file.name} has no @type='np:Nanopublication' node")
+    for i, node in enumerate(np_heads):
         for req in ("np:hasAssertion", "np:hasProvenance", "np:hasPublicationInfo"):
             if req not in node:
-                warnings.append(f"JSON-LD @graph[{i}] missing '{req}'")
-    return {"jsonld_valid": True, "graph_nodes": len(graph)}
+                warnings.append(f"JSON-LD np:Nanopublication[{i}] missing '{req}'")
+
+    prov_nodes = [n for n in graph if isinstance(n, dict) and n.get("@type") == "np:Provenance"]
+    for i, pnode in enumerate(prov_nodes):
+        if "prov:wasDerivedFrom" not in pnode:
+            warnings.append(f"JSON-LD np:Provenance[{i}] missing 'prov:wasDerivedFrom'")
+
+    if UNGROUNDED_URI_RE.search(json.dumps(jld, ensure_ascii=False)):
+        warnings.append(f"Ungrounded URI detected in {jsonld_file.name}")
+
+    return {"jsonld_valid": True, "graph_nodes": len(graph), "four_graph_count": len(np_heads)}
 
 
-def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir: Path) -> dict[str, Any]:
+def validate_trig_file(trig_file: Path, warnings: list[str]) -> dict[str, Any]:
+    if not trig_file.exists():
+        return {"trig_checked": False, "trig_valid": True}
+    txt = read_text_safe(trig_file)
+    ok = True
+    for pfx in ("@prefix np:", "@prefix prov:", "@prefix pav:", "@prefix dct:", "@prefix xsd:"):
+        if pfx not in txt:
+            warnings.append(f"TriG missing prefix declaration '{pfx}'")
+            ok = False
+    if txt.count("{") == 0 or txt.count("{") != txt.count("}"):
+        warnings.append(f"TriG unbalanced braces in {trig_file.name}")
+        ok = False
+    for kw in ("np:hasAssertion", "np:hasProvenance", "np:hasPublicationInfo", "prov:wasDerivedFrom"):
+        if txt.strip() and kw not in txt:
+            warnings.append(f"TriG missing '{kw}'")
+            ok = False
+    if UNGROUNDED_URI_RE.search(txt):
+        warnings.append(f"Ungrounded URI detected in {trig_file.name}")
+        ok = False
+    return {"trig_checked": True, "trig_valid": ok}
+
+
+def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir: Path, trig_path: Path | None = None) -> dict[str, Any]:
     critical_errors: list[str] = []
     warnings: list[str] = []
 
     case_data: dict[str, Any] = {}
     if case_json_path and case_json_path.exists():
         try:
-            case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
+            case_data = json.loads(read_text_safe(case_json_path))
         except json.JSONDecodeError as exc:
             warnings.append(f"Could not parse case.json: {exc}")
     else:
@@ -91,7 +141,7 @@ def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir
         return {"valid": False, "critical_errors": [f"Missing required {result_path}"], "errors": [f"Missing required {result_path}"], "warnings": warnings}
 
     try:
-        res = json.loads(result_path.read_text(encoding="utf-8"))
+        res = json.loads(read_text_safe(result_path))
     except json.JSONDecodeError as exc:
         return {"valid": False, "critical_errors": [f"Invalid JSON in result.json: {exc}"], "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": warnings}
 
@@ -129,25 +179,27 @@ def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir
     for mfile in missing_files:
         critical_errors.append(f"output_contract missing or empty file: {mfile}")
 
-    if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)):
+    raw_blob = json.dumps(res, ensure_ascii=False)
+    if PLACEHOLDER_RE.search(raw_blob):
         critical_errors.append("Output contains forbidden placeholder text")
 
     has_payload = any(bool(res.get(k)) for k in ("result", "deliverable", "nanopublications"))
     if not has_payload and res.get("status") not in ("unreadable", "cannot_determine", "failed", "unable_to_determine"):
         critical_errors.append("Empty deliverable: result.json has no Nanopublication payload")
 
-    # Advisory diagnostics (warnings only)
     status = res.get("status")
     if status not in ALLOWED_STATUS:
         warnings.append(f"Non-standard status {status!r}")
     if not isinstance(res.get("status_reason"), str) or not str(res.get("status_reason", "")).strip():
         warnings.append("status_reason is missing or empty")
+    if UNGROUNDED_URI_RE.search(raw_blob):
+        warnings.append("Ungrounded URI (e.g. doi.org/unreported) detected in result.json")
 
     src_has_pdf: dict[str, bool] = {}
     src_corpus: dict[str, str] = {}
     encrypted_sources: list[str] = []
     if source_json_path and source_json_path.exists():
-        sdata = json.loads(source_json_path.read_text(encoding="utf-8"))
+        sdata = json.loads(read_text_safe(source_json_path))
         for s in sdata.get("sources", []):
             meta = s["metadata"]
             sid = meta["source_id"]
@@ -172,6 +224,7 @@ def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir
     compound_count = 0
     invalid_pred_count = 0
     ungrounded_span_count = 0
+    polarity_mismatch_count = 0
 
     for idx, np_item in enumerate(nanopubs):
         if not isinstance(np_item, dict):
@@ -196,6 +249,10 @@ def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir
         if COMPOUND_LEAK_RE.search(stmt):
             compound_count += 1
             warnings.append(f"{np_id}: assertion.statement appears to pack multiple compound clauses; split into atomic nanopubs")
+
+        if NEG_CUE_RE.search(stmt) and asrt.get("polarity") == "positive":
+            polarity_mismatch_count += 1
+            warnings.append(f"{np_id}: negative cue in statement but polarity='positive'")
 
         pred_curie = str((asrt.get("predicate") or {}).get("curie", ""))
         if pred_curie not in ALLOWED_PREDICATES:
@@ -226,6 +283,13 @@ def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir
     jsonld_path = result_obj.get("jsonld_path") or "nanopubs.jsonld"
     jsonld_info = validate_jsonld_file(out_dir / str(jsonld_path), warnings)
 
+    trig_target = trig_path
+    if trig_target is None:
+        trig_cands = list(out_dir.glob("*.trig"))
+        if trig_cands:
+            trig_target = trig_cands[0]
+    trig_info = validate_trig_file(trig_target, warnings) if trig_target else {"trig_checked": False, "trig_valid": True}
+
     return {
         "valid": len(critical_errors) == 0,
         "critical_errors": critical_errors,
@@ -236,7 +300,9 @@ def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir
             "compound_clause_leaks": compound_count,
             "invalid_predicate_curies": invalid_pred_count,
             "ungrounded_spans": ungrounded_span_count,
+            "polarity_mismatches": polarity_mismatch_count,
             **jsonld_info,
+            **trig_info,
         },
         "contract_summary": {
             "case_id_expected": expected_case_id,
@@ -248,10 +314,11 @@ def validate(case_json_path: Path | None, source_json_path: Path | None, out_dir
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Non-deadlocking V2 validator for Reading 14 Nanopublication output.")
+    parser = argparse.ArgumentParser(description="Non-deadlocking validator for Reading 14 Nanopublication output.")
     parser.add_argument("--case-json", type=Path, default=None)
     parser.add_argument("--source-json", type=Path, default=None)
     parser.add_argument("--out-dir", type=Path, default=None)
+    parser.add_argument("--trig", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -264,7 +331,7 @@ def main() -> int:
                 break
     out_dir = args.out_dir or (Path("/app/output") if Path("/app").exists() else (Path.cwd() / "output"))
 
-    report = validate(case_path, src_path, out_dir)
+    report = validate(case_path, src_path, out_dir, args.trig)
     txt = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

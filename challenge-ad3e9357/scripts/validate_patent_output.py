@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-V2.0.0 Non-deadlocking patent & technical literature output validator for challenge-ad3e9357.
+V3.0.0 Non-deadlocking patent & technical literature output validator for challenge-ad3e9357.
 - Auto-discovers --case-json, --corpus-index, --out-dir, and --input-dir
-- Tolerates missing case.json or corpus_index cleanly
+- Tolerates missing case.json or corpus_index cleanly and reads UTF-8/latin-1 safely
 - Separates critical_errors (missing/invalid result.json, empty deliverable/result,
   case_id mismatch, missing required contract path files, placeholders) from advisory
   warnings (pub/grant role mismatch, false exhaustive family/equal scope, unverified live
@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +29,16 @@ FTO_BANNED_RE = re.compile(
 )
 KIND_MISMATCH_GRANT_RE = re.compile(r"^(?:US|WO|EP|CN|JP|KR)\d+(?:A\d?|U1)$", re.I)
 KIND_MISMATCH_PUB_RE = re.compile(r"^(?:US|EP|CN|JP|KR)\d+(?:B\d?|C\d?)$", re.I)
+
+
+def read_text_safe(path: Path) -> str:
+    data = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
 
 
 def norm_cmp(text: str) -> str:
@@ -55,11 +64,23 @@ def collect_corpus_norm(input_dir: Path | None, corpus_index: dict[str, Any] | N
         chunks.append(json.dumps(corpus_index, ensure_ascii=False))
     if input_dir and input_dir.exists():
         for p in sorted(input_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml"):
+            if not p.is_file():
+                continue
+            if p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml", ".bib", ".ris"):
                 try:
-                    chunks.append(p.read_text(encoding="utf-8", errors="replace"))
+                    chunks.append(read_text_safe(p))
                 except OSError:
                     pass
+            elif p.suffix.lower() == ".pdf" and not corpus_index:
+                import shutil, subprocess
+                pdftotext = shutil.which("pdftotext")
+                if pdftotext:
+                    try:
+                        pr = subprocess.run([pdftotext, str(p), "-"], capture_output=True, text=True, timeout=20, check=False)
+                        if pr.returncode == 0:
+                            chunks.append(pr.stdout)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
     return norm_cmp(" ".join(chunks))
 
 
@@ -80,7 +101,7 @@ def validate(
         return {"valid": False, "strict_fidelity_passed": False, "critical_errors": [f"Missing required {result_path}"], "errors": [f"Missing required {result_path}"], "warnings": []}
 
     try:
-        res = json.loads(result_path.read_text(encoding="utf-8"))
+        res = json.loads(read_text_safe(result_path))
     except json.JSONDecodeError as exc:
         msg = f"Invalid JSON in result.json: {exc}"
         return {"valid": False, "strict_fidelity_passed": False, "critical_errors": [msg], "errors": [msg], "warnings": []}
@@ -135,12 +156,24 @@ def validate(
                 continue
             role = np.get("number_role")
             cid = str(np.get("canonical_id", ""))
+            if np.get("valid_format") is False:
+                warnings.append(f"normalized_patents[{idx}] has valid_format=False for {cid!r}")
             if role not in ALLOWED_ROLES:
                 warnings.append(f"normalized_patents[{idx}] invalid number_role {role!r}")
             if role == "grant" and (KIND_MISMATCH_GRANT_RE.match(cid) or str(np.get("kind_code", "")).upper().startswith("A")):
                 warnings.append(f"normalized_patents[{idx}] conflated publication number {cid!r} as role 'grant'")
             if role == "publication" and (KIND_MISMATCH_PUB_RE.match(cid) or str(np.get("kind_code", "")).upper().startswith(("B", "C"))):
                 warnings.append(f"normalized_patents[{idx}] conflated grant number {cid!r} as role 'publication'")
+
+    tech_lit = body_dict.get("technical_literature", [])
+    if isinstance(tech_lit, list):
+        for idx, tp in enumerate(tech_lit):
+            if not isinstance(tp, dict):
+                continue
+            has_title = bool(str(tp.get("title") or "").strip())
+            has_id = any(bool(str(tp.get(k) or "").strip()) for k in ("doi", "pmid", "pmcid", "arxiv_id"))
+            if not has_title and not has_id:
+                warnings.append(f"technical_literature[{idx}] has empty title and missing identifier (doi/pmid/arxiv_id)")
 
     fam = body_dict.get("family_analysis", {})
     if isinstance(fam, dict):
@@ -219,8 +252,23 @@ def main() -> int:
     out_dir = Path(args.out_dir) if args.out_dir else resolve_default_dir("output")
     in_dir = resolve_existing([Path(args.input_dir)] if args.input_dir else ([case_p.parent] if case_p else []) + [Path("/input"), Path("/app/input"), Path.cwd() / "input"])
 
-    case_data = json.loads(case_p.read_text(encoding="utf-8", errors="replace")) if case_p else {}
-    corpus_idx = json.loads(idx_p.read_text(encoding="utf-8", errors="replace")) if idx_p else None
+    case_data: dict[str, Any] = {}
+    if case_p:
+        try:
+            loaded = json.loads(read_text_safe(case_p))
+            if isinstance(loaded, dict):
+                case_data = loaded
+        except json.JSONDecodeError:
+            case_data = {}
+
+    corpus_idx: dict[str, Any] | None = None
+    if idx_p:
+        try:
+            loaded_idx = json.loads(read_text_safe(idx_p))
+            if isinstance(loaded_idx, dict):
+                corpus_idx = loaded_idx
+        except json.JSONDecodeError:
+            corpus_idx = None
 
     rep = validate(case_data, corpus_idx, out_dir, in_dir)
     if args.out:

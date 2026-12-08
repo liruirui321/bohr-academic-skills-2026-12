@@ -90,7 +90,8 @@ class TestPdfParserV2(unittest.TestCase):
 
         skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
         lines = skill_md.splitlines()
-        self.assertTrue(100 <= len(lines) <= 200, msg=f"SKILL.md lines={len(lines)}")
+        self.assertTrue(65 <= len(lines) <= 74, msg=f"SKILL.md lines={len(lines)}")
+        self.assertLessEqual(len(skill_md.encode("utf-8")), 5600, msg="SKILL.md exceeds 5.6KB")
         m = re.match(r"^---\n(.*?)\n---", skill_md, re.DOTALL)
         self.assertIsNotNone(m)
         for k in ("name:", "version:", "description:"):
@@ -197,6 +198,201 @@ class TestPdfParserV2(unittest.TestCase):
             # 4. Fatal: empty deliverable -> exit 1
             (out / "result.json").write_text(json.dumps({"case_id": "READ01-TEST", "result": {}, "claims": []}), encoding="utf-8")
             self.assertFalse(validate(inp / "case.json", None, out)["valid"])
+
+    def test_ascii85_flatedecode_and_reading_order_and_non_pdf(self) -> None:
+        import base64
+        import zlib
+        from inspect_and_parse_pdf import fallback_stdlib_pdf_pages
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            inp = root / "input"
+            inp.mkdir()
+
+            # Build an ASCII85+FlateDecode PDF where 3. Results is at higher Y in col 1 than 2. Methods in col 0
+            stream_txt = "\n".join([
+                "BT", "/F1 10 Tf",
+                "1 0 0 1 120 740 Tm (Two-Column Precision Study) Tj",
+                "1 0 0 1 50 680 Tm (1. Introduction) Tj",
+                "1 0 0 1 50 660 Tm (Baseline potential was -12.4) Tj",
+                "1 0 0 1 50 640 Tm (2. Methods) Tj",
+                "1 0 0 1 50 620 Tm (Sample thickness was 80 um at 45 C.) Tj",
+                "1 0 0 1 330 680 Tm (3. Results) Tj",
+                "1 0 0 1 330 660 Tm (Power density reached 1.42 W/cm2 with -0.3% drift.) Tj",
+                "ET",
+            ]).encode("latin-1")
+            comp = base64.a85encode(zlib.compress(stream_txt), adobe=True)
+            pdf_bytes = (
+                b"%PDF-1.4\n"
+                b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+                b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+                b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n"
+                b"4 0 obj\n<< /Filter [/ASCII85Decode /FlateDecode] /Length " + str(len(comp)).encode("ascii") + b" >>\nstream\n"
+                + comp + b"\nendstream\nendobj\n%%EOF\n"
+            )
+            a85_pdf = inp / "a85_two_col.pdf"
+            a85_pdf.write_bytes(pdf_bytes)
+
+            # Verify stdlib ASCII85+FlateDecode fallback directly
+            raw_pages = fallback_stdlib_pdf_pages(a85_pdf)
+            self.assertEqual(len(raw_pages), 1)
+            raw_joined = " ".join(l["text"] for l in raw_pages[0]["lines"])
+            self.assertIn("2. Methods", raw_joined)
+            self.assertIn("3. Results", raw_joined)
+
+            # Companion HTML, XML, LaTeX, Markdown inputs
+            (inp / "supp.html").write_text(
+                "<html><body><h1>4. Supplementary</h1><p>Shift was -12.4 ± 0.3%.</p>"
+                "<table><caption>Table S1</caption><tr><th>A</th><th>B</th></tr><tr><td>X</td><td>1.42 W/cm2</td></tr></table>"
+                "</body></html>",
+                encoding="utf-8",
+            )
+            (inp / "supp.tex").write_text(
+                "\\section{5. Appendix}\n\\begin{tabular}{ll}\nIon & Value \\\\\nLi & 45 \\\\\n\\end{tabular}\n",
+                encoding="utf-8",
+            )
+
+            parsed = inspect_and_parse(inp)
+            self.assertEqual(parsed["status"], "success")
+            pdf_doc = next(d for d in parsed["documents"] if d["source_document_id"] == "a85_two_col.pdf")
+            joined = " ".join(b["text"] for b in pdf_doc["blocks"])
+            self.assertLess(joined.index("2. Methods"), joined.index("3. Results"))
+            self.assertIn("-0.3%", joined)
+            self.assertIn("1.42 W/cm2", joined)
+
+            html_doc = next(d for d in parsed["documents"] if d["source_document_id"] == "supp.html")
+            self.assertEqual(len(html_doc["tables"]), 1)
+            self.assertTrue(any("-12.4 ± 0.3%" in q["value"] for q in html_doc["numerical_quantities"]))
+
+            tex_doc = next(d for d in parsed["documents"] if d["source_document_id"] == "supp.tex")
+            self.assertEqual(len(tex_doc["tables"]), 1)
+
+    def test_degraded_encrypted_scanned_and_cid(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            inp = root / "input"
+            inp.mkdir()
+            # 1. Encrypted PDF stub
+            (inp / "locked.pdf").write_bytes(b"%PDF-1.4\n1 0 obj\n<< /Encrypt 2 0 R >>\nendobj\n%%EOF\n")
+            # 2. Scanned PDF with no text layer
+            build_synthetic_pdf(inp / "scanned.pdf", [[]])
+            # 3. PDF with CID / PUA encoding anomaly
+            build_synthetic_pdf(inp / "garbled.pdf", [[(50, 700, "1. Introduction"), (50, 680, "Delta (cid:12) value was 5.0 mg/g.")]])
+
+            parsed = inspect_and_parse(inp)
+            self.assertEqual(parsed["status"], "partial")
+            by_id = {d["source_document_id"]: d for d in parsed["documents"]}
+            self.assertTrue(by_id["locked.pdf"]["encrypted"])
+            self.assertEqual(by_id["scanned.pdf"]["unreadable_pages"], [1])
+            garbled_issues = {u["issue_type"] for u in by_id["garbled.pdf"]["uncertainties"]}
+            self.assertIn("symbol_encoding_uncertainty", garbled_issues)
+
+    def test_blind_sim2_regressions(self) -> None:
+        import base64
+        import zlib
+        from inspect_and_parse_pdf import fallback_stdlib_pdf_pages
+
+        with tempfile.TemporaryDirectory() as td:
+            inp = Path(td) / "input"
+            inp.mkdir()
+
+            # 1. Stdlib PDF: nested parens + <~...~> + Td reset across BT..ET
+            st = "\n".join([
+                "BT", "55 700 Td", "(Table 1 (continued). Summary) Tj", "ET",
+                "BT", "55 680 Td", "(Cohort A    -12.4% +/- 0.8%    15.0 mg/kg) Tj", "ET",
+                "BT", "55 660 Td", "(Cohort B    -3.2% +/- 0.4%     5.0 mg/kg) Tj", "ET",
+            ]).encode("latin-1")
+            comp = base64.a85encode(zlib.compress(st), adobe=True)
+            pdf_bytes = (
+                b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+                b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+                b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n"
+                b"4 0 obj\n<< /Filter [/ASCII85Decode /FlateDecode] /Length " + str(len(comp)).encode("ascii") + b" >>\nstream\n"
+                + comp + b"\nendstream\nendobj\n%%EOF\n"
+            )
+            (inp / "borderless.pdf").write_bytes(pdf_bytes)
+            raw_p = fallback_stdlib_pdf_pages(inp / "borderless.pdf")
+            self.assertEqual(len(raw_p), 1)
+            self.assertEqual(raw_p[0]["lines"][0]["text"], "Table 1 (continued). Summary")
+            # Verify Td did NOT accumulate (xMin should stay 55.0 on 3rd BT block, not 165.0)
+            self.assertEqual(raw_p[0]["lines"][2]["xMin"], 55.0)
+
+            # 2. HTML colspan merged_cell_warning + compound unit mg/kg
+            (inp / "t.html").write_text(
+                "<html><body><table><caption>Table 1</caption>"
+                "<tr><th colspan=\"2\">Arm</th><th>Dose</th></tr>"
+                "<tr><td>Cohort A</td><td>-12.4% &plusmn; 0.8%</td><td>15.0 mg/kg</td></tr>"
+                "</table></body></html>",
+                encoding="utf-8",
+            )
+            # 3. Markdown table numerical_quantities
+            (inp / "t.md").write_text(
+                "## Table 1\n\n| Group | Delta | Dose |\n| --- | --- | --- |\n| A | -12.4% ± 0.8% | 15.0 mg/kg |\n",
+                encoding="utf-8",
+            )
+            # 4. LaTeX table caption, no duplicate para, \pm -> ±
+            (inp / "t.tex").write_text(
+                "\\section{3. Results}\nObserved $-12.4\\% \\pm 0.8\\%$ at $15.0\\text{ mg/kg}$.\n"
+                "\\begin{tabular}{lll}\nGroup & Change & Dose \\\\\nA & -12.4\\% \\pm 0.8\\% & 15.0 mg/kg \\\\\n\\end{tabular}\n"
+                "\\caption{Table 1 (continued). LaTeX summary}\n",
+                encoding="utf-8",
+            )
+
+            parsed = inspect_and_parse(inp)
+            self.assertEqual(parsed["status"], "success")
+            by_id = {d["source_document_id"]: d for d in parsed["documents"]}
+
+            bdoc = by_id["borderless.pdf"]
+            self.assertEqual(len(bdoc["tables"]), 1)
+            self.assertEqual(bdoc["tables"][0]["continues_table_num"], "1")
+            self.assertIn("15.0 mg/kg", [q["value"] for q in bdoc["numerical_quantities"]])
+
+            hdoc = by_id["t.html"]
+            self.assertTrue(hdoc["tables"][0]["merged_cell_warning"])
+
+            mdoc = by_id["t.md"]
+            mvals = [q["value"] for q in mdoc["numerical_quantities"]]
+            self.assertIn("15.0 mg/kg", mvals)
+            self.assertIn("-12.4% ± 0.8%", mvals)
+
+            tdoc = by_id["t.tex"]
+            self.assertEqual(tdoc["captions"][0]["kind"], "table_caption")
+            self.assertEqual(tdoc["tables"][0]["continues_table_num"], "1")
+            self.assertEqual(len([b for b in tdoc["blocks"] if "LaTeX summary" in b["text"]]), 1)
+            self.assertIn("-12.4% ± 0.8%", " ".join(b["text"] for b in tdoc["blocks"]))
+
+    def test_stdlib_tf_fontsize_and_wrapped_twocol_gutter(self) -> None:
+        import base64
+        import zlib
+        from inspect_and_parse_pdf import parse_single_pdf, probe_tools
+
+        with tempfile.TemporaryDirectory() as td:
+            st = "\n".join([
+                "BT /F1 14 Tf 55 700 Td (A Spanning Study on Dual-Column Dose Response Kinetics) Tj ET",
+                "BT /F1 10 Tf 55 630 Td (2. Methods) Tj ET",
+                "BT /F1 10 Tf 55 610 Td (Mice received 15.0 mg/kg intravenously and were) Tj ET",
+                "BT /F1 10 Tf 55 594 Td (Control cohorts received saline vehicle without drug.) Tj ET",
+                "BT /F1 10 Tf 330 638 Td (3. Results) Tj ET",
+                "BT /F1 10 Tf 330 618 Td (Treatment induced a -12.4% +/- 0.8% volume reduction.) Tj ET",
+            ]).encode("latin-1")
+            comp = base64.a85encode(zlib.compress(st), adobe=True)
+            pdf_bytes = (
+                b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+                b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+                b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n"
+                b"4 0 obj\n<< /Filter [/ASCII85Decode /FlateDecode] /Length " + str(len(comp)).encode("ascii") + b" >>\nstream\n"
+                + comp + b"\nendstream\nendobj\n%%EOF\n"
+            )
+            p = Path(td) / "wrapped_a85.pdf"
+            p.write_bytes(pdf_bytes)
+            doc = parse_single_pdf(p, probe_tools())
+            self.assertEqual(doc["extraction_backend"], "stdlib_pdf_stream")
+            self.assertIn("two_column", doc["layout_types_detected"])
+            self.assertEqual(doc["blocks"][0]["font_size"], 14.0)
+            self.assertTrue(doc["blocks"][0]["is_spanning"])
+            self.assertEqual(doc["blocks"][0]["block_type"], "heading")
+            joined = " ".join(b["text"] for b in doc["blocks"])
+            self.assertLess(joined.index("2. Methods"), joined.index("3. Results"))
 
 
 if __name__ == "__main__":

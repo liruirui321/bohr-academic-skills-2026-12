@@ -1,18 +1,43 @@
-# Relation, Alignment & Multi-Hop Query Rules (V2 / Reading 15)
+# Relation Vocabulary, Entity Alignment & Provenance Rules
 
-## 1. Metadata & Format Isolation
-- `corpus-manifest.json`, `primary-material.json`, `secondary-material.json`, `secondary-publisher.xml`, and `material.json` are ingested with strict per-`source_id` metadata boundaries.
-- Root DOI/title/authors belong solely to Paper 1. Multiple file formats of Paper 2 share one `source_id`.
-- Non-PDF JATS/JSON corpora (`has_pdf_pages: false`) cite `paragraph_id` + `section`—never invent PDF `page: 1`.
+## 1. Controlled Relation Types & Directionality
 
-## 2. Entity Normalization & Non-Merge Conflict Rules
-- **Cross-paper concept merge (`scope: "cross_paper_concept"`)**: Only when identical full terms and abbreviations match across papers; paper-scoped `Sample`, `Dataset`, `Method`, and `Metric` nodes remain separate and link to the abstract concept via `PART_OF`.
-- **Non-merge conflicts (`non_merge_conflicts[]`)**: Recorded whenever an acronym expands differently across papers or whenever shared method/material terminology covers distinct physical samples, datasets, or experimental conditions.
+| `relation_type` | Direction (`source_node -> target_node`) | Evidence Standard |
+| --- | --- | --- |
+| `USES` | Study/Method/Task -> Material/Method/Dataset | Explicit operational use by authors (not mere background mention) |
+| `APPLIES_TO` | Method/Material -> Task/Sample | Explicit application target |
+| `MEASURED_BY` | Material/Method/Sample -> Metric | Quantitative or qualitative evaluation binding |
+| `COMPARES_WITH` | Method/Material A -> Method/Material B | Direct controlled comparison in same study |
+| `OUTPERFORMS` | Method/Material A -> Method/Material B | Requires explicit metric + condition + comparison baseline |
+| `SUPPORTS` | Claim/Finding A -> Claim/Hypothesis B | Direct empirical or statistical support |
+| `CONTRADICTS` | Claim/Finding A -> Claim/Finding B | Explicit conflict intra-paper or cross-paper (must keep conditions separate) |
+| `PART_OF` | Component/Substep -> System/Workflow | Structural composition |
+| `CAUSES_OR_ASSOCIATED_WITH` | Factor -> Outcome | Distinguish causal vs correlational in `conditions` |
+| `REPORTED_IN` | Claim/Metric -> Study/Condition | Anchors numerical finding to its study condition |
 
-## 3. Multi-Hop Query & Cypher Deliverables
-- `execute_graph_query()` performs 1-hop / 2-hop directed traversal across `nodes` and `edges` (`MATCH (s:Sample)-[*1..2]->(t)`), returning matched path subgraphs and verbatim paragraph citations.
-- Outputs `/app/output/result.json`, `/app/output/knowledge_graph.json`, and `/app/output/knowledge_graph.cypher`.
+Every edge MUST tag `assertion_origin`:
+- `author_direct`: Direct experimental, analytical, or reported result by the paper's own authors.
+- `cited_review`: Statement attributed to prior literature ("Previous studies [12] showed...").
+- `speculative`: Hypothesis, future outlook, or hedged inference ("may", "might", "could suggest").
 
-## 4. Zero-Deadlock Validation (`validate_kg_output.py`)
-- **Exit 1 ONLY on**: missing/invalid `/app/output/result.json`, empty deliverable (or missing required `output_contract` path), `case_id` mismatch when `case.json` specifies one, or unreplaced placeholder strings.
-- **Exit 0 with `warnings`**: advisory checks for metadata bleed, fabricated PDF pages, verbatim excerpt checks, `non_merge_conflicts`, and `>=3` queries.
+---
+
+## 2. Cross-Paper Alignment vs. Non-Merge Rules
+
+1. **Allowed Concept Merges (`merge_decisions[]`)**:
+   - Exact abbreviation definitions (`Full Term (ABBR)` -> `Full Term`), case/hyphenation variants, or verified synonyms referring to the **same abstract method, metric, or chemical/biological concept**.
+   - Must log `merged_node_id`, `variants[]`, `source_ids[]`, `merge_basis`, and verbatim provenance from each paper.
+2. **Forbidden Merges (`non_merge_conflicts[]`)**:
+   - **Physical samples / cohorts / specimens**: Even if both papers study "graphene" or "patient cohort", Paper 1's sample and Paper 2's sample remain separate `paper_scoped_instance` nodes (`Sample` / `Dataset` / `Condition`).
+   - **Model instances / hyperparameters / experimental conditions**: Never merge numerical metrics, temperatures, dosages, or sample sizes across studies into one conclusion.
+   - **Homonyms / acronym collisions**: Same abbreviation standing for different expansions across papers must remain separate nodes and be logged in `non_merge_conflicts[]`.
+   - **Same-paper multi-format files**: `secondary-material.json` and `secondary-publisher.xml` belonging to the same paper share one `source_id` and NEVER count as cross-paper alignment.
+
+---
+
+## 3. Provenance & Pagination Rules
+
+- When `has_pdf_pages` is `false` (JATS XML, JSON paragraph arrays, Markdown), use `paragraph_id` (e.g. `sec2-p3` or publisher JATS ID) and `section`. Set `page: null` (or omit `page`). **Never invent a synthetic `page: 1` and call it an original PDF page.**
+- When `has_pdf_pages` is `true` (actual PDF input), record 1-indexed integer `page` together with `block_id`/`paragraph_id`.
+- Every `verbatim_excerpt` must appear verbatim (whitespace-normalized) in the indexed text of that `source_id`.
+- Root `doi`, `title`, and `authors` in `case.json` or `primary-material.json` belong strictly to Paper 1 unless `corpus-manifest.json` explicitly specifies another paper's fields.
