@@ -1,102 +1,65 @@
 ---
 name: scientific-literature-translator
-version: 2.0.0
+version: 2.1.0
 description: >-
   Terminology-locked, paragraph-aligned scientific literature translation &
-  bilingual fidelity auditor skill (product-arena-01-5a9928c1, Reading 03).
-  Auto-segments PDF, JATS XML, material.json, DOCX, and Markdown inputs,
-  locks canonical terminology globally, checks dropped clauses, reversed
-  comparisons, numbers/units, citations, and equations in one fast call, and
-  validates /app/output/result.json without retry deadlocks.
+  bilingual fidelity auditor skill (product-arena-01-5a9928c1). Segments PDF,
+  JATS XML, material.json, DOCX, and Markdown; enforces global EN<->ZH glossary
+  consistency, 100% parity for numbers/units/%/±/p-values/formulas/citations,
+  and strict epistemic hedge/negation fidelity without validator deadlocks.
 ---
 
-# Scientific Literature Translation & Auditor (V2 / 文献翻译)
+# Scientific Literature Translation (`product-arena-01-5a9928c1`)
 
-Use this **4-step workflow** to produce terminology-stable, paragraph-aligned scientific translations with verifiable source provenance and zero dropped clauses or reversed comparisons.
+Produce **terminology-stable, paragraph-aligned scientific translations** with verifiable source provenance, natural academic register, and zero dropped clauses, reversed comparisons, or polarity flips.
 
-**Core Rules / 核心红线:**
-1. **Final Output Path**: Always write `/app/output/result.json` (plus any files required by `case.json`'s `output_contract`). Preserve `case_id` verbatim when `case.json` is present.
-2. **Honor Live `output_contract`**: Inspect `output_contract` in `case.json` first. When it specifies `status: "answered|partial|insufficient_evidence|input_error"` and `claims` (`kind`, `evidence`, `source_id`, `location`), use those exact keys and enum values; otherwise use `answered`/`partial` and include `claims` + `evidence` cleanly.
-3. **Never Alter Facts or Fabricate / 严禁漏译与篡改**: Never drop clauses, merge/skip segments, round numbers, change units (`°C`, `μm`, `mg/g`), flip negations (`not`, `without`, `unless`), reverse comparisons (`>` vs `<`, `higher` vs `lower`), or guess unreadable/OCR-missing text.
+## Core Rules
+1. **Final Output**: Write `/app/output/result.json` (plus any path required by `case.json`'s `output_contract`), preserving `case_id` verbatim and emitting zero unrequested sidecars.
+2. **Honor `output_contract`**: Default clean status is `"success"` (`"partial"` only on missing glossary/unreadable gaps); honor `"answered"` ONLY when `case.json` specifies `"answered"` without `"success"`. Include `claims` + `evidence`.
+3. **Zero Fabrication or Distortion**: Never drop clauses, merge/skip segments, alter numbers/units/`%`/`±`/`P`-values/chemical formulas/citations (`\cite`, `(Author, Year)`, `[N]`), flip negations (`fails to`, `not statistically significant`), or drop hedges (`preliminary`, `non-randomized`).
 
----
+## 4-Step Workflow
 
-## Step 1 — Auto-Discover Inputs & Build Translation Workorder (自动建单与术语锁定)
-
-Run the multi-format workorder builder (supports PDF, `material.json`, JATS XML, DOCX, MD/TXT, and optional glossaries; auto-discovers `/input`, `/app/input`, `./input`, or `cwd` with or without `case.json`):
-
+### Step 1 — Build Workorder & Lock Terminology (`< 1s`)
 ```bash
-python3 -B /skills/weekly-skill/scripts/prepare_translation_workorder.py \
-  --out /app/work/translation_workorder.json \
-  --md-out /app/work/translation_workorder.md
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/prepare_translation_workorder.py \
+  --out /app/work/translation_workorder.json --md-out /app/work/translation_workorder.md
 ```
-*(Outside `/app`, omit `--out`/`--md-out` or pass `--input-dir input --out work/translation_workorder.json`.)*
-
 Inspect `/app/work/translation_workorder.json`:
-- Confirm `case_id`, `direction` (`en->zh` or `zh->en`), `output_contract`, and any scope exclusions in `task.md`.
-- Review `glossary[]` (pre-locked terms) and `candidate_acronyms[]` (`Full Name (ABBR)`). Resolve every technical term into a **1-to-1 `terminology_table`** (`source_term -> target_term`, `locked: true`) BEFORE translating body text.
-- Note any `unreadable_pages`—flag untranslatable passages honestly in `uncertainties`.
+- Confirm `case_id`, `direction` (`en->zh` or `zh->en`), `output_contract`, `glossary_conflicts`, and `unreadable_pages`.
+- Resolve every `glossary[]`, `candidate_acronyms[]`, and `recurring_terms[]` entry into a 1-to-1 `terminology_table` (`source_term -> target_term`, `locked: true`) before translating.
 
----
+### Step 2 — Translate Segment-by-Segment (`bilingual_segments`)
+Preserve exact `segment_id` and verbatim `source_text` across Title, Abstract, Headings, Body, Captions, and Conclusions:
+- **Glossary Lock**: Use the identical `target_term` across every paragraph—never switch between incompatible variants (e.g., `固态电解质` vs `固体电解质`).
+- **Parity Lock**: Preserve every number, unit (`°C`, `μm`, `mg/g`, `F/g`), `%`, `±`, `P`-value (`p = 0.072`), chemical/math formula (`Li7La3Zr2O12`, `$...$`), `\cite{...}` / `(Author, Year)` / `[N]`, and `Fig. N` / `Table N`.
+- **Hedge & Polarity Lock**: Preserve negations and hedges (`not statistically significant`, `non-randomized`, `preliminary`, `fails to`, `may suggest`)—never strengthen to `proves`/`证实` or flip `<` vs `>`.
+- **Academic Style**: Write natural idiomatic academic prose without literal translationese (`它被发现...`) or colloquialisms. Add `translation_notes` when disambiguating pronouns/clauses.
 
-## Step 2 — Translate Segment-by-Segment with Fidelity Locks (逐段对照翻译与关系保真)
+Write `/app/output/result.json` with `case_id`, `status`, `status_reason`, `result` (`direction`, `terminology_table`, `bilingual_segments`), `claims`/`evidence`, and `uncertainties`.
 
-Translate every segment in `segments[]` in reading order, preserving exact `segment_id` and verbatim `source_text`:
-1. **Terminology Consistency (术语稳)**: Use the exact locked `target_term` across Title, Abstract, Headings, Body, Figure/Table Captions, and Conclusions.
-2. **Numbers, Units, Citations & Equations (数值与标记准)**: Keep every number, p-value, percentage, unit (`°C`, `μm`, `mg/g`), citation (`[12]`, `(Author, 2024)`), figure/table ref (`Fig. 1`/`图 1`, `Table 2`/`表 2`), and inline `$...$` formula intact.
-3. **Clauses, Polarity & Register (句法与逻辑准)**:
-   - Translate multi-clause sentences completely (never summarize 3 sentences into 1 short phrase).
-   - Preserve comparison direction (`higher`/`greater` vs `lower`/`less`, `p < 0.05` vs `p > 0.05`) and polarity (`not`, `without`, `neither`, `only if`, `unless`).
-   - Maintain formal academic register (`学术书面语`), adding `translation_notes` where pronouns or nested clauses require disambiguation.
-
-Write `/app/output/result.json` containing:
-- `case_id`: exact value from `case.json` (or `""` if absent).
-- `status`: `"answered"` | `"partial"` | `"insufficient_evidence"` | `"input_error"` (or `"success"` if requested by contract).
-- `status_reason`: concise summary of coverage and any unreadable segments.
-- `result`: `direction`, `terminology_table`, `bilingual_segments` (1-to-1 `segment_id`, `source_text`, `translated_text`, `translation_notes`), and `answers` if `task.md` asks specific questions.
-- `claims` (and/or `evidence`): source-bound provenance (`kind`, `evidence`, `source_id`, `location`).
-- `uncertainties`: unreadable pages, ambiguous abbreviations, or unconfirmed items.
-
----
-
-## Step 3 — Run Fast 1-Call Bilingual Quality Auditor (一键双语质检)
-
-Run the deterministic bilingual auditor (`<0.5s`, zero network/LLM timeout risk) on `/app/output/result.json`:
-
+### Step 3 — Run Fast 1-Call Bilingual Quality Auditor (`< 0.5s`)
 ```bash
-python3 -B /skills/weekly-skill/scripts/audit_bilingual_draft.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_bilingual_draft.py \
   --result-json /app/output/result.json \
   --workorder-json /app/work/translation_workorder.json \
   --out /app/work/audit_report.json
 ```
-Review `issues[]`:
-- `terminology_drift` / `terminology_conflict`: unify inconsistent term translations across sections.
-- `missing_number` / `unit_mismatch` / `dropped_citation` / `altered_equation`: restore missing numbers, units, refs, or inline LaTeX.
-- `potential_dropped_clause` / `reversed_comparison` / `negation_flip_risk`: restore omitted clauses or flipped polarity immediately.
-- `register_mismatch`: replace informal filler with academic prose.
+Fix any flagged `terminology_drift`, `cross_paragraph_term_drift`, `missing_number`, `percent_mismatch`, `plus_minus_mismatch`, `pval_mismatch`, `formula_mismatch`, `dropped_citation`, `altered_equation`, `potential_dropped_clause`, `reversed_comparison`, `negation_flip_risk`, `epistemic_strengthening`, `dropped_hedge_qualifier`, or `register_mismatch` once.
 
-Patch any genuine issues in `/app/output/result.json` once.
-
-### Edge-Case & Failure-Mode Playbook (常见失败模式与边界处理)
-- **Structured JSON (`material.json`) & JATS XML**: The V2 workorder builder extracts individual `paragraphs`/`sections`/`blocks`/`article-title` segments rather than stringifying raw JSON blobs.
-- **No `case.json` Mode**: Runs cleanly even without `case.json`; align output structure to `task.md` and write `/app/output/result.json`.
-- **Scanned / Unreadable Pages**: Never invent translations for `unreadable_pages`; mark `segment_status: "untranslatable"` and list exact pages in `uncertainties`.
-- **Long Multi-Page Documents**: Carry forward the locked `terminology_table` and preceding referent context across chunks without altering `segment_id` alignment.
-- **Mixed Languages / Untranslated Citations**: Keep author names, DOIs, chemical formulas, and equation labels exact inside `translated_text` while translating surrounding prose.
-
----
-
-## Step 4 — Run Zero-Deadlock Validation (运行防死锁验收)
-
+### Step 4 — Run Zero-Deadlock Validator (`< 0.5s`)
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_translation_output.py \
-  --out-dir /app/output \
-  --out /app/work/validation_report.json
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_translation_output.py \
+  --out-dir /app/output --out /app/work/validation_report.json
 ```
+- **Exit `1`**: missing/invalid `result.json`, empty deliverable, wrong `case_id`, missing required `output_contract` path, or placeholders (`TODO`/`TBD`/`FIXME`). Fix immediately.
+- **Exit `0` + `warnings`**: advisory audit diagnostics—address genuine defects once without retry loops.
 
-| Exit / Output | Meaning | Action |
-| --- | --- | --- |
-| `exit 1` | Missing/invalid `result.json`, empty deliverable, wrong `case_id`, or unreplaced placeholders (`TODO`/`TBD`/`placeholder`) | Fix the fatal error immediately and re-run once |
-| `exit 0` + `warnings` | Advisory diagnostics from `audit_bilingual_draft` and schema checks | Review warnings once; fix real defects and finish cleanly (zero retry loops) |
-
-For detailed segmentation and fidelity rules, see [translation-playbook.md](references/translation-playbook.md) and [output-schema.json](references/output-schema.json).
+## Edge Cases & References
+- **Scanned / Empty PDFs**: Never invent translations for `unreadable_pages`; mark `segment_status: "untranslatable"`, set `status: "partial"`, and list pages in `uncertainties`.
+- **Glossary Conflicts**: Flag conflicting term mappings in `uncertainties` and resolve to one canonical `target_term`.
+- **Long Multi-Page Documents**: Carry forward `terminology_table` and antecedent referents across pages without shifting `segment_id`.
+- **Structured JSON / JATS XML**: Automatically segmented at paragraph/title/caption level (`no_case_json` supported).
+- **Mixed Languages / Citations**: Keep author surnames, DOIs, chemical formulas, and equation labels verbatim while translating surrounding prose.
+- Detailed rules & schemas: [translation-playbook.md](references/translation-playbook.md), [output-schema.json](references/output-schema.json), [config-schema.json](references/config-schema.json).
+- Walkthrough: [synthetic_walkthrough.md](examples/synthetic_walkthrough.md), [synthetic_result_sample.json](examples/synthetic_result_sample.json).

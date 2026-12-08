@@ -1,7 +1,7 @@
 {
   "_note": "SYNTHETIC EXAMPLE ONLY — NOT A REAL BENCHMARK CASE OR FORMAL ANSWER",
   "case_id": "SYN-READ03-V2-DEMO",
-  "status": "answered",
+  "status": "success",
   "status_reason": "All segments translated with locked terminology and verified via audit_bilingual_draft.py.",
   "result": {
     "direction": "en->zh",

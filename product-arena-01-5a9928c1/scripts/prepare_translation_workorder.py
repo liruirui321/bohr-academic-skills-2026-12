@@ -40,17 +40,46 @@ HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 CAPTION_RE = re.compile(r"^(?:Fig(?:ure)?\.?|Table|Tab\.?|图|表)\s*\d+[A-Za-z]?[:.\s]", re.IGNORECASE)
-CITATION_RE = re.compile(r"\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]|\([A-Z][A-Za-z-]+(?:\s+et\s+al\.)?,\s*\d{4}[a-z]?\)")
+CITATION_RE = re.compile(
+    r"\\cite(?:p|t|author)?(?:\[[^\]]*\])?\{[^}]+\}"
+    r"|\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]"
+    r"|\([A-Z][A-Za-z-]+(?:\s+(?:et\s+al\.|&\s+[A-Z][A-Za-z-]+|and\s+[A-Z][A-Za-z-]+))?,\s*\d{4}[a-z]?\)"
+    r"|[A-Z][A-Za-z-]+\s+et\s+al\.\s*\(\d{4}[a-z]?\)"
+)
 FIG_TAB_RE = re.compile(r"\b(?:Fig(?:ure)?\.?|Table|Tab\.?|Eq\.?)\s*\(?S?\d+[A-Za-z]?\)?|(?:图|表|式)\s*[（(]?S?\d+[A-Za-z]?[)）]?", re.IGNORECASE)
 NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])[-+]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)%?")
-UNIT_RE = re.compile(r"\b(?:mg/g|mg·L⁻¹|mg/L|μm|µm|nm|mm|cm|mV|kV|kPa|MPa|GPa|wt%|vol%|rpm|Hz|kHz|MHz|mol/L|mmol|μmol|h|min|s|K)\b|°C|℃")
+UNIT_RE = re.compile(r"\b(?:F/g|mAh/g|S/cm|S·cm⁻¹|mg/g|mg·L⁻¹|mg/L|μm|µm|nm|mm|cm|mV|kV|kPa|MPa|GPa|wt%|vol%|rpm|Hz|kHz|MHz|mol/L|mmol|μmol|h|min|s|K)\b|°C|℃")
+PLUS_MINUS_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:±|\+/-)\s*\d+(?:\.\d+)?")
+PVAL_RE = re.compile(r"\b[Pp]\s*[=<>≤≥]\s*0?\.\d+(?:[eE][+-]?\d+)?\b")
+CHEM_FORMULA_RE = re.compile(r"\b(?:[A-Z][a-z]?(?:\d+|[₀-₉]+)){2,}\b|\b(?:CO2|CO₂|H2O|H₂O|O2|O₂|N2|N₂|CH4|NH3|SO2|NO2)\b")
 INLINE_EQ_RE = re.compile(r"\$[^$]+\$|\(\d+(?:\.\d+)?\)\s*$")
 EN_NEG_RE = re.compile(
-    r"\b(?:not|never|no\s+significant|without|neither|nor|failed\s+to|unable\s+to|non-significant|only\s+if|unless|except\s+when)\b",
+    r"\b(?:not(?:\s+statistically\s+significant)?|never|no\s+(?:statistically\s+)?significant|without|neither|nor|"
+    r"fails?\s+to|failed\s+to|unable\s+to|non-significant|non-randomized|non-blinded|"
+    r"absence\s+of|lack\s+of|insufficient|cannot|did\s+not|does\s+not|only\s+if|unless|except\s+when)\b",
     re.IGNORECASE,
 )
-ZH_NEG_RE = re.compile(r"(?:未见|未出现|没有|并不|并非|不能|未能|不显著|无显著|仅当|除非|除了)")
+EN_HEDGE_RE = re.compile(
+    r"\b(?:preliminary|tentative|exploratory|may|might|could|suggests?|appears?\s+to|potentially|correlational)\b",
+    re.IGNORECASE,
+)
+ZH_NEG_RE = re.compile(r"(?:未见|未出现|没有|并不|并非|不能|未能|不显著|无显著|非随机|未达显著|仅当|除非|除了)")
+ZH_HEDGE_RE = re.compile(r"(?:初步|暂定|探索性|可能|提示|倾向于|相关性)")
 ACRONYM_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9\s/-]{3,50})\s*\(([A-Z][A-Z0-9-]{1,12})\)")
+TERM_STOPWORDS = {
+    "with", "from", "that", "this", "these", "those", "were", "been", "have", "has",
+    "showed", "exhibited", "remained", "compared", "between", "among", "under", "into",
+    "onto", "about", "after", "before", "during", "without", "within", "through",
+    "across", "while", "whereas", "achieved", "reached", "reported", "using", "based",
+    "study", "results", "abstract", "also", "more", "higher", "lower", "both", "each",
+    "such", "than", "when", "where", "which", "there", "their", "could", "would",
+    "should", "only", "other", "very", "most", "effect", "differences", "difference",
+}
+TERM_PHRASE_RE = re.compile(
+    r"\b([a-z][a-z0-9]+(?:-[a-z0-9]+)+|"
+    r"[a-z]{3,}(?:-[a-z]+)?\s+(?:[a-z]{3,}(?:-[a-z]+)?))\b",
+    re.I,
+)
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 LATIN_RE = re.compile(r"[A-Za-z]")
 
@@ -310,18 +339,27 @@ def extract_pdf_pages_ordered(pdf_path: Path) -> tuple[list[dict[str, Any]], lis
         flush()
         ordered_pages.append({"page": pg["page"], "paragraphs": paras})
 
+    if not ordered_pages or all(not pg["paragraphs"] for pg in ordered_pages):
+        if not unreadable_pages:
+            unreadable_pages = [1]
     return ordered_pages, sorted(set(unreadable_pages))
 
 
-def load_glossaries(input_dir: Path, case_data: dict[str, Any]) -> list[dict[str, Any]]:
+def load_glossaries(input_dir: Path, case_data: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     glossary: list[dict[str, Any]] = []
-    seen_src: set[str] = set()
+    conflicts: list[dict[str, str]] = []
+    seen_src: dict[str, str] = {}
 
     def add_entry(src: str, tgt: str, aliases: list[str] | None = None, origin: str = "case_glossary") -> None:
         src_c, tgt_c = norm_ws(src), norm_ws(tgt)
-        if not src_c or not tgt_c or src_c.lower() in seen_src:
+        if not src_c or not tgt_c:
             return
-        seen_src.add(src_c.lower())
+        k = src_c.lower()
+        if k in seen_src:
+            if seen_src[k] != tgt_c:
+                conflicts.append({"source_term": src_c, "existing_target": seen_src[k], "conflicting_target": tgt_c, "source": origin})
+            return
+        seen_src[k] = tgt_c
         glossary.append(
             {
                 "term_id": f"TERM-{len(glossary) + 1:03d}",
@@ -333,29 +371,39 @@ def load_glossaries(input_dir: Path, case_data: dict[str, Any]) -> list[dict[str
             }
         )
 
-    for key in ("terms", "glossary"):
-        if isinstance(case_data.get(key), list):
-            for item in case_data[key]:
+    def ingest_obj(obj: Any, origin: str) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if isinstance(v, str):
+                    add_entry(str(k), v, origin=origin)
+        elif isinstance(obj, list):
+            for item in obj:
                 if isinstance(item, dict):
-                    add_entry(str(item.get("source_term") or item.get("en") or item.get("source") or ""), str(item.get("target_term") or item.get("zh") or item.get("target") or ""), item.get("aliases") or [])
+                    add_entry(
+                        str(item.get("source_term") or item.get("en") or item.get("source") or item.get("term") or ""),
+                        str(item.get("target_term") or item.get("zh") or item.get("target") or item.get("translation") or ""),
+                        item.get("aliases") or [],
+                        origin=origin,
+                    )
+
+    for key in ("terms", "glossary"):
+        if key in case_data:
+            ingest_obj(case_data.get(key), "case.json")
 
     for fname in ("terms.json", "glossary.json"):
         fpath = input_dir / fname
         if fpath.exists():
             data = json.loads(fpath.read_text(encoding="utf-8"))
-            items = data.get("terms", data) if isinstance(data, dict) else data
-            if isinstance(items, list):
-                for item in items:
-                    if isinstance(item, dict):
-                        add_entry(str(item.get("source_term") or item.get("en") or item.get("source") or ""), str(item.get("target_term") or item.get("zh") or item.get("target") or ""), item.get("aliases") or [])
+            items = data.get("terms", data.get("glossary", data)) if isinstance(data, dict) else data
+            ingest_obj(items, fname)
 
     for fname in ("terms.csv", "glossary.csv"):
         fpath = input_dir / fname
         if fpath.exists():
             with fpath.open(encoding="utf-8", newline="") as fh:
                 for row in csv.DictReader(fh):
-                    add_entry(str(row.get("source_term") or row.get("en") or row.get("source") or ""), str(row.get("target_term") or row.get("zh") or row.get("target") or ""))
-    return glossary
+                    add_entry(str(row.get("source_term") or row.get("en") or row.get("source") or ""), str(row.get("target_term") or row.get("zh") or row.get("target") or ""), origin=fname)
+    return glossary, conflicts
 
 
 def extract_segments_from_json(doc_path: Path) -> list[dict[str, Any]]:
@@ -513,9 +561,12 @@ def infer_direction(case_data: dict[str, Any], task_md: str, segments: list[dict
     return "zh->en" if len(CJK_RE.findall(sample)) > len(LATIN_RE.findall(sample)) else "en->zh"
 
 
-def attach_protected_tokens(segments: list[dict[str, Any]]) -> list[str]:
+def attach_protected_tokens(segments: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     candidates: list[str] = []
     seen_cand: set[str] = set()
+    phrase_seg_counts: dict[str, set[str]] = {}
+    phrase_canon: dict[str, str] = {}
+
     for seg in segments:
         txt = seg["source_text"]
         citations = CITATION_RE.findall(txt)
@@ -524,21 +575,57 @@ def attach_protected_tokens(segments: list[dict[str, Any]]) -> list[str]:
         txt_no_cit = CITATION_RE.sub(" ", txt)
         numbers = NUMBER_RE.findall(txt_no_cit)
         units = UNIT_RE.findall(txt)
+        plus_minus = PLUS_MINUS_RE.findall(txt)
+        p_values = PVAL_RE.findall(txt)
+        chem_formulas = CHEM_FORMULA_RE.findall(txt)
         neg_cues = EN_NEG_RE.findall(txt) + ZH_NEG_RE.findall(txt)
+        hedge_cues = EN_HEDGE_RE.findall(txt) + ZH_HEDGE_RE.findall(txt)
         seg["protected_tokens"] = {
             "numbers": numbers,
             "units": units,
+            "plus_minus": plus_minus,
+            "p_values": p_values,
+            "chemical_formulas": chem_formulas,
             "citations": citations,
             "figure_table_refs": fig_refs,
             "equations": equations,
             "negation_cues": neg_cues,
+            "epistemic_hedges": hedge_cues,
         }
         for full, acro in ACRONYM_RE.findall(txt):
             key = f"{norm_ws(full)} ({acro})"
             if key.lower() not in seen_cand:
                 seen_cand.add(key.lower())
                 candidates.append(key)
-    return candidates
+        for pm in TERM_PHRASE_RE.findall(txt):
+            p_norm = norm_ws(pm).lower()
+            words = p_norm.split()
+            if len(p_norm) >= 5 and not any(w in TERM_STOPWORDS for w in words):
+                phrase_seg_counts.setdefault(p_norm, set()).add(seg["segment_id"])
+                phrase_canon.setdefault(p_norm, norm_ws(pm))
+
+    recurring_terms = [
+        phrase_canon[k] for k, sids in sorted(phrase_seg_counts.items()) if len(sids) >= 2
+    ]
+    return candidates, recurring_terms
+
+
+def resolve_clean_status(case_data: dict[str, Any] | None = None) -> str:
+    """Default clean status is 'success'; honor 'answered' only when output_contract lists it without 'success'."""
+    contract = (case_data or {}).get("output_contract")
+    if isinstance(contract, dict):
+        spec = contract.get("status")
+        if isinstance(spec, list):
+            tokens = [str(x).strip().lower() for x in spec]
+        elif isinstance(spec, dict) and isinstance(spec.get("enum"), list):
+            tokens = [str(x).strip().lower() for x in spec["enum"]]
+        elif isinstance(spec, str):
+            tokens = [t.strip().lower() for t in re.split(r"[|,/\s]+", spec) if t.strip()]
+        else:
+            tokens = []
+        if "answered" in tokens and "success" not in tokens:
+            return "answered"
+    return "success"
 
 
 def prepare_workorder(input_dir: Path) -> dict[str, Any]:
@@ -546,7 +633,7 @@ def prepare_workorder(input_dir: Path) -> dict[str, Any]:
     case_data: dict[str, Any] = json.loads(case_path.read_text(encoding="utf-8")) if case_path.exists() else {}
     task_md = (input_dir / "task.md").read_text(encoding="utf-8", errors="replace") if (input_dir / "task.md").exists() else ""
 
-    glossary = load_glossaries(input_dir, case_data)
+    glossary, glossary_conflicts = load_glossaries(input_dir, case_data)
     skip_files = {"case.json", "task.md", "terms.json", "glossary.json", "terms.csv", "glossary.csv", "corpus-manifest.json"}
     docs = sorted(
         p for p in iter_input_files(input_dir)
@@ -569,17 +656,27 @@ def prepare_workorder(input_dir: Path) -> dict[str, Any]:
         seen_sids.add(seg["segment_id"])
 
     direction = infer_direction(case_data, task_md, all_segments)
-    candidate_terms = attach_protected_tokens(all_segments)
+    candidate_terms, recurring_terms = attach_protected_tokens(all_segments)
+
+    if not all_segments:
+        status = "insufficient_evidence"
+    elif unreadable_pages or glossary_conflicts:
+        status = "partial"
+    else:
+        status = "success"
 
     return {
         "case_id": str(case_data.get("case_id") or ""),
         "input_dir": str(input_dir),
         "has_case_json": case_path.exists(),
+        "status": status,
         "direction": direction,
         "output_contract": case_data.get("output_contract", {}),
         "source_documents": [d.name for d in docs],
         "glossary": glossary,
+        "glossary_conflicts": glossary_conflicts,
         "candidate_acronyms": candidate_terms,
+        "recurring_terms": recurring_terms,
         "segments": all_segments,
         "unreadable_pages": unreadable_pages,
     }

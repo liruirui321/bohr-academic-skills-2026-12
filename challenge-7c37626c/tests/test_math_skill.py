@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit, SymPy symbolic/dimensional, negative, auto-discovery, and Harbor tests for challenge-7c37626c (V2)."""
+"""Unit, LaTeX normalization, SI [M,L,T,I,Theta,N,J] dimensional, limit, sign/factor audit, and Harbor tests for challenge-7c37626c."""
 
 from __future__ import annotations
 
@@ -15,9 +15,17 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = SKILL_DIR / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from parse_mathml_and_tex import inspect_input_dir  # noqa: E402
+from parse_mathml_and_tex import inspect_input_dir, normalize_latex_to_expr  # noqa: E402
 from validate_math_output import validate  # noqa: E402
-from verify_formula_math import build_result, check_dimensional_consistency, run_numerical_check, run_symbolic_check  # noqa: E402
+from verify_formula_math import (  # noqa: E402
+    audit_derivation_steps,
+    build_result,
+    check_boundary_limits,
+    check_dimensional_consistency,
+    infer_expr_dimension,
+    run_numerical_check,
+    run_symbolic_check,
+)
 
 PARSER = SCRIPTS_DIR / "parse_mathml_and_tex.py"
 VERIFIER = SCRIPTS_DIR / "verify_formula_math.py"
@@ -46,7 +54,7 @@ def write_mathml_case(inp: Path) -> None:
     )
 
 
-class TestMathFormulaSkillV2(unittest.TestCase):
+class TestMathFormulaSkillV3(unittest.TestCase):
     def test_harbor_package_compliance(self) -> None:
         files = [p for p in SKILL_DIR.rglob("*") if p.is_file()]
         self.assertTrue(1 <= len(files) <= 50)
@@ -64,7 +72,8 @@ class TestMathFormulaSkillV2(unittest.TestCase):
 
         skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
         lines = skill_md.splitlines()
-        self.assertTrue(100 <= len(lines) <= 200, msg=f"SKILL.md lines={len(lines)}")
+        self.assertTrue(65 <= len(lines) <= 82, msg=f"SKILL.md lines={len(lines)}")
+        self.assertLessEqual(len(skill_md.encode("utf-8")), 5800)
         m = re.match(r"^---\n(.*?)\n---", skill_md, re.DOTALL)
         self.assertIsNotNone(m)
         for k in ("name:", "version:", "description:"):
@@ -74,17 +83,58 @@ class TestMathFormulaSkillV2(unittest.TestCase):
         gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").strip()
         self.assertEqual(gh, "https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-7c37626c")
 
-    def test_mathml_sympy_dimensional_and_numerical_checks(self) -> None:
-        # SymPy symbolic equivalence
-        sc = run_symbolic_check({"lhs_expr": "(a + b)^2", "rhs_expr": "a^2 + 2*a*b + b^2"})
-        self.assertEqual(sc["symbolic_status"], "equivalent")
+    def test_latex_norm_si_dimensions_limits_and_stdlib_fallback(self) -> None:
+        norm = normalize_latex_to_expr(r"E = \frac{1}{2} m v^{2} + m g h")
+        self.assertEqual(norm["lhs_expr"], "E")
+        self.assertEqual(set(norm["symbols"]), {"E", "g", "h", "m", "v"})
 
-        # Dimensional check
-        dc_ok = check_dimensional_consistency("W", "J/s")
-        self.assertEqual(dc_ok["status"], "dimensionally_consistent")
-        dc_bad = check_dimensional_consistency("J", "W")
-        self.assertEqual(dc_bad["status"], "dimensional_mismatch")
+        # SI dimensions including parenthesized units and inhomogeneous sums
+        self.assertEqual(check_dimensional_consistency("W", "J/s")["status"], "dimensionally_consistent")
+        self.assertEqual(check_dimensional_consistency("J/(mol*K)", "kg*m^2/(s^2*mol*K)")["status"], "dimensionally_consistent")
+        self.assertEqual(check_dimensional_consistency("J", "W")["status"], "dimensional_mismatch")
 
+        inhom = infer_expr_dimension("v*t + a*t", {"v": "m/s", "t": "s", "a": "m/s^2"})
+        self.assertEqual(inhom["status"], "dimensional_inhomogeneity")
+        self.assertTrue(any("dimensional_inhomogeneity_in_sum" in e for e in inhom["errors"]))
+
+        bad_exp = infer_expr_dimension("exp(t)", {"t": "s"})
+        self.assertEqual(bad_exp["status"], "dimensional_inhomogeneity")
+
+        # SymPy + Pure-Stdlib symbolic fallback
+        for allow_sympy in (True, False):
+            sc = run_symbolic_check({"lhs_expr": "(a + b)^2", "rhs_expr": "a^2 + 2*a*b + b^2"}, allow_sympy=allow_sympy)
+            self.assertEqual(sc["symbolic_status"], "equivalent")
+
+            steps = audit_derivation_steps([
+                {"step_id": "S_OK", "prev_expr": "0.5 * m * v^2", "next_expr": "(m * v^2) / 2"},
+                {"step_id": "S_SIGN", "prev_expr": "-k * x", "next_expr": "k * x"},
+                {"step_id": "S_FAC2", "prev_expr": "0.5 * k * x^2", "next_expr": "k * x^2"},
+            ], allow_sympy=allow_sympy)
+            self.assertEqual(steps[0]["audit_status"], "conservation_verified")
+            self.assertEqual(steps[1]["audit_status"], "sign_flip_detected")
+            self.assertEqual(steps[2]["audit_status"], "factor_conservation_error")
+
+            lims = check_boundary_limits([
+                {"var": "x", "target": "0+", "python_expr": "x / (1 + x)", "expected": 0.0},
+                {"var": "x", "target": "inf", "python_expr": "x / (1 + x)", "expected": 1.0},
+                {"var": "x", "target": "0+", "python_expr": "log(x)", "expected": "-inf"},
+                {"var": "x", "target": "inf", "python_expr": "ln(x)", "expected": "inf"},
+            ], allow_sympy=allow_sympy)
+            self.assertEqual(lims[0]["limit_status"], "verified_limit")
+            self.assertEqual(lims[1]["limit_status"], "verified_limit")
+            self.assertEqual(lims[2]["limit_status"], "verified_limit")
+            self.assertEqual(lims[3]["limit_status"], "verified_limit")
+
+        # Negative exponent AST dimension inference & ln() alias
+        neg_dim = infer_expr_dimension("h * c * lam**(-1)", {"h": "J*s", "c": "m/s", "lam": "m"})
+        self.assertEqual(neg_dim["status"], "dimensionally_consistent")
+        self.assertEqual(neg_dim["dim_vec"], [1, 2, -2, 0, 0, 0, 0])
+        neg_inhom = infer_expr_dimension("k_B * T + h * c * lam", {"k_B": "J/K", "T": "K", "h": "J*s", "c": "m/s", "lam": "m"})
+        self.assertEqual(neg_inhom["status"], "dimensional_inhomogeneity")
+        nc_ln = run_numerical_check({"check_id": "NC-LN", "formula_id": "eq-ln", "python_expr": "ln(x)", "variable_bindings": {"x": 2.0}, "reported_value": 0.693147})
+        self.assertEqual(nc_ln["verification_status"], "verified_match")
+
+    def test_mathml_end_to_end_clean_success(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             inp, work, out = root / "input", root / "work", root / "output"
@@ -94,6 +144,7 @@ class TestMathFormulaSkillV2(unittest.TestCase):
 
             extracted = inspect_input_dir(inp)
             self.assertFalse(extracted["missing_math_branch"])
+            self.assertEqual(extracted["status"], "success")
             self.assertEqual(len(extracted["formulas"]), 1)
             self.assertIn(r"\frac", extracted["formulas"][0]["latex"])
             ext_path = work / "formulas_extracted.json"
@@ -104,16 +155,17 @@ class TestMathFormulaSkillV2(unittest.TestCase):
                 "variable_table": [
                     {"symbol": "P_out", "meaning": "Output power", "unit": "W", "definition_source": "text_explicit", "locator": "p1", "verbatim_excerpt": "Output power P_out = 42.0 W"}
                 ],
-                "derivation_steps": [{"step_id": "S1", "transformation": "Direct substitution", "assumptions_and_approximations": ["Steady-state"], "boundary_conditions": "P_in > 0"}],
+                "derivation_steps": [{"step_id": "S1", "prev_expr": "P_out / P_in", "next_expr": "P_out / P_in", "transformation": "Direct substitution", "assumptions_and_approximations": ["Steady-state"], "boundary_conditions": "P_in > 0"}],
                 "symbolic_checks": [{"lhs_expr": "(P_out/P_in)", "rhs_expr": "P_out/P_in"}],
                 "numerical_checks": [
-                    {"check_id": "NC-1", "formula_id": "eq-1", "python_expr": "P_out / P_in", "variable_bindings": {"P_out": 42.0, "P_in": 50.0}, "lhs_unit": "dimensionless", "rhs_unit": "W/W", "reported_value": 0.84}
+                    {"check_id": "NC-1", "formula_id": "eq-1", "python_expr": "P_out / P_in", "variable_bindings": {"P_out": 42.0, "P_in": 50.0}, "variable_units": {"P_out": "W", "P_in": "W"}, "lhs_unit": "dimensionless", "rhs_unit": "W/W", "reported_value": 0.84}
                 ],
             }
             draft_path = work / "math_draft.json"
             draft_path.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
 
             res = build_result(inp / "case.json", ext_path, draft_path, out)
+            self.assertEqual(res["status"], "success")
             self.assertEqual(res["result"]["numerical_checks"][0]["verification_status"], "verified_match")
             self.assertTrue((out / "result.json").exists())
 
@@ -130,7 +182,6 @@ class TestMathFormulaSkillV2(unittest.TestCase):
             inp.mkdir()
             work.mkdir()
             out.mkdir()
-            # Aggregate metric only, NO formulas, NO case.json!
             (inp / "notes.md").write_text("Aggregate metrics: n = 24, accuracy = 88.5%, p = 0.03.", encoding="utf-8")
             p1 = subprocess.run([sys.executable, "-B", str(PARSER)], cwd=str(root), capture_output=True, text=True, check=False)
             self.assertEqual(p1.returncode, 0, msg=p1.stderr)
@@ -146,7 +197,6 @@ class TestMathFormulaSkillV2(unittest.TestCase):
             p3 = subprocess.run([sys.executable, "-B", str(VALIDATOR)], cwd=str(root), capture_output=True, text=True, check=False)
             self.assertEqual(p3.returncode, 0, msg=p3.stdout + p3.stderr)
 
-            # Fatal: placeholder -> exit 1
             (out / "result.json").write_text(json.dumps({"case_id": "", "result": {"note": "TODO"}}), encoding="utf-8")
             self.assertFalse(validate(None, None, out)["valid"])
 

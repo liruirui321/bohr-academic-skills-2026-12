@@ -7,7 +7,7 @@
     "case_id": {"type": "string"},
     "status": {
       "type": "string",
-      "enum": ["answered", "partial", "insufficient_evidence", "input_error", "success", "unreadable", "cannot_determine", "failed"]
+      "enum": ["success", "partial", "insufficient_evidence", "input_error", "answered", "unreadable", "cannot_determine", "failed"]
     },
     "status_reason": {"type": "string"},
     "result": {

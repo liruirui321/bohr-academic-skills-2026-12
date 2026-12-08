@@ -12,7 +12,7 @@
 | `README.md` | 无依赖 | 文件清单、CLI 命令、输出字段与异常处置表 |
 | `references/translation-playbook.md` | 无依赖 | 术语锁定、从句与比较极性核验、跨文档格式处理规则 |
 | `references/config-schema.json` | 无依赖 | 翻译配置 Schema |
-| `references/output-schema.json` | 无依赖 | `/app/output/result.json` 输出 Schema（兼容 `answered`/`claims` 与 `evidence`） |
+| `references/output-schema.json` | 无依赖 | `/app/output/result.json` 输出 Schema（兼容 `success`/`answered`/`claims` 与 `evidence`） |
 | `scripts/prepare_translation_workorder.py` | Python 3.9+（可选 `PyMuPDF`/`pdftotext`/`pypdf`） | 自动探测输入目录（可无 `case.json`），结构化分段（修复 V1 `material.json` 整包字符串化缺陷），抽取术语与受保护符号 |
 | `scripts/audit_bilingual_draft.py` | Python 3.9+ stdlib | 单次快速（`<0.5s`）双语质检：术语一致率、数值/单位/引用/公式锁定、漏译从句检测、反转比较/否定极性检测与学术语体检查 |
 | `scripts/validate_translation_output.py` | Python 3.9+ stdlib | 防死锁验收器：仅在缺失/非法 JSON、空交付、错误 `case_id`、占位符时 `exit 1`，其余质检建议输出到 `warnings` 并 `exit 0` |

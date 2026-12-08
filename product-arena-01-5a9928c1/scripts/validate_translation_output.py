@@ -119,6 +119,13 @@ def validate(case_json_path: Path | None, workorder_path: Path | None, out_dir: 
     for iss in audit.get("issues", []):
         warnings.append(f"[{iss['category']}] {iss['segment_id']}: {iss['detail']}")
 
+    if wo_data:
+        uncs = res.get("uncertainties") if isinstance(res.get("uncertainties"), list) else []
+        if wo_data.get("glossary_conflicts") and not uncs:
+            warnings.append("Workorder contains glossary_conflicts not noted in uncertainties.")
+        if wo_data.get("unreadable_pages") and not uncs:
+            warnings.append("Workorder contains unreadable_pages not noted in uncertainties.")
+
     if not res.get("status"):
         warnings.append("Missing top-level 'status' field.")
     if "uncertainties" not in res:

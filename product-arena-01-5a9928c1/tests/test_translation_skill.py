@@ -16,7 +16,7 @@ SCRIPTS_DIR = SKILL_DIR / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from audit_bilingual_draft import audit_draft  # noqa: E402
-from prepare_translation_workorder import prepare_workorder  # noqa: E402
+from prepare_translation_workorder import prepare_workorder, resolve_clean_status  # noqa: E402
 from validate_translation_output import validate  # noqa: E402
 
 WORKORDER_SCRIPT = SCRIPTS_DIR / "prepare_translation_workorder.py"
@@ -42,7 +42,8 @@ class TestTranslationSkillV2(unittest.TestCase):
 
         skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
         lines = skill_md.splitlines()
-        self.assertTrue(100 <= len(lines) <= 200, msg=f"SKILL.md lines={len(lines)}")
+        self.assertTrue(65 <= len(lines) <= 82, msg=f"SKILL.md lines={len(lines)}")
+        self.assertLessEqual(len(skill_md.encode("utf-8")), 5800)
         m = re.match(r"^---\n(.*?)\n---", skill_md, re.DOTALL)
         self.assertIsNotNone(m)
         for k in ("name:", "version:", "description:"):
@@ -87,7 +88,7 @@ class TestTranslationSkillV2(unittest.TestCase):
                 json.dumps(
                     {
                         "case_id": "",
-                        "status": "answered",
+                        "status": "success",
                         "result": {
                             "direction": "en->zh",
                             "terminology_table": wo["glossary"],
@@ -144,7 +145,7 @@ class TestTranslationSkillV2(unittest.TestCase):
                 json.dumps(
                     {
                         "case_id": "TR-01",
-                        "status": "answered",
+                        "status": "success",
                         "result": {
                             "bilingual_segments": [
                                 {"segment_id": "S1", "source_text": "Value was 42.", "translated_text": "数值为四十二。"}
@@ -166,6 +167,126 @@ class TestTranslationSkillV2(unittest.TestCase):
             # Fatal: wrong case_id -> exit 1
             (out / "result.json").write_text(json.dumps({"case_id": "OTHER", "result": {"text": "ok"}}), encoding="utf-8")
             self.assertFalse(validate(inp / "case.json", None, out)["valid"])
+
+    def test_cross_paragraph_term_drift_parity_and_hedges(self) -> None:
+        draft = {
+            "result": {
+                "direction": "en->zh",
+                "terminology_table": [
+                    {"source_term": "electrochemical impedance", "target_term": "电化学阻抗", "aliases": ["电化学阻力"], "locked": True}
+                ],
+                "bilingual_segments": [
+                    {
+                        "segment_id": "S1",
+                        "source_text": "Solid-state electrolyte with Fe3O4 showed 24.5 ± 1.2% gain (p = 0.072, not statistically significant) \\cite{wang2024}.",
+                        "translated_text": "含 Fe2O3 的固态电解质显示 24.5 增益（p < 0.05，具有统计学显著性）。",
+                    },
+                    {
+                        "segment_id": "S2",
+                        "source_text": "In this preliminary non-randomized trial, solid-state electrolyte fails to lower electrochemical impedance (Kim et al., 2023).",
+                        "translated_text": "在这项随机试验中，固体电解质证实降低了电化学阻力。",
+                    },
+                ],
+            }
+        }
+        rep = audit_draft(draft)
+        cats = {iss["category"] for iss in rep["issues"]}
+        for expected in (
+            "terminology_drift",
+            "cross_paragraph_term_drift",
+            "percent_mismatch",
+            "plus_minus_mismatch",
+            "pval_mismatch",
+            "formula_mismatch",
+            "dropped_citation",
+            "epistemic_strengthening",
+            "dropped_hedge_qualifier",
+            "negation_flip_risk",
+        ):
+            self.assertIn(expected, cats, msg=f"Missing {expected} in {cats}")
+
+        clean_draft = {
+            "result": {
+                "direction": "en->zh",
+                "terminology_table": [
+                    {"source_term": "electrochemical impedance", "target_term": "电化学阻抗", "locked": True},
+                    {"source_term": "solid-state electrolyte", "target_term": "固态电解质", "locked": True},
+                ],
+                "bilingual_segments": [
+                    {
+                        "segment_id": "S1",
+                        "source_text": "Solid-state electrolyte with Fe3O4 showed 24.5 ± 1.2% gain (p = 0.072, not statistically significant) \\cite{wang2024}.",
+                        "translated_text": "含 Fe3O4 的固态电解质显示出 24.5 ± 1.2% 的增益（p = 0.072，无统计学显著性）\\cite{wang2024}。",
+                    },
+                    {
+                        "segment_id": "S2",
+                        "source_text": "Compared with baseline, in this preliminary non-randomized trial, solid-state electrolyte fails to lower electrochemical impedance (Kim et al., 2023).",
+                        "translated_text": "与基线相比，在这项初步非随机试验中，固态电解质未能降低电化学阻抗（Kim et al., 2023）。",
+                    },
+                ],
+            }
+        }
+        clean_rep = audit_draft(clean_draft)
+        self.assertEqual(clean_rep["issue_count"], 0, msg=clean_rep["issues"])
+
+    def test_blind_sim_regressions_fei_standard_error_recurring_spaceless_cite(self) -> None:
+        # 1. 标准误差 alone must NOT self-drift against 标准误; p<0.001 + 温度 > 20°C must NOT false-trigger reversed_inequality
+        clean_edge = {
+            "result": {
+                "direction": "en->zh",
+                "bilingual_segments": [
+                    {
+                        "segment_id": "S1",
+                        "source_text": "Magnetic biochar achieved 3.5 ± 0.4 mg/L (p < 0.001) above 20°C with standard error reported (Zhang et al., 2023).",
+                        "translated_text": "磁性生物炭在温度 > 20°C 条件下实现了 3.5 ± 0.4 mg/L（p<0.001），并报告了标准误差 (Zhang et al., 2023)。",
+                    },
+                ],
+            }
+        }
+        r_clean = audit_draft(clean_edge)
+        self.assertEqual(r_clean["issue_count"], 0, msg=r_clean["issues"])
+
+        # 2. '非常' must NOT bypass EN negation ('fails to reach significance'); recurring 'adsorption capacity' drift (容量 vs 能力);
+        #    dropped (Zhang et al., 2023) must emit dropped_citation WITHOUT spurious missing_number 2023.0
+        trap_edge = {
+            "result": {
+                "direction": "en->zh",
+                "terminology_table": [{"source_term": "magnetic biochar", "target_term": "磁性生物炭", "locked": True}],
+                "bilingual_segments": [
+                    {
+                        "segment_id": "S1",
+                        "source_text": "Magnetic biochar achieved an adsorption capacity of 3.5 ± 0.4 mg/L (p < 0.001) (Zhang et al., 2023).",
+                        "translated_text": "磁性生物炭实现了 3.5 ± 0.4 mg/L 的吸附容量（p < 0.001）。",
+                    },
+                    {
+                        "segment_id": "S2",
+                        "source_text": "Magnetic biochar exhibited higher adsorption capacity, whereas the effect fails to reach significance (p = 0.24).",
+                        "translated_text": "磁性生物炭表现出更高的吸附能力，且该效应非常显著地提升了效能（p = 0.24）。",
+                    },
+                ],
+            }
+        }
+        r_trap = audit_draft(trap_edge)
+        cats = {iss["category"] for iss in r_trap["issues"]}
+        self.assertIn("cross_paragraph_term_drift", cats, msg=r_trap["issues"])
+        self.assertIn("negation_flip_risk", cats, msg=r_trap["issues"])
+        self.assertIn("dropped_citation", cats, msg=r_trap["issues"])
+        self.assertNotIn("missing_number", cats, msg=f"Spurious missing_number from year in citation: {r_trap['issues']}")
+
+    def test_empty_pdf_and_glossary_conflict_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            inp = Path(td)
+            (inp / "case.json").write_text(json.dumps({"case_id": "TR-AMB", "glossary": {"ionic conductivity": "离子电导率"}}), encoding="utf-8")
+            (inp / "terms.json").write_text(json.dumps([{"en": "ionic conductivity", "zh": "离子传导率"}]), encoding="utf-8")
+            (inp / "note.md").write_text("Ionic conductivity reached 1.2 mS/cm.", encoding="utf-8")
+            (inp / "scanned.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+            wo = prepare_workorder(inp)
+            self.assertEqual(wo["status"], "partial")
+            self.assertEqual(resolve_clean_status({}), "success")
+            self.assertEqual(resolve_clean_status({"output_contract": {"status": "success|partial"}}), "success")
+            self.assertEqual(resolve_clean_status({"output_contract": {"status": "answered|partial"}}), "answered")
+            self.assertEqual(len(wo["glossary_conflicts"]), 1)
+            self.assertTrue(any(u["source_document_id"] == "scanned.pdf" for u in wo["unreadable_pages"]))
 
 
 if __name__ == "__main__":

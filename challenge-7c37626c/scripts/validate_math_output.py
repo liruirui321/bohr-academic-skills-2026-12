@@ -146,6 +146,11 @@ def validate(case_json_path: Path | None, extracted_json_path: Path | None, out_
             if isinstance(bindings, dict) and any(val is None for val in bindings.values()):
                 warnings.append(f"numerical_checks[{idx}] claims verified_match with null variable binding")
 
+    contract_str = json.dumps(contract, ensure_ascii=False).lower()
+    for p in out_dir.iterdir():
+        if p.is_file() and p.name != "result.json" and p.name.lower() not in contract_str:
+            warnings.append(f"Unrequested sidecar in out_dir ({p.name}); keep scratch artifacts in /app/work/")
+
     return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 
 
