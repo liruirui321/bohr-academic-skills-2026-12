@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from validate_library_output import validate  # noqa: E402
+from manage_research_library import discover_case_json as mrl_discover_case, discover_input_dir as mrl_discover_input  # noqa: E402
+from validate_library_output import TOP_LEVEL_KEYS, validate  # noqa: E402
 
 
 def test_clean_dedup_canonical_naming_and_zero_bloat(tmp_path: Path) -> None:
@@ -132,4 +133,81 @@ def test_smith2023_year_extraction_and_title_author_reconciliation(tmp_path: Pat
     assert ("title", True) in recs
     assert ("authors", True) in recs
     assert ana["status"] == "partial"
+
+
+def test_empty_input_with_ds_store_falls_back_to_materials(tmp_path: Path, monkeypatch) -> None:
+    """Empty ./input/ containing only .DS_Store must fall back cleanly to ./materials/."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input").mkdir()
+    (tmp_path / "input" / ".DS_Store").write_text("junk", encoding="utf-8")
+    mat = tmp_path / "materials"
+    mat.mkdir()
+    (mat / "case.json").write_text(json.dumps({
+        "case_id": "LIB-FALLBACK-1",
+        "output_contract": {"result_json": {"required": True, "type": "path", "value": "result.json"}},
+    }), encoding="utf-8")
+    (mat / "note_2024.md").write_text("# Clean Titration Note\nAuthors: Chen, Lin\n", encoding="utf-8")
+
+    found_in = mrl_discover_input()
+    assert found_in.resolve() == mat.resolve()
+    found_case = mrl_discover_case("", found_in)
+    assert found_case is not None and found_case.resolve() == (mat / "case.json").resolve()
+
+    ana_p = tmp_path / "work" / "ana.json"
+    rc = subprocess.run([
+        sys.executable, "-B", str(SCRIPTS / "manage_research_library.py"),
+        "--materialize-dir", str(tmp_path / "work" / "org"),
+        "--out", str(ana_p),
+    ], cwd=str(tmp_path), check=False).returncode
+    assert rc == 0
+    ana = json.loads(ana_p.read_text(encoding="utf-8"))
+    assert ana["case_id"] == "LIB-FALLBACK-1"
+    assert ana["status"] == "success"
+    assert ana["uncertainties"] == []
+    assert ana["library_summary"]["total_input_files"] == 1
+
+
+def test_validator_purity_top_level_keys_and_sidecar_rejection(tmp_path: Path) -> None:
+    """Validator rejects copied output_contract path keys, unexpected top-level keys, and unrequested sidecars."""
+    inp, out = tmp_path / "in4", tmp_path / "out4"
+    inp.mkdir(); out.mkdir()
+    (inp / "doc.txt").write_text("Clean note content.", encoding="utf-8")
+    case_p = inp / "case.json"
+    case_p.write_text(json.dumps({
+        "case_id": "LIB-PURITY-1",
+        "output_contract": {"result_json": {"required": True, "type": "path", "value": "result.json"}},
+    }), encoding="utf-8")
+
+    ana_p = tmp_path / "ana4.json"
+    subprocess.run([sys.executable, "-B", str(SCRIPTS / "manage_research_library.py"), "--input-dir", str(inp), "--out", str(ana_p)], check=True)
+    ana = json.loads(ana_p.read_text(encoding="utf-8"))
+    base_res = {
+        "case_id": "LIB-PURITY-1",
+        "status": "success",
+        "status_reason": "Clean.",
+        "result": {k: ana[k] for k in (
+            "library_summary", "file_manifest", "exact_hash_duplicates", "near_duplicates",
+            "version_chains", "audit_findings", "skipped_or_anomalous_files", "operations_log", "rollback_plan",
+        )},
+        "evidence": [{"element_id": "EV-1", "source_document_id": "doc.txt", "locator": "line 1", "verbatim_excerpt": "Clean note content."}],
+        "uncertainties": [],
+    }
+    assert set(base_res.keys()) == TOP_LEVEL_KEYS
+    (out / "result.json").write_text(json.dumps(base_res), encoding="utf-8")
+    assert validate(case_p, ana_p, out, inp)["valid"] is True
+
+    # Reject copied output_contract path key
+    bad1 = dict(base_res, result_json={"type": "path", "value": "result.json"})
+    (out / "result.json").write_text(json.dumps(bad1), encoding="utf-8")
+    assert validate(case_p, ana_p, out, inp)["valid"] is False
+
+    # Reject unexpected top-level key
+    bad2 = dict(base_res, extra_junk=123)
+    (out / "result.json").write_text(json.dumps(bad2), encoding="utf-8")
+    assert validate(case_p, ana_p, out, inp)["valid"] is False
+
+    # Reject unrequested sidecar in out_dir
+    (out / "result.json").write_text(json.dumps(base_res), encoding="utf-8")
+    (out / "unrequested.txt").write_text("junk", encoding="utf-8")
+    assert validate(case_p, ana_p, out, inp)["valid"] is False
 

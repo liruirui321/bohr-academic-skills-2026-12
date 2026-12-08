@@ -1,25 +1,25 @@
-# Results & Discussion Section Writing / 结果与讨论章节写作 (`challenge-caca73b2`, V2)
+# Results & Discussion Section Writing / 结果与讨论章节写作 (`challenge-caca73b2`, V2.2)
 
 本 Skill 面向 **写作10｜结果与讨论章节写作（`challenge-caca73b2`）**，提供零第三方依赖（Python 3.9+ 标准库）的实验数据汇总、图表口径抽取、数值/P值/语气守恒 Diff、Results/Discussion 分离与非死锁诊断校验工具链，确保 **读得准、分得清、说得住、核得了**。
 
 ---
 
-## 1. 交付文件清单（V2.0.0）
+## 1. 交付文件清单（V2.2.0）
 
 | 路径 | 依赖 | 职责说明 |
 | --- | --- | --- |
 | `SKILL.md` | 无 | 双语（CN+EN）YAML frontmatter 与 4 步核心工作流 |
-| `README.md` | 无 | 使用说明、脚本接口、适用范围与 V2 升级要点 |
+| `README.md` | 无 | 使用说明、脚本接口、适用范围与校验规范 |
 | `GITHUB_URL.txt` | 无 | 公开 GitHub 仓库目录链接 |
 | `references/results-discussion-playbook.md` | 无 | Results vs Discussion 严格边界、趋势/阴性结果写法、因果边界与具体局限规范 |
 | `references/config-schema.json` | 无 | 运行配置 Schema |
 | `references/output-schema.json` | 无 | `results_section`、`discussion_section`、`deliverable` 与 `output_contract` 输出 Schema |
-| `scripts/extract_data_and_figures.py` | Python 3.9+ stdlib | 自动发现 `/input`/`/app/input`/`./input`/`cwd`；计算 CSV/TSV 整体与分组统计（`mean/sd/sem/median/min/max`）、抽取 P 值/误差棒/图注/DOI 与数据缺口 |
-| `scripts/build_rd_output.py` | Python 3.9+ stdlib | 确定性计算数值/P值/阴性结果/越界 `conservation_diff`，动态适配 `case.json` 的全部 `output_contract` 字段并输出 `/app/output/result.json` |
-| `scripts/validate_results_discussion.py` | Python 3.9+ stdlib | 非死锁诊断校验：仅对关键阻断项（缺文件/JSON非法/`case_id`错/空交付/占位符）返回 `exit 1`，其余作为结构化 `warnings` 报告 |
+| `scripts/extract_data_and_figures.py` | Python 3.9+ stdlib | 空目录安全的自动路径发现；计算 CSV/TSV 整体与分组统计、抽取 `±`/`%`/`CI`/`n`/P 值/误差棒/图注/DOI 与数据缺口，并支持 `--emit-result` 契约打包 |
+| `scripts/build_rd_output.py` | Python 3.9+ stdlib | 轻量 JSON 契约打包器（复用 `extract_data_and_figures.py` 逻辑），将大模型撰写的正文打包为对称 `result.json` |
+| `scripts/validate_results_discussion.py` | Python 3.9+ stdlib | 非死锁诊断校验：检查顶层键对称性、禁止复制 path 键与多余 sidecar、阻断关键错误（`exit 1`）并输出结构化 `warnings` |
 | `examples/synthetic_walkthrough.md` | 无 | 100% 合成端到端示例说明 |
 | `examples/synthetic_result_sample.json` | 无 | 合成示例输出 `result.json`（`synthetic_example: true`） |
-| `tests/test_writing10.py` | Python 3.9+ stdlib | Harbor 合规性、自动发现/缺 `case.json`、动态 `output_contract`、正向与 13 项关键/建议校验单测 |
+| `tests/test_writing10.py` | Python 3.9+ stdlib | Harbor 合规性、空目录/`.DS_Store`回退、契约纯度、对称性与关键/建议校验单测 |
 
 ---
 
@@ -30,9 +30,8 @@
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/extract_data_and_figures.py \
   --out /app/work/extracted_data.json --md-out /app/work/extracted_data.md
 
-# Step 2: 撰写 /app/work/results_section.md、discussion_section.md 与 rd_meta.json 后组装交付物
-PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/build_rd_output.py \
-  --out-dir /app/output
+# Step 2: 由模型直接撰写 /app/work/results_section.md、discussion_section.md 与 rd_meta.json 后打包契约
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/build_rd_output.py --out-dir /app/output
 
 # Step 3: 非死锁诊断校验（critical_errors 为空即 exit 0）
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_results_discussion.py \

@@ -27,17 +27,16 @@
 
 ```bash
 # 1. 盘点输入文件与版本备注、计算哈希去重、安全落库并生成索引与回滚计划
+# （省略 --input-dir / --case-json 时自动按 [explicit, case_json.parent, /input, /app/input, ./input, ./materials, .] 探测，并跳过空/仅含隐藏文件目录）
 python3 -B /skills/weekly-skill/scripts/manage_research_library.py \
-  --input-dir /input \
   --materialize-dir /app/work/organized_library \
   --out /app/work/library_analysis.json \
   --md-out /app/work/library_report.md
 
 # 2. 基于 library_analysis.json 组装 /app/output/result.json（含完整证据与不确定性）
 
-# 3. 运行 10 项确定性输出校验（exit 0 通过）
+# 3. 运行确定性输出校验（exit 0 通过；支持自动探测 case.json 与 out_dir）
 python3 -B /skills/weekly-skill/scripts/validate_library_output.py \
-  --case-json /input/case.json \
   --analysis-json /app/work/library_analysis.json \
   --out-dir /app/output \
   --out /app/work/validation_report.json

@@ -225,6 +225,70 @@ def test_polarity_causality_and_prose_cleanup() -> None:
         assert "status" in res2 and "status_reason" in res2 and res2["status_reason"].strip()
 
 
+def test_empty_input_ds_store_fallback_and_purity_guards(tmp_path: Path, monkeypatch) -> None:
+    """Empty ./input/ with .DS_Store falls back to ./materials/; validator enforces TOP_LEVEL_KEYS & zero sidecars."""
+    sys.path.insert(0, str(SKILL_DIR / "scripts"))
+    from extract_evidence_corpus import discover_case_json, discover_input_dir  # noqa: E402
+    from verify_claim_grounding import TOP_LEVEL_KEYS, validate  # noqa: E402
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input").mkdir()
+    (tmp_path / "input" / ".DS_Store").write_text("junk", encoding="utf-8")
+    mat = tmp_path / "materials"
+    mat.mkdir()
+    (mat / "case.json").write_text(json.dumps({
+        "case_id": "SYN-FALLBACK-01",
+        "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+    }), encoding="utf-8")
+    (mat / "trial.md").write_text(
+        "# Randomized Controlled Trial (doi: 10.1000/fb.1)\n\n"
+        "Methods and Results: In this double-blind randomized controlled trial (n = 80 patients), endpoint delta was 12.5% [LOCKED] (P = 0.01).",
+        encoding="utf-8",
+    )
+
+    in_dir, allow_rec = discover_input_dir()
+    assert allow_rec is True and in_dir.resolve() == mat.resolve()
+    cpath = discover_case_json("", in_dir)
+    assert cpath is not None and cpath.resolve() == (mat / "case.json").resolve()
+
+    out_dir = tmp_path / "output"
+    corpus_p = tmp_path / "work" / "corpus.json"
+    assert run_py(EXTRACTOR, ["--out", str(corpus_p), "--emit-result", "--out-dir", str(out_dir)], cwd=tmp_path).returncode == 0
+    res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    assert res["case_id"] == "SYN-FALLBACK-01"
+    assert res["status"]["code"] == "success"
+    assert res["uncertainties"] == []
+    assert set(res.keys()) == TOP_LEVEL_KEYS
+    assert "12.5% [LOCKED]" in json.dumps(res["preserved_facts"])
+
+    case_data = json.loads((mat / "case.json").read_text(encoding="utf-8"))
+    corpus_data = json.loads(corpus_p.read_text(encoding="utf-8"))
+    assert validate(case_data, corpus_data, out_dir)["valid"] is True
+
+    # Reject copied output_contract path spec key
+    bad_contract = dict(res, result_json={"type": "path", "value": "result.json"})
+    (out_dir / "result.json").write_text(json.dumps(bad_contract), encoding="utf-8")
+    assert validate(case_data, corpus_data, out_dir)["valid"] is False
+
+    # Reject unexpected top-level key
+    bad_extra = dict(res, unexpected_key="oops")
+    (out_dir / "result.json").write_text(json.dumps(bad_extra), encoding="utf-8")
+    assert validate(case_data, corpus_data, out_dir)["valid"] is False
+
+    # Reject unrequested sidecar in out_dir
+    (out_dir / "result.json").write_text(json.dumps(res), encoding="utf-8")
+    (out_dir / "sidecar.md").write_text("unrequested", encoding="utf-8")
+    assert validate(case_data, corpus_data, out_dir)["valid"] is False
+    (out_dir / "sidecar.md").unlink()
+
+    # Superlative not in corpus triggers non-deadlocking warning
+    sup_res = json.loads(json.dumps(res))
+    sup_res["deliverable"]["text"] += " This groundbreaking finding is unprecedented."
+    (out_dir / "result.json").write_text(json.dumps(sup_res), encoding="utf-8")
+    rep = validate(case_data, corpus_data, out_dir)
+    assert rep["valid"] is True and any("superlative" in w.lower() for w in rep["warnings"])
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_binding_matrix_modality_and_anti_cherry_picking()
