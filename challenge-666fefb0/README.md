@@ -15,8 +15,7 @@
 | `references/controlled-tag-vocab.json` | 无依赖 | 机器可读受控标签词表、同义词映射与版本优先级表 |
 | `references/config-schema.json` | 无依赖 | 分类整理引擎配置 Schema |
 | `references/output-schema.json` | 无依赖 | `/app/output/result.json` 分类清单、操作日志与回滚计划 Schema |
-| `scripts/classify_and_organize.py` | Python 3.9+ stdlib（自动探测 `pdftotext`） | 自动发现输入；加权分类置信度与平局裁决、SHA-256 去重、版本分组、安全命名与幂等物化 |
-| `scripts/build_classification_output.py` | Python 3.9+ stdlib | 自动组装 `/app/output/result.json` 与报告，动态适配 `case.json` 的全部 `output_contract` 字段 |
+| `scripts/classify_and_organize.py` | Python 3.9+ stdlib（自动探测 `pdftotext`） | 自动发现输入；加权分类置信度与平局裁决、SHA-256 去重、版本分组、安全命名、幂等物化与可选 `--emit-result` 初稿生成 |
 | `scripts/validate_classification_output.py` | Python 3.9+ stdlib | 非死锁诊断校验：仅对关键阻断项返回 `exit 1`，其余作为结构化 `warnings` 报告 |
 | `examples/synthetic_walkthrough.md` | 无依赖 | 100% 合成非泄题端到端使用示例 |
 | `examples/synthetic_result_sample.json` | 无依赖 | 合成示例输出 `result.json` |
@@ -27,14 +26,12 @@
 ## 2. 快速调用步骤（支持自动路径发现）
 
 ```bash
-# 1. 盘点输入批次、置信度评分、SHA-256 去重并幂等物化（< 1s）
+# 1. 盘点输入批次、置信度评分、SHA-256 去重并幂等物化（< 1s；可选 --emit-result 输出初稿）
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/classify_and_organize.py \
   --materialize-dir /app/work/classified_library \
   --out /app/work/classification_analysis.json --md-out /app/work/classification_report.md
 
-# 2. 组装 /app/output/result.json 与报告（动态适配 output_contract）
-PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/build_classification_output.py \
-  --out-dir /app/output
+# 2. 基于 classification_analysis.json 与实际核验写入 /app/output/result.json 及 output_contract 交付物
 
 # 3. 运行非死锁诊断校验（critical_errors 为空即 exit 0）
 PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_classification_output.py \

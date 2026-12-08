@@ -42,15 +42,25 @@ def resolve_default_dir(subpath: str) -> Path:
     return Path.cwd() / subpath
 
 
+def _read_text_resilient(path: Path) -> str:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def collect_corpus_strings(input_dir: Path | None, analysis_data: dict[str, Any] | None) -> str:
     chunks: list[str] = []
     if analysis_data:
         chunks.append(json.dumps(analysis_data, ensure_ascii=False))
     if input_dir and input_dir.exists():
         for p in sorted(input_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml"):
+            if p.is_file() and p.suffix.lower() in (".json", ".jsonl", ".txt", ".md", ".csv", ".tsv", ".xml", ".bib", ".ris"):
                 try:
-                    chunks.append(p.read_text(encoding="utf-8", errors="replace"))
+                    chunks.append(_read_text_resilient(p))
                 except OSError:
                     pass
     return norm_cmp(" ".join(chunks))
@@ -154,6 +164,8 @@ def validate(
             tags = it.get("controlled_tags", [])
             if isinstance(tags, list) and len(tags) > MAX_TAGS_PER_ITEM:
                 warnings.append(f"classified_items[{idx}] exceeds controlled tag cap ({len(tags)} > {MAX_TAGS_PER_ITEM})")
+            if str(case_data.get("classification_mode") or "").lower() == "single_label" and it.get("secondary_categories"):
+                warnings.append(f"classified_items[{idx}] has secondary_categories in single_label mode")
 
     ops = body_dict.get("operations_log", [])
     rb = body_dict.get("rollback_plan", [])

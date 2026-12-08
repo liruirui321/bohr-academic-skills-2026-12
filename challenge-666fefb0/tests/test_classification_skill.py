@@ -17,7 +17,6 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 CLASSIFIER = SKILL_DIR / "scripts" / "classify_and_organize.py"
-BUILDER = SKILL_DIR / "scripts" / "build_classification_output.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_classification_output.py"
 
 
@@ -40,10 +39,12 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
+    assert not (SKILL_DIR / "scripts" / "build_classification_output.py").exists(), "Stub generator build_classification_output.py must be deleted"
     sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    assert "build_classification_output.py" not in sm
     lines = sm.splitlines()
-    assert 65 <= len(lines) <= 95, f"SKILL.md should be 65-95 lines, got {len(lines)}"
-    assert len(sm.encode("utf-8")) <= 6500, f"SKILL.md exceeds 6500 bytes: {len(sm.encode('utf-8'))}"
+    assert 65 <= len(lines) <= 74, f"SKILL.md should be 65-74 lines, got {len(lines)}"
+    assert len(sm.encode("utf-8")) <= 5400, f"SKILL.md exceeds 5400 bytes: {len(sm.encode('utf-8'))}"
     fm = re.match(r"^---\n(.*?)\n---", sm, re.DOTALL)
     assert fm and all(k in fm.group(1) for k in ("name:", "version:", "description:"))
     for s in ("config-schema.json", "output-schema.json", "controlled-tag-vocab.json"):
@@ -59,8 +60,7 @@ def test_auto_discovery_and_missing_case_json() -> None:
         (tmp / "work").mkdir()
         (tmp / "output").mkdir()
         (tmp / "input" / "note.md").write_text("Abstract: catalyst XRD measurement DOI: 10.1000/abc.1", encoding="utf-8")
-        assert run_py(CLASSIFIER, [], cwd=tmp).returncode == 0
-        assert run_py(BUILDER, [], cwd=tmp).returncode == 0
+        assert run_py(CLASSIFIER, ["--emit-result"], cwd=tmp).returncode == 0
         p3 = run_py(VALIDATOR, [], cwd=tmp)
         assert p3.returncode == 0, p3.stdout + p3.stderr
 
@@ -99,7 +99,7 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
         (in_dir / "task.md").write_text("Synthetic auto-classification test.", encoding="utf-8")
 
         ana_path = work_dir / "classification_analysis.json"
-        p = run_py(CLASSIFIER, ["--input-dir", str(in_dir), "--materialize-dir", str(mat_dir), "--out", str(ana_path)])
+        p = run_py(CLASSIFIER, ["--input-dir", str(in_dir), "--materialize-dir", str(mat_dir), "--out", str(ana_path), "--out-dir", str(out_dir), "--emit-result"])
         assert p.returncode == 0, p.stderr
         ana = json.loads(ana_path.read_text(encoding="utf-8"))
         cs = ana["classification_summary"]
@@ -110,8 +110,6 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
         assert len(ana["version_groups"]) == 1
         assert ana["classified_items"][0]["classification_confidence"] > 0
 
-        bp = run_py(BUILDER, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
-        assert bp.returncode == 0, bp.stderr
         assert (out_dir / "custom_cls.md").exists()
         valid_result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
         assert "custom_library_index" in valid_result
@@ -158,8 +156,7 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
 def test_hierarchical_word_boundary_and_clean_status() -> None:
     if str(SKILL_DIR) not in sys.path:
         sys.path.insert(0, str(SKILL_DIR))
-    from scripts.classify_and_organize import classify_and_organize
-    from scripts.build_classification_output import build_classification_result
+    from scripts.classify_and_organize import build_result_payload, classify_and_organize
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -167,7 +164,26 @@ def test_hierarchical_word_boundary_and_clean_status() -> None:
         mat_dir = tmp / "work" / "classified_library"
         out_dir = tmp / "output"
         in_dir.mkdir(parents=True)
-        (in_dir / "system_note.txt").write_text("Systematic catalyst evaluation without microscopy.", encoding="utf-8")
+        (in_dir / "system_catalysis_2024.txt").write_text(
+            "Title: Catalyst System Design\nAbstract: This study excludes polymer electrolytes and focuses on catalysis without microscopy or machine learning.",
+            encoding="utf-8",
+        )
+        (in_dir / "excludes_study.txt").write_text(
+            "Title: Catalyst Photocatalysis Study\nAbstract: This study excludes polymer electrolytes and focuses on catalysis.",
+            encoding="utf-8",
+        )
+        (in_dir / "prose_no_period.md").write_text(
+            "Summary of experimental observations recorded in lab\nAuthors: Chen, Y.\nNo markdown heading exists here.",
+            encoding="utf-8",
+        )
+        (in_dir / "tie_weak.txt").write_text(
+            "Observations on catalyst and tem behavior.",
+            encoding="utf-8",
+        )
+        (in_dir / "cp1252_target.txt").write_text("catalyst experiment", encoding="utf-8")
+        (in_dir / "metadata.csv").write_bytes(
+            'filename,authors,year,title\ncp1252_target.txt,"Müller, K.",2020,Café Catalyst\n'.encode("cp1252")
+        )
         (in_dir / "travel_receipt.txt").write_text("Hotel reimbursement receipt for conference registration.", encoding="utf-8")
         case_data = {
             "case_id": "SYN-HIER-01",
@@ -175,8 +191,9 @@ def test_hierarchical_word_boundary_and_clean_status() -> None:
             "taxonomy": {
                 "chemistry": {
                     "keywords": ["reaction", "molecule"],
-                    "children": {"catalysis": ["catalyst", "catalysis"]},
+                    "children": {"catalysis": ["catalyst", "catalysis", "催化"]},
                 },
+                "energy": ["polymer electrolytes", "battery"],
                 "spectroscopy": ["tem", "sem", "xrd"],
             },
             "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
@@ -184,9 +201,21 @@ def test_hierarchical_word_boundary_and_clean_status() -> None:
         (in_dir / "case.json").write_text(json.dumps(case_data), encoding="utf-8")
         ana = classify_and_organize(in_dir, mat_dir)
         by_src = {it["source_rel_path"]: it for it in ana["classified_items"]}
-        assert by_src["system_note.txt"]["primary_category"] == "chemistry/catalysis"
-        assert by_src["system_note.txt"]["parent_category"] == "chemistry"
-        assert "tem" not in by_src["system_note.txt"]["controlled_tags"]
+        sys_item = by_src["system_catalysis_2024.txt"]
+        assert sys_item["primary_category"] == "chemistry/catalysis"
+        assert sys_item["parent_category"] == "chemistry"
+        assert sys_item["metadata"]["year"] == 2024
+        assert "tem" not in sys_item["controlled_tags"]
+        assert "machine_learning" not in sys_item["controlled_tags"]
+        assert by_src["excludes_study.txt"]["primary_category"] == "chemistry/catalysis"
+        assert not by_src["excludes_study.txt"]["competing_categories"]
+        assert by_src["prose_no_period.md"]["metadata"]["title"] is None
+        assert by_src["cp1252_target.txt"]["metadata"]["title"] == "Café Catalyst"
+        assert by_src["cp1252_target.txt"]["metadata"]["authors"] == "Müller, K."
+        assert by_src["tie_weak.txt"]["boundary_status"] == "ambiguous_tie"
+        assert "spectroscopy" in by_src["tie_weak.txt"]["competing_categories"]
+        assert any(u.get("issue_type") == "ambiguous_tie" for u in ana["uncertainties"])
+        assert ana["status"] == "partial"
         assert by_src["travel_receipt.txt"]["primary_category"] == "uncategorized"
         assert by_src["travel_receipt.txt"]["boundary_status"] == "out_of_scope"
         assert "sem" not in by_src["travel_receipt.txt"]["controlled_tags"]
@@ -198,11 +227,13 @@ def test_hierarchical_word_boundary_and_clean_status() -> None:
         assert by_p["prose_only.txt"]["classification_confidence"] <= 0.72
         assert by_p["prose_only.txt"]["metadata"]["title"] is None
 
-        # Clean solvable batch must produce status="success"
-        (in_dir / "travel_receipt.txt").unlink()
+        # Clean solvable batch (without ties/uncategorized) must produce status="success" and empty uncertainties
+        for rem in ("travel_receipt.txt", "prose_no_period.md", "tie_weak.txt", "prose_only.txt"):
+            (in_dir / rem).unlink()
         ana_clean = classify_and_organize(in_dir, mat_dir)
         assert ana_clean["status"] == "success"
-        res_clean = build_classification_result(case_data, ana_clean, {}, out_dir)
+        assert ana_clean["uncertainties"] == []
+        res_clean = build_result_payload(ana_clean, out_dir)
         assert res_clean["status"] == "success"
 
 

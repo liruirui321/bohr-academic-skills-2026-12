@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -27,8 +28,16 @@ CLASSIFIER_VERSION = "2.1.0"
 
 UNSAFE_PATH_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)\b")
-YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
+YEAR_RE = re.compile(r"(?<![0-9])(19\d{2}|20\d{2})(?![0-9])")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+NEG_PREFIX_RE = re.compile(
+    r"(?:\b(?:without|no|not|neither|nor|absence of|free of|exclude[sd]?|excluding|omitting|apart from|rule[sd]? out)\b|不含|没有|未采用|并非|排除|无)",
+    re.I,
+)
+POS_TRANSITION_RE = re.compile(
+    r"\b(?:but|however|while|whereas|and\s+(?:focuses|focus|studies|study|investigates|investigate|examines|examine|explores|explore|targets|target|uses|use|applies|apply)|instead\s+on)\b",
+    re.I,
+)
 
 DEFAULT_SYNONYMS = {
     "x-ray diffraction": "xrd",
@@ -79,6 +88,16 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def read_text_resilient(path: Path) -> str:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def kw_in_text(kw: str, text_lower: str) -> bool:
     """Word-boundary match for ASCII keywords; substring match for CJK phrases."""
     k = kw.strip().lower()
@@ -88,6 +107,24 @@ def kw_in_text(kw: str, text_lower: str) -> bool:
         return k in text_lower
     pattern = rf"(?<![a-z0-9]){re.escape(k)}(?![a-z0-9])"
     return re.search(pattern, text_lower) is not None
+
+
+def kw_in_positive_context(kw: str, text_lower: str) -> bool:
+    """Match keyword only when at least one occurrence is outside a local negation clause."""
+    k = kw.strip().lower()
+    if not k or not text_lower:
+        return False
+    if CJK_RE.search(k):
+        pattern = re.escape(k)
+    else:
+        pattern = rf"(?<![a-z0-9]){re.escape(k)}(?![a-z0-9])"
+    for m in re.finditer(pattern, text_lower):
+        prefix = text_lower[max(0, m.start() - 64):m.start()]
+        local_clause = re.split(r"[,.;:!?()\[\]，。；：！？（）\n]", prefix)[-1]
+        local_clause = POS_TRANSITION_RE.split(local_clause)[-1]
+        if not NEG_PREFIX_RE.search(local_clause):
+            return True
+    return False
 
 
 def extract_pdf_text(pdf_path: Path, max_chars: int = 3500) -> tuple[str, str]:
@@ -289,11 +326,11 @@ def load_companion_meta(input_dir: Path, case_data: dict[str, Any]) -> dict[str,
             continue
         if p.suffix.lower() in (".csv", ".tsv") and any(k in p.name.lower() for k in ("meta", "manifest", "catalog")):
             delim = "\t" if p.suffix.lower() == ".tsv" else ","
-            with p.open("r", encoding="utf-8", errors="replace", newline="") as fh:
-                for row in csv.DictReader(fh, delimiter=delim):
-                    key = str(row.get("rel_path") or row.get("filename") or row.get("file") or "")
-                    if key:
-                        meta_map[key] = dict(row)
+            txt = read_text_resilient(p)
+            for row in csv.DictReader(io.StringIO(txt), delimiter=delim):
+                key = str(row.get("rel_path") or row.get("filename") or row.get("file") or "")
+                if key:
+                    meta_map[key] = dict(row)
     return meta_map
 
 
@@ -327,7 +364,8 @@ def score_taxonomy_confidence(
                 ("path", path_l, 1.5, False),
                 ("body", body_l, 1.0, False),
             ):
-                if kw_in_text(kw, field_txt):
+                checker = kw_in_positive_context if field_name in ("title", "body") else kw_in_text
+                if checker(kw, field_txt):
                     w_score += weight
                     if is_strong:
                         strong_hits += 1
@@ -339,7 +377,7 @@ def score_taxonomy_confidence(
         # Hierarchical parent alignment bonus (only when child already has >= 1 direct hit)
         if w_score > 0 and entry["parent_keywords"]:
             for pkw in entry["parent_keywords"]:
-                if kw_in_text(pkw, title_l) or kw_in_text(pkw, meta_l) or kw_in_text(pkw, body_l):
+                if kw_in_positive_context(pkw, title_l) or kw_in_text(pkw, meta_l) or kw_in_positive_context(pkw, body_l):
                     w_score += 0.5
                     kw_evidence.append({"keyword": pkw, "field": "parent_alignment", "weight": 0.5})
 
@@ -359,6 +397,7 @@ def score_taxonomy_confidence(
             "primary_category": "uncategorized",
             "parent_category": "",
             "secondary_categories": [],
+            "competing_categories": [],
             "confidence": 0.0,
             "ambiguity_margin": 0.0,
             "boundary_status": "out_of_scope",
@@ -387,28 +426,48 @@ def score_taxonomy_confidence(
     else:
         tie_reason = "highest_weighted_taxonomy_score"
 
+    near_tied = [
+        x["category"]
+        for x in scored[1:]
+        if top["weighted_score"] > 0 and (
+            x["weighted_score"] >= 0.75 * top["weighted_score"]
+            or (top["weighted_score"] - x["weighted_score"]) <= 0.5
+        )
+    ]
+    runner_ups = [
+        x["category"]
+        for x in scored[1:]
+        if x["weighted_score"] >= max(1.5, 0.25 * top["weighted_score"])
+        or x["category"] in near_tied
+    ]
     if classification_mode == "single_label":
         sec_cats: list[str] = []
+        competing_cats = near_tied
     else:
-        sec_cats = [
-            x["category"]
-            for x in scored[1:]
-            if x["weighted_score"] >= max(1.5, 0.25 * top["weighted_score"])
-        ]
+        sec_cats = runner_ups
+        competing_cats = list(runner_ups)
 
+    exact_tie = len(scored) > 1 and top["weighted_score"] == second_score
     low_margin = len(scored) > 1 and margin < 0.15
-    if top["strong_hits"] == 0 and top["weighted_score"] <= 1.0:
+    multi_label_resolved = (
+        classification_mode == "multi_label"
+        and not exact_tie
+        and top["strong_hits"] >= 1
+        and len(sec_cats) >= 1
+    )
+    if top["strong_hits"] == 0 and top["weighted_score"] <= 1.0 and not exact_tie:
         b_status = "low_evidence_boundary"
-    elif low_margin or conf < 0.45:
+    elif (low_margin and not multi_label_resolved) or conf < 0.45:
         b_status = "ambiguous_tie"
     else:
         b_status = "clear_match"
 
-    needs_confirm = bool(conf < 0.45 or low_margin or b_status == "low_evidence_boundary")
+    needs_confirm = bool(conf < 0.45 or (low_margin and not multi_label_resolved) or b_status in ("ambiguous_tie", "low_evidence_boundary"))
     return {
         "primary_category": top["category"],
         "parent_category": top["parent_category"],
         "secondary_categories": sec_cats,
+        "competing_categories": competing_cats,
         "confidence": conf,
         "ambiguity_margin": margin,
         "boundary_status": b_status,
@@ -440,7 +499,7 @@ def classify_and_organize(input_dir: Path, materialize_dir: Path | None = None, 
     case_data: dict[str, Any] = {}
     if case_path.exists():
         try:
-            loaded = json.loads(case_path.read_text(encoding="utf-8", errors="replace"))
+            loaded = json.loads(read_text_resilient(case_path))
             if isinstance(loaded, dict):
                 case_data = loaded
         except json.JSONDecodeError:
@@ -500,7 +559,7 @@ def classify_and_organize(input_dir: Path, materialize_dir: Path | None = None, 
             text_snippet = extract_docx_text(p)
         elif p.suffix.lower() in (".txt", ".md", ".json", ".csv", ".tsv", ".bib", ".ris"):
             try:
-                raw_txt = p.read_text(encoding="utf-8", errors="replace")
+                raw_txt = read_text_resilient(p)
                 if p.suffix.lower() == ".json":
                     json.loads(raw_txt)
                 text_snippet = raw_txt[:3500]
@@ -522,13 +581,17 @@ def classify_and_organize(input_dir: Path, materialize_dir: Path | None = None, 
             if m_doi:
                 meta["doi"] = m_doi.group(1).lower()
         if not meta["title"] and text_snippet and p.suffix.lower() in (".txt", ".md", ".pdf", ".docx"):
-            first_ln = next((ln.strip() for ln in text_snippet.splitlines() if ln.strip()), "")
+            lines_ne = [ln.strip() for ln in text_snippet.splitlines() if ln.strip()]
+            first_ln = lines_ne[0] if lines_ne else ""
+            second_ln = lines_ne[1] if len(lines_ne) > 1 else ""
+            has_setext_underline = bool(second_ln and re.match(r"^(?:={3,}|-{3,})\s*$", second_ln))
             is_explicit_heading = bool(
-                re.match(r"^(?:#{1,3}\s+|title[:：]\s*|标题[:：]\s*)", first_ln, re.I)
+                re.match(r"^(?:#{1,3}\s+|(?:title|标题|题名)\s*[:：]\s*)", first_ln, re.I)
+                or has_setext_underline
                 or p.suffix.lower() in (".pdf", ".docx")
             )
             if first_ln and is_explicit_heading:
-                cleaned_title = re.sub(r"^(?:#{1,3}\s+|title[:：]\s*|标题[:：]\s*)", "", first_ln, flags=re.I).strip()
+                cleaned_title = re.sub(r"^(?:#{1,3}\s+|(?:title|标题|题名)\s*[:：]\s*)", "", first_ln, flags=re.I).strip()
                 meta["title"] = cleaned_title[:140]
         if not meta["authors"] and text_snippet:
             m_au = re.search(r"^(?:authors?|作者)[:：]\s*(.+)$", text_snippet[:600], re.M | re.I)
@@ -556,7 +619,7 @@ def classify_and_organize(input_dir: Path, materialize_dir: Path | None = None, 
         hay = f"{rel} {meta.get('title') or ''} {text_snippet}".lower()
         raw_tags: list[str] = []
         for phrase, canon in synonym_map.items():
-            if kw_in_text(phrase, hay) or kw_in_text(canon, hay):
+            if kw_in_positive_context(phrase, hay) or kw_in_positive_context(canon, hay):
                 raw_tags.append(canon)
         if primary_cat != "uncategorized":
             raw_tags.append(sanitize_token(primary_cat.split("/")[-1].lower(), 32))
@@ -583,6 +646,7 @@ def classify_and_organize(input_dir: Path, materialize_dir: Path | None = None, 
             "primary_category": primary_cat,
             "parent_category": tax_score["parent_category"],
             "secondary_categories": secondary_cats,
+            "competing_categories": tax_score["competing_categories"],
             "classification_confidence": tax_score["confidence"],
             "ambiguity_margin": tax_score["ambiguity_margin"],
             "boundary_status": tax_score["boundary_status"],
@@ -656,6 +720,7 @@ def classify_and_organize(input_dir: Path, materialize_dir: Path | None = None, 
             "primary_category": item["primary_category"],
             "parent_category": item["parent_category"],
             "secondary_categories": item["secondary_categories"],
+            "competing_categories": item["competing_categories"],
             "classification_confidence": item["classification_confidence"],
             "ambiguity_margin": item["ambiguity_margin"],
             "boundary_status": item["boundary_status"],
@@ -745,26 +810,54 @@ def classify_and_organize(input_dir: Path, materialize_dir: Path | None = None, 
                 "archived_versions": [x["source_rel_path"] for x in ordered[:-1]],
             })
 
+    for it in classified_items:
+        if it["primary_category"] == "uncategorized":
+            uncertainties.append({
+                "issue_type": "out_of_scope",
+                "severity": "review",
+                "description": f"{it['source_rel_path']} matched no taxonomy keywords; quarantined under 'uncategorized'.",
+                "manual_review_target": f"file:{it['source_rel_path']}",
+            })
+        elif it["boundary_status"] == "ambiguous_tie" and it["needs_human_confirmation"]:
+            uncertainties.append({
+                "issue_type": "ambiguous_tie",
+                "severity": "review",
+                "description": f"{it['source_rel_path']} has ambiguous classification tie ({it['primary_category']} vs {it['competing_categories']}, margin={it['ambiguity_margin']}).",
+                "manual_review_target": f"file:{it['source_rel_path']}",
+            })
+
     has_uncat = any(it["primary_category"] == "uncategorized" for it in classified_items)
+    has_ties = any(it["boundary_status"] == "ambiguous_tie" and it["needs_human_confirmation"] for it in classified_items)
     if len(all_files) == 0:
         status = "cannot_determine"
-    elif unhandled or has_uncat:
+    elif unhandled or has_uncat or has_ties:
         status = "partial"
     else:
         status = "success"
+
+    cs = {
+        "total_input_files": len(all_files),
+        "classified_active_count": len(active_items),
+        "duplicate_archived_count": len(dup_items),
+        "unhandled_or_anomalous_count": len(unhandled),
+    }
+    status_reason = (
+        "No input files found in finite snapshot."
+        if len(all_files) == 0
+        else (
+            f"Classified {cs['classified_active_count']} active files, archived {cs['duplicate_archived_count']} duplicates, "
+            f"and flagged {cs['unhandled_or_anomalous_count']} unhandled files."
+        )
+    )
 
     return {
         "classifier_version": CLASSIFIER_VERSION,
         "input_dir": str(input_dir),
         "case_id": case_id,
         "status": status,
+        "status_reason": status_reason,
         "output_contract": case_data.get("output_contract", {}),
-        "classification_summary": {
-            "total_input_files": len(all_files),
-            "classified_active_count": len(active_items),
-            "duplicate_archived_count": len(dup_items),
-            "unhandled_or_anomalous_count": len(unhandled),
-        },
+        "classification_summary": cs,
         "classified_items": classified_items,
         "controlled_tag_index": controlled_tag_index,
         "version_groups": version_groups,
@@ -773,6 +866,53 @@ def classify_and_organize(input_dir: Path, materialize_dir: Path | None = None, 
         "rollback_plan": rollback_plan,
         "uncertainties": uncertainties,
     }
+
+
+def build_result_payload(analysis_data: dict[str, Any], out_dir: Path | None = None) -> dict[str, Any]:
+    cs = analysis_data.get("classification_summary") or {}
+    items = list(analysis_data.get("classified_items") or [])
+    evidence = [
+        {
+            "element_id": f"EV-{idx}",
+            "source_document_id": it.get("source_rel_path", "input"),
+            "locator": "file_metadata_and_text",
+            "verbatim_excerpt": it.get("source_rel_path", ""),
+        }
+        for idx, it in enumerate(items[:5], 1)
+    ]
+    payload: dict[str, Any] = {
+        "case_id": str(analysis_data.get("case_id") or ""),
+        "status": str(analysis_data.get("status") or "success"),
+        "status_reason": str(analysis_data.get("status_reason") or "Auto-classification complete."),
+        "result": {
+            "classification_summary": cs,
+            "classified_items": items,
+            "controlled_tag_index": analysis_data.get("controlled_tag_index") or {},
+            "version_groups": analysis_data.get("version_groups") or [],
+            "unhandled_or_anomalous_files": analysis_data.get("unhandled_or_anomalous_files") or [],
+            "operations_log": analysis_data.get("operations_log") or [],
+            "rollback_plan": analysis_data.get("rollback_plan") or [],
+        },
+        "evidence": evidence,
+        "uncertainties": list(analysis_data.get("uncertainties") or []),
+    }
+    contract = analysis_data.get("output_contract") or {}
+    if out_dir is not None and isinstance(contract, dict):
+        report_md = render_markdown(analysis_data)
+        for key, spec in contract.items():
+            if isinstance(spec, dict) and spec.get("type") == "path" and spec.get("value"):
+                vp = str(spec["value"])
+                if vp != "result.json":
+                    tp = out_dir / vp
+                    tp.parent.mkdir(parents=True, exist_ok=True)
+                    if vp.endswith(".json"):
+                        tp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                    else:
+                        tp.write_text(report_md, encoding="utf-8")
+                    payload.setdefault(key, vp)
+            elif key not in payload:
+                payload[key] = payload["result"].get(key, payload["status_reason"])
+    return payload
 
 
 def render_markdown(data: dict[str, Any]) -> str:
@@ -800,6 +940,8 @@ def main() -> int:
     parser.add_argument("--materialize-dir", default="")
     parser.add_argument("--out", default="")
     parser.add_argument("--md-out", default="")
+    parser.add_argument("--out-dir", default="")
+    parser.add_argument("--emit-result", action="store_true", help="Optionally emit draft result.json to --out-dir.")
     args = parser.parse_args()
 
     in_dir = resolve_input_dir(args.input_dir or None)
@@ -813,6 +955,11 @@ def main() -> int:
         md_p = Path(args.md_out)
         md_p.parent.mkdir(parents=True, exist_ok=True)
         md_p.write_text(render_markdown(res), encoding="utf-8")
+    if args.emit_result:
+        out_dir = Path(args.out_dir) if args.out_dir else resolve_default_out("output")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        payload = build_result_payload(res, out_dir)
+        (out_dir / "result.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Wrote classification analysis (active={res['classification_summary']['classified_active_count']}) -> {out_p}")
     return 0
 

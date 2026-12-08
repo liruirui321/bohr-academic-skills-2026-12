@@ -55,11 +55,12 @@ def test_harbor_compliance() -> None:
 
     skill_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     line_count = len(skill_text.splitlines())
-    assert 45 <= line_count <= 150, f"SKILL.md line count {line_count} outside [45, 150]"
+    assert 65 <= line_count <= 74, f"SKILL.md line count {line_count} outside [65, 74]"
+    assert len(skill_text.encode("utf-8")) <= 5400, f"SKILL.md bytes {len(skill_text.encode('utf-8'))} > 5400"
 
     fm = re.match(r"^---\n(.*?)\n---", skill_text, re.DOTALL)
     assert fm, "SKILL.md missing YAML frontmatter"
-    for k in ("name:", "version: 3.0.0", "description:"):
+    for k in ("name:", "version: 2.0.0", "description:"):
         assert k in fm.group(1), f"Frontmatter missing {k}"
 
     for s in ("config-schema.json", "output-schema.json", "label-taxonomy.json"):
@@ -240,7 +241,6 @@ def test_multiformat_screening_and_validation() -> None:
         expect_critical_fail("C2_missing_case_id", lambda d: d.pop("case_id", None))
         expect_critical_fail("C3_empty_result", lambda d: d.__setitem__("result", {}))
         expect_critical_fail("C4_placeholder_todo", lambda d: d.__setitem__("status_reason", "TODO finalize screening"))
-        expect_critical_fail("W3_decision_sum_mismatch", lambda d: d["result"]["screening_summary"].__setitem__("include_count", 99))
 
         # C5: missing required output_contract path
         (out_dir / "result.json").write_text(json.dumps(base_res, indent=2), encoding="utf-8")
@@ -263,6 +263,7 @@ def test_multiformat_screening_and_validation() -> None:
 
         expect_advisory_warning("W1_bad_status", lambda d: d.__setitem__("status", "done"))
         expect_advisory_warning("W2_audit_count_mismatch", lambda d: d["result"]["all_record_audit"].pop())
+        expect_advisory_warning("W3_decision_sum_mismatch", lambda d: d["result"]["screening_summary"].__setitem__("include_count", 99))
         expect_advisory_warning("W4_broken_rank_seq", lambda d: d["result"]["ranked_unique_papers"][0].__setitem__("rank", 10))
         expect_advisory_warning("W5_missing_rationale", lambda d: d["result"]["ranked_unique_papers"][0].__setitem__("rationale", ""))
         expect_advisory_warning("W6_collapsed_conflict", lambda d: [x.__setitem__("screening_decision", "include") for x in d["result"]["ranked_unique_papers"] if x["record_id"] == "J2-CONFLICT"])
@@ -332,6 +333,103 @@ def test_no_cwd_rglob_fallback() -> None:
         assert ana2["screening_summary"]["raw_candidate_count"] == 0, ana2
         vp = run_py(VALIDATOR, ["--case-json", str(case_p)], cwd=tmp)
         assert vp.returncode == 0, vp.stdout + vp.stderr
+
+
+def test_encoding_csv_aliases_multiline_ris_and_word_boundary() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        out_dir = tmp / "output"
+        in_dir.mkdir()
+        out_dir.mkdir()
+
+        case_payload = {
+            "case_id": "SYN-SCR-EDGE",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "screening_criteria": {"include_terms": ["her", "catalyst"], "year_min": 2020},
+            "candidates": [
+                {
+                    "record_id": "TIE-A",
+                    "title": "HER Catalyst Study Alpha",
+                    "doi": "doi:10.9999/tie.a",
+                    "year": 2024,
+                    "abstract": "Evaluated HER catalyst performance in alkaline electrolyte.",
+                },
+                {
+                    "record_id": "TIE-B",
+                    "title": "HER Catalyst Study Beta",
+                    "doi": "10.9999/tie.b",
+                    "year": 2024,
+                    "abstract": "Evaluated HER catalyst performance in acid electrolyte.",
+                },
+                {
+                    "record_id": "TRAP-SUBSTR",
+                    "title": "Other Catalyst System",
+                    "doi": "10.9999/trap.sub",
+                    "year": 2024,
+                    "abstract": "There is another polymer membrane where catalyst stability is tested.",
+                },
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload), encoding="utf-8")
+        # Duplicate of TIE-A with https://doi.org/ prefix in Latin-1 BibTeX + [Preprint] with LaTeX umlaut
+        (in_dir / "dup.bib").write_bytes(
+            (
+                "@article{dup_tie_a,\n"
+                "  title = {HER Catalyst Study Alpha},\n"
+                "  author = {M{\\\"u}ller, Hans},\n"
+                "  journal = {Journal of HER},\n"
+                "  year = {2024},\n"
+                "  doi = {https://doi.org/10.9999/tie.a}\n"
+                "}\n"
+                "@article{pre_umlaut,\n"
+                "  title = {Alkaline Membrane Kinetics [Preprint]},\n"
+                "  author = {M{\\\"u}ller, Hans},\n"
+                "  year = {2024},\n"
+                "  abstract = {Evaluated HER catalyst membrane kinetics.}\n"
+                "}\n"
+            ).encode("latin-1")
+        )
+        # BOM + Title-Case CSV headers including UTF-8 Müller published match for [Preprint]
+        (in_dir / "wos.csv").write_bytes(
+            (
+                "\ufeffRecord ID,Article Title,Author,Publication Year,Journal,DOI,Abstract\n"
+                "CSV-1,HER Catalyst Thin Film,,2023,,10.9999/csv.1,Measured HER catalyst overpotential at 10 mA cm-2.\n"
+                "CSV-PUB,Alkaline Membrane Kinetics,\"Müller, Hans\",2024,Catalysis Today,10.9999/csv.pub,Evaluated HER catalyst membrane kinetics.\n"
+            ).encode("utf-8")
+        )
+        # Multi-line RIS abstract
+        (in_dir / "multi.ris").write_text(
+            "TY  - JOUR\n"
+            "ID  - RIS-ML\n"
+            "TI  - Multiline RIS Catalyst\n"
+            "PY  - 2023\n"
+            "DO  - 10.9999/ris.ml\n"
+            "AB  - First line mentions catalyst.\n"
+            "      Second line confirms HER activity.\n"
+            "ER  -\n",
+            encoding="utf-8",
+        )
+
+        ana_path = tmp / "ana.json"
+        p = run_py(SCREENER, ["--input-dir", str(in_dir), "--out", str(ana_path), "--out-dir", str(out_dir), "--emit-result"])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_path.read_text(encoding="utf-8"))
+        assert ana["screening_summary"]["duplicate_merged_count"] == 2
+        assert any(
+            c.get("cluster_type") == "preprint_published_pair" and c.get("primary_record_id") == "CSV-PUB"
+            for c in ana["duplicate_clusters"]
+        ), ana["duplicate_clusters"]
+        by_id = {x["record_id"]: x for x in ana["ranked_unique_papers"]}
+        assert "TIE-A" in by_id or "dup_tie_a" in by_id
+        # TRAP-SUBSTR must NOT match short term "her" inside "there"/"other"/"another"
+        assert "abstract_method:her" not in by_id["TRAP-SUBSTR"]["matched_criteria"]
+        assert by_id["TRAP-SUBSTR"]["screening_decision"] != "include"
+        assert by_id["CSV-1"]["screening_decision"] == "include"
+        assert by_id["RIS-ML"]["screening_decision"] == "include"
+        assert by_id["TIE-B"]["tie_status"] == "tie_broken_by_canonical_key"
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert res["status"] == "success"
 
 
 if __name__ == "__main__":

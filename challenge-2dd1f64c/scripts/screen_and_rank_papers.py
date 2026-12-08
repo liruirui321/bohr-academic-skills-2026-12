@@ -9,25 +9,26 @@ priority ranking engine for challenge-2dd1f64c (V2).
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import csv
+import io
 import json
 import re
 import shutil
 import subprocess
-import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
 
-DOI_PREFIX_RE = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.I)
+DOI_PREFIX_RE = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", re.I)
 DOI_EXTRACT_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)\b")
 ARXIV_VER_RE = re.compile(r"^(?:arxiv:)?(.+?)(v\d+)$", re.I)
 ARXIV_PREFIX_RE = re.compile(r"^arxiv:", re.I)
-ARXIV_EXTRACT_RE = re.compile(r"\barxiv[:\s/]*([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+/\d{7}(?:v\d+)?)\b", re.I)
+ARXIV_EXTRACT_RE = re.compile(r"\barxiv[:\s/]*(?:abs/)?([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+/\d{7}(?:v\d+)?)\b", re.I)
 NON_ALNUM_RE = re.compile(r"[^a-z0-9\u4e00-\u9fff\s]+")
 WS_RE = re.compile(r"\s+")
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 PREPRINT_DOI_PREFIXES = (
     "10.1101/",
@@ -81,6 +82,27 @@ STOPWORDS_CN = {
 }
 
 
+def read_text_resilient(path: Path) -> str:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def term_in_text(term: str, text_low: str) -> bool:
+    t = term.strip().lower()
+    if not t or not text_low:
+        return False
+    if CJK_RE.search(t):
+        return t in text_low
+    if len(t) <= 4:
+        return re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", text_low) is not None
+    return re.search(rf"(?<![a-z0-9]){re.escape(t)}", text_low) is not None
+
+
 def norm_doi(val: Any) -> str:
     if not val:
         return ""
@@ -102,10 +124,20 @@ def parse_arxiv(val: Any) -> str:
     return (m.group(1) if m else s).lower()
 
 
+STAGE_MARKER_RE = re.compile(r"[\[(（]\s*(?:preprint|published|revised|draft|预印本|正式版|修订版|草稿)\s*[\])）]", re.I)
+
+
+def strip_accents(text: str) -> str:
+    s = text.replace("ß", "ss").replace("ẞ", "SS").replace("æ", "ae").replace("Æ", "AE").replace("ø", "o").replace("Ø", "O")
+    return "".join(ch for ch in unicodedata.normalize("NFKD", s) if unicodedata.category(ch) != "Mn")
+
+
 def norm_title(val: Any) -> str:
     if not val:
         return ""
-    s = NON_ALNUM_RE.sub(" ", str(val).lower())
+    s = STAGE_MARKER_RE.sub(" ", str(val))
+    s = strip_accents(s).lower()
+    s = NON_ALNUM_RE.sub(" ", s)
     return WS_RE.sub(" ", s).strip()
 
 
@@ -256,6 +288,7 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 j = comma if comma != -1 else len(body)
                 fval = body[vpos:j].strip().rstrip("})")
                 pos = j + 1
+            fval = re.sub(r"\\['\"`^~]\s*\{?([A-Za-z])\}?", r"\1", fval)
             fval = WS_RE.sub(" ", fval.replace("{", "").replace("}", "")).strip()
             if fkey == "author":
                 rec["authors"] = fval
@@ -263,8 +296,12 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 rec["venue"] = fval
             elif fkey == "eprint":
                 rec["arxiv_id"] = fval
-            elif fkey in ("note", "keywords"):
+            elif fkey in ("note", "keywords", "url"):
                 rec[fkey] = fval
+                if not rec.get("arxiv_id"):
+                    xm = ARXIV_EXTRACT_RE.search(fval)
+                    if xm:
+                        rec["arxiv_id"] = xm.group(1)
             else:
                 rec[fkey] = fval
         records.append(rec)
@@ -276,11 +313,19 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
     cur: dict[str, Any] = {}
     authors: list[str] = []
     kw: list[str] = []
+    last_tag = ""
     for raw_ln in text.splitlines():
         m = re.match(r"^([A-Z0-9]{2})\s{1,2}-\s?(.*)$", raw_ln)
         if not m:
+            cont = raw_ln.strip()
+            if cont and cur:
+                if last_tag in ("TI", "T1"):
+                    cur["title"] = (cur.get("title", "") + " " + cont).strip()
+                elif last_tag in ("AB", "N2"):
+                    cur["abstract"] = (cur.get("abstract", "") + " " + cont).strip()
             continue
         tag, val = m.group(1), m.group(2).strip()
+        last_tag = tag
         if tag == "TY":
             if cur:
                 if authors:
@@ -290,6 +335,7 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                 records.append(cur)
             cur = {"study_type": val}
             authors, kw = [], []
+            last_tag = ""
         elif tag == "ER":
             if cur:
                 if authors:
@@ -298,13 +344,14 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                     cur["keywords"] = "; ".join(kw)
                 records.append(cur)
                 cur, authors, kw = {}, [], []
+                last_tag = ""
         elif tag in ("TI", "T1"):
             cur["title"] = (cur.get("title", "") + " " + val).strip()
         elif tag in ("AB", "N2"):
             cur["abstract"] = (cur.get("abstract", "") + " " + val).strip()
         elif tag in ("AU", "A1"):
             authors.append(val)
-        elif tag in ("PY", "Y1"):
+        elif tag in ("PY", "Y1", "DA"):
             if "year" not in cur:
                 cur["year"] = val
         elif tag == "DO":
@@ -313,6 +360,12 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
             cur["record_id"] = val
         elif tag in ("JO", "JF", "T2"):
             cur.setdefault("venue", val)
+        elif tag == "M3":
+            cur["study_type"] = val
+        elif tag == "UR":
+            xm = ARXIV_EXTRACT_RE.search(val)
+            if xm and not cur.get("arxiv_id"):
+                cur["arxiv_id"] = xm.group(1)
         elif tag == "KW":
             kw.append(val)
         elif tag == "AN":
@@ -456,8 +509,13 @@ def parse_text_or_md_records(path: Path, text: str) -> list[dict[str, Any]]:
 
 
 def detect_publication_stage(raw: dict[str, Any], doi: str, arxiv_id: str, pmid: str, pmcid: str) -> str:
+    explicit = str(raw.get("publication_stage") or "").lower().strip()
+    if explicit in ("preprint", "published_journal"):
+        return explicit
     venue = str(raw.get("venue") or raw.get("journal") or raw.get("container-title") or raw.get("source") or "").lower()
-    if any(doi.startswith(pref) for pref in PREPRINT_DOI_PREFIXES) or PREPRINT_VENUE_RE.search(venue):
+    title_low = str(raw.get("title") or "").lower()
+    stype = str(raw.get("study_type") or "").lower()
+    if any(doi.startswith(pref) for pref in PREPRINT_DOI_PREFIXES) or PREPRINT_VENUE_RE.search(venue) or "preprint" in stype or re.search(r"[\[(（]\s*(?:preprint|预印本)\s*[\])）]", title_low):
         return "preprint"
     if arxiv_id and not (pmid or pmcid or (doi and not any(doi.startswith(pref) for pref in PREPRINT_DOI_PREFIXES))):
         return "preprint"
@@ -502,7 +560,11 @@ def normalize_record(raw: dict[str, Any], idx: int, source_loc: str) -> dict[str
     opinions: list[str] = []
     for k in ("opinions", "reviewer_opinions", "annotations", "labels"):
         val = raw.get(k)
-        if isinstance(val, list):
+        if isinstance(val, str) and val.strip():
+            for op in re.split(r"[,;/|]+", val):
+                if op.strip():
+                    opinions.append(op.strip().lower())
+        elif isinstance(val, list):
             for x in val:
                 if isinstance(x, dict):
                     op = str(x.get("decision") or x.get("label") or x.get("opinion") or "").lower().strip()
@@ -654,21 +716,12 @@ def extract_criteria(case_data: dict[str, Any], task_md_text: str) -> dict[str, 
         if re.search(r"exclude.*(?:narrative review|editorial|commentary)", task_md_text, re.I):
             exc_types = ["narrative review"]
 
-    conflict_details: list[str] = []
-    if year_min is not None and year_max is not None and year_min > year_max:
-        conflict_details.append(f"year_min ({year_min}) > year_max ({year_max})")
-    overlap = sorted(set(inc_terms) & set(exc_types))
-    if overlap:
-        conflict_details.append(f"include/exclude overlap: {overlap}")
-
     return {
         "include_terms": inc_terms,
         "title_terms": title_terms,
         "exclude_study_types": exc_types,
         "year_min": year_min,
         "year_max": year_max,
-        "criteria_conflict": bool(conflict_details),
-        "criteria_conflict_details": conflict_details,
     }
 
 
@@ -680,7 +733,7 @@ def select_best_abstract_quote(abstract: str, terms: list[str], max_len: int = 2
         return abstract[:max_len].strip()
     scored = sorted(
         sents,
-        key=lambda s: (-sum(1 for t in terms if t in s.lower()), -len(s)),
+        key=lambda s: (-sum(1 for t in terms if term_in_text(t, s.lower())), -len(s)),
     )
     best = scored[0]
     return best[:max_len].strip()
@@ -724,19 +777,43 @@ def discover_out_dir(explicit: str) -> Path:
     return Path("/app/output") if Path("/app").exists() else Path("./output")
 
 
-def load_records_from_file(
-    p: Path,
-    rel: str,
-    start_idx: int,
-    pdf_deadline: float | None = None,
-    timed_out_pdfs: list[str] | None = None,
-) -> list[dict[str, Any]]:
+CSV_COL_ALIASES = {
+    "record_id": "record_id", "record id": "record_id", "id": "record_id", "ref_id": "record_id",
+    "accession number": "record_id", "eid": "record_id", "ut": "record_id",
+    "title": "title", "article title": "title", "document title": "title", "paper title": "title", "ti": "title",
+    "abstract": "abstract", "abstract note": "abstract", "summary": "abstract", "ab": "abstract",
+    "authors": "authors", "author": "authors", "author(s)": "authors", "au": "authors",
+    "year": "year", "publication year": "year", "pub_year": "year", "published_year": "year", "py": "year",
+    "doi": "doi", "di": "doi",
+    "pmid": "pmid", "pubmed id": "pmid",
+    "pmcid": "pmcid", "pmc id": "pmcid",
+    "arxiv_id": "arxiv_id", "arxiv": "arxiv_id", "eprint": "arxiv_id",
+    "venue": "venue", "journal": "venue", "source title": "venue", "publication title": "venue",
+    "study_type": "study_type", "study type": "study_type", "document type": "study_type", "publication type": "study_type", "type": "study_type",
+    "publication_stage": "publication_stage", "publication stage": "publication_stage",
+    "opinions": "opinions", "labels": "opinions",
+}
+
+
+def _norm_csv_row(row: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in row.items():
+        if k is None:
+            continue
+        ck = k.lstrip("\ufeff").strip().lower()
+        mapped = CSV_COL_ALIASES.get(ck, ck)
+        if mapped not in out or not out[mapped]:
+            out[mapped] = v
+    return out
+
+
+def load_records_from_file(p: Path, rel: str, start_idx: int) -> list[dict[str, Any]]:
     suf = p.suffix.lower()
     raw_items: list[tuple[dict[str, Any], str]] = []
 
     if suf == ".json":
         try:
-            pay = json.loads(p.read_text(encoding="utf-8"))
+            pay = json.loads(read_text_resilient(p))
             items: list[dict[str, Any]] = []
             if isinstance(pay, list):
                 items = [x for x in pay if isinstance(x, dict)]
@@ -756,7 +833,7 @@ def load_records_from_file(
             pass
     elif suf in (".jsonl", ".ndjson"):
         try:
-            for lno, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for lno, line in enumerate(read_text_resilient(p).splitlines(), 1):
                 line = line.strip()
                 if not line:
                     continue
@@ -771,43 +848,38 @@ def load_records_from_file(
     elif suf in (".csv", ".tsv"):
         delim = "\t" if suf == ".tsv" else ","
         try:
-            with p.open("r", encoding="utf-8", errors="replace", newline="") as fh:
-                for idx, row in enumerate(csv.DictReader(fh, delimiter=delim), 2):
-                    raw_items.append((dict(row), f"{rel}:row{idx}"))
+            txt = read_text_resilient(p)
+            for idx, row in enumerate(csv.DictReader(io.StringIO(txt), delimiter=delim), 2):
+                raw_items.append((_norm_csv_row(dict(row)), f"{rel}:row{idx}"))
         except OSError:
             pass
     elif suf == ".bib":
         try:
-            for idx, item in enumerate(parse_bibtex(p.read_text(encoding="utf-8", errors="replace")), 1):
+            for idx, item in enumerate(parse_bibtex(read_text_resilient(p)), 1):
                 raw_items.append((item, f"{rel}:bib[{idx}]"))
         except OSError:
             pass
     elif suf == ".ris":
         try:
-            for idx, item in enumerate(parse_ris(p.read_text(encoding="utf-8", errors="replace")), 1):
+            for idx, item in enumerate(parse_ris(read_text_resilient(p)), 1):
                 raw_items.append((item, f"{rel}:ris[{idx}]"))
         except OSError:
             pass
     elif suf == ".xml":
         try:
-            for idx, item in enumerate(parse_xml_records(p.read_text(encoding="utf-8", errors="replace")), 1):
+            for idx, item in enumerate(parse_xml_records(read_text_resilient(p)), 1):
                 raw_items.append((item, f"{rel}:xml[{idx}]"))
         except OSError:
             pass
     elif suf in (".txt", ".md"):
         try:
-            txt = p.read_text(encoding="utf-8", errors="replace")
+            txt = read_text_resilient(p)
             for idx, item in enumerate(parse_text_or_md_records(p, txt), 1):
                 raw_items.append((item, f"{rel}:doc[{idx}]"))
         except OSError:
             pass
     elif suf == ".pdf":
-        if pdf_deadline is not None and time.monotonic() > pdf_deadline:
-            txt = ""
-            if timed_out_pdfs is not None:
-                timed_out_pdfs.append(rel)
-        else:
-            txt = extract_pdf_text(p)
+        txt = extract_pdf_text(p)
         meta = parse_pdf_metadata_from_text(p, txt)
         raw_items.append((meta, rel))
 
@@ -823,7 +895,7 @@ def analyze_directory(
     case_data: dict[str, Any] = {}
     if case_path and case_path.exists():
         try:
-            loaded = json.loads(case_path.read_text(encoding="utf-8"))
+            loaded = json.loads(read_text_resilient(case_path))
             if isinstance(loaded, dict):
                 case_data = loaded
         except (OSError, json.JSONDecodeError):
@@ -831,7 +903,7 @@ def analyze_directory(
 
     case_id = str(case_data.get("case_id") or "UNKNOWN_CASE")
     task_md_path = (input_dir / "task.md") if input_dir else None
-    task_md_text = task_md_path.read_text(encoding="utf-8", errors="replace") if (task_md_path and task_md_path.exists()) else ""
+    task_md_text = read_text_resilient(task_md_path) if (task_md_path and task_md_path.exists()) else ""
 
     crit = extract_criteria(case_data, task_md_text)
     inc_terms: list[str] = crit["include_terms"]
@@ -856,8 +928,6 @@ def analyze_directory(
                     )
 
     if input_dir is not None and input_dir.exists():
-        pdf_deadline = time.monotonic() + 500.0
-        timed_out_pdfs: list[str] = []
         scanner = sorted(input_dir.iterdir()) if shallow_only else sorted(input_dir.rglob("*"))
         for p in scanner:
             if not p.is_file():
@@ -867,38 +937,38 @@ def analyze_directory(
             if p.name.lower() in ("case.json", "task.md"):
                 continue
             rel = p.relative_to(input_dir).as_posix()
-            recs = load_records_from_file(p, rel, len(raw_records) + 1, pdf_deadline=pdf_deadline, timed_out_pdfs=timed_out_pdfs)
+            recs = load_records_from_file(p, rel, len(raw_records) + 1)
             raw_records.extend(recs)
-    else:
-        timed_out_pdfs = []
 
-    # Cluster duplicates & preprint-vs-published pairs
+    # Cluster duplicates & preprint-vs-published pairs (with transitive merge)
     clusters: list[dict[str, Any]] = []
     for rec in raw_records:
-        found = None
-        for cl in clusters:
-            if same_study(rec, cl["primary"]):
-                found = cl
-                break
-        if found is None:
+        hits = [cl for cl in clusters if any(same_study(rec, m) for m in cl["members"])]
+        if not hits:
             clusters.append({"members": [rec], "primary": rec, "all_opinions": list(rec["opinions"])})
         else:
-            found["members"].append(rec)
-            found["all_opinions"].extend(rec["opinions"])
+            target = hits[0]
+            for extra in hits[1:]:
+                target["members"].extend(extra["members"])
+                target["all_opinions"].extend(extra["all_opinions"])
+                clusters.remove(extra)
+            target["members"].append(rec)
+            target["all_opinions"].extend(rec["opinions"])
             # Prefer published_journal over preprint as primary record
-            if found["primary"]["publication_stage"] != "published_journal" and rec["publication_stage"] == "published_journal":
-                old_abs = found["primary"]["abstract"]
-                old_yr = found["primary"]["year"]
-                found["primary"] = rec
-                if not found["primary"]["abstract"] and old_abs:
-                    found["primary"]["abstract"] = old_abs
-                if not found["primary"]["year"] and old_yr:
-                    found["primary"]["year"] = old_yr
-            else:
-                if not found["primary"]["abstract"] and rec["abstract"]:
-                    found["primary"]["abstract"] = rec["abstract"]
-                if not found["primary"]["year"] and rec["year"]:
-                    found["primary"]["year"] = rec["year"]
+            best = max(
+                target["members"],
+                key=lambda m: (
+                    2 if m["publication_stage"] == "published_journal" else (1 if m["publication_stage"] == "unknown" else 0),
+                    1 if m["abstract"] else 0,
+                    1 if m["doi"] else 0,
+                ),
+            )
+            for m in target["members"]:
+                if not best["abstract"] and m["abstract"]:
+                    best["abstract"] = m["abstract"]
+                if not best["year"] and m["year"]:
+                    best["year"] = m["year"]
+            target["primary"] = best
 
     all_record_audit: list[dict[str, Any]] = []
     duplicate_clusters: list[dict[str, Any]] = []
@@ -919,11 +989,7 @@ def analyze_directory(
                 "publication_stages": sorted(stages),
             })
         for m in cl["members"]:
-            disp = "primary_screened" if m["record_id"] == prim["record_id"] and not any(
-                a["record_id"] == m["record_id"] for a in all_record_audit
-            ) else "duplicate_merged"
-            if m is prim:
-                disp = "primary_screened"
+            disp = "primary_screened" if m is prim else "duplicate_merged"
             all_record_audit.append({
                 "record_id": m["record_id"],
                 "canonical_key": prim["canonical_key"],
@@ -935,19 +1001,6 @@ def analyze_directory(
     conflicting_opinions: list[dict[str, Any]] = []
     uncertainties: list[dict[str, Any]] = []
     ranked: list[dict[str, Any]] = []
-
-    if timed_out_pdfs:
-        uncertainties.append({
-            "issue_type": "pdf_time_budget_exceeded",
-            "description": f"500s PDF parsing budget exceeded before reading: {timed_out_pdfs[:10]}",
-            "manual_review_target": "input_dir",
-        })
-    if crit.get("criteria_conflict"):
-        uncertainties.append({
-            "issue_type": "criteria_conflict",
-            "description": "; ".join(crit.get("criteria_conflict_details", [])),
-            "manual_review_target": "case.json:screening_criteria",
-        })
 
     if not raw_records:
         uncertainties.append({
@@ -962,12 +1015,12 @@ def analyze_directory(
         body_low = p["abstract"].lower()
         full_low = f"{title_low} {body_low} {p['study_type']} {p['study_design']}"
 
-        title_hits = [t for t in title_terms if t in title_low]
-        method_hits = [t for t in inc_terms if t in body_low] if body_low else []
+        title_hits = [t for t in title_terms if term_in_text(t, title_low)]
+        method_hits = [t for t in inc_terms if term_in_text(t, body_low)] if body_low else []
         title_score = len(title_hits) / len(title_terms) if title_terms else 0.0
         method_score = len(method_hits) / len(inc_terms) if inc_terms else 0.0
 
-        excluded_hit = [et for et in exc_types if et in full_low]
+        excluded_hit = [et for et in exc_types if term_in_text(et, full_low)]
         out_of_window = False
         if p["year"] is not None:
             if (year_min is not None and p["year"] < year_min) or (year_max is not None and p["year"] > year_max):
@@ -1045,18 +1098,6 @@ def analyze_directory(
             if out_of_window:
                 reasons.append(f"year={p['year']} outside [{year_min},{year_max}]")
             rationale = "Excluded: " + "; ".join(reasons) + (f" (title_only_bait_risk={bait_risk})." if bait_risk != "none" else ".")
-        elif p["year"] is None and (year_min is not None or year_max is not None) and comp >= 0.35:
-            decision = "maybe"
-            rel_tier = "uncertain_insufficient_info"
-            role = "background"
-            conf = "low"
-            escalate = True
-            rationale = f"Publication year missing under active window [{year_min},{year_max}]; escalated to maybe (score={comp})."
-            uncertainties.append({
-                "issue_type": "missing_year",
-                "description": f"{p['canonical_key']} lacks publication year under active window [{year_min},{year_max}].",
-                "manual_review_target": f"canonical:{p['canonical_key']}",
-            })
         elif comp >= 0.65 and method_score >= 0.50:
             decision = "include"
             rel_tier = "directly_relevant"
@@ -1130,14 +1171,16 @@ def analyze_directory(
     for idx, item in enumerate(ranked, 1):
         item["rank"] = idx
 
-    tie_counts = Counter((x["screening_decision"], x["composite_score"], x["method_evidence_score"]) for x in ranked)
-    n_tied_scores = max((c for c in tie_counts.values() if c > 1), default=0)
-    if n_tied_scores > 5:
-        uncertainties.append({
-            "issue_type": "excessive_score_ties",
-            "description": f"{n_tied_scores} papers share an identical score tuple; tie resolution relied on fallback keys.",
-            "manual_review_target": "ranked_unique_papers",
-        })
+    # Disclose exact score+year ties broken deterministically by canonical_key
+    tie_groups: dict[tuple[Any, ...], list[str]] = {}
+    for item in ranked:
+        t_sig = (item["screening_decision"], item["composite_score"], item["method_evidence_score"], item["year"] or 0)
+        tie_groups.setdefault(t_sig, []).append(item["record_id"])
+    for item in ranked:
+        t_sig = (item["screening_decision"], item["composite_score"], item["method_evidence_score"], item["year"] or 0)
+        peers = [rid for rid in tie_groups[t_sig] if rid != item["record_id"]]
+        item["tie_status"] = "tie_broken_by_canonical_key" if peers else "clear_order"
+        item["tied_with_record_ids"] = peers
 
     summary = {
         "raw_candidate_count": len(raw_records),
@@ -1146,7 +1189,6 @@ def analyze_directory(
         "include_count": sum(1 for x in ranked if x["screening_decision"] == "include"),
         "maybe_count": sum(1 for x in ranked if x["screening_decision"] == "maybe"),
         "exclude_count": sum(1 for x in ranked if x["screening_decision"] == "exclude"),
-        "n_tied_scores": n_tied_scores,
     }
 
     return {
@@ -1275,8 +1317,24 @@ def main() -> int:
 
     if args.emit_result:
         out_dir.mkdir(parents=True, exist_ok=True)
+        payload = build_result_payload(res)
+        contract = res.get("output_contract") or {}
+        if isinstance(contract, dict):
+            md_txt = render_markdown(res)
+            for fname, spec in contract.items():
+                if isinstance(spec, dict) and spec.get("type") in ("path", "file") and (spec.get("value") or spec.get("path")):
+                    rel_p = str(spec.get("value") or spec.get("path"))
+                    if rel_p != "result.json":
+                        tp = Path(rel_p) if Path(rel_p).is_absolute() else (out_dir / rel_p)
+                        tp.parent.mkdir(parents=True, exist_ok=True)
+                        if tp.suffix.lower() == ".json":
+                            tp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                        else:
+                            tp.write_text(md_txt, encoding="utf-8")
+                elif fname not in payload:
+                    payload[fname] = payload["result"].get(fname, payload["status_reason"])
         (out_dir / "result.json").write_text(
-            json.dumps(build_result_payload(res), ensure_ascii=False, indent=2),
+            json.dumps(payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
