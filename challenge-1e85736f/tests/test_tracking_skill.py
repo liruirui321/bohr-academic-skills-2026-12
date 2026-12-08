@@ -18,8 +18,8 @@ TRACKER = SKILL_DIR / "scripts" / "track_literature_updates.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_tracking_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-B", str(script), *args], cwd=str(cwd) if cwd else None, capture_output=True, text=True, check=False)
 
 
 def test_harbor_compliance() -> None:
@@ -261,8 +261,56 @@ def test_collision_idempotency_tz_and_malformed_xml() -> None:
         assert vp.returncode == 0, vp.stdout + vp.stderr
 
 
+def test_empty_input_fallback_homonym_safety_and_emit_result() -> None:
+    """Empty ./input/ falls back to ./materials/, Wang Li vs Wang Lei never merge, and --emit-result stays symmetric."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "input" / ".DS_Store").write_text("", encoding="utf-8")
+        mat = tmp / "materials"
+        mat.mkdir()
+        out_dir = tmp / "output"
+        out_dir.mkdir()
+        (mat / "case.json").write_text(json.dumps({
+            "case_id": "SYN-EMPTY-FALLBACK",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "subscription": {"subscription_id": "SUB-HOM", "window_id": "W-1", "window_start": "2025-05-01", "window_end": "2025-05-15", "timezone": "UTC"},
+            "current_batch": [
+                {"id": "H1", "title": "Perovskite Passivation Dynamics", "authors": ["Wang, Li"], "published_date": "2025-05-04"},
+                {"id": "H2", "title": "Perovskite Passivation Dynamics", "authors": ["Wang, Lei"], "published_date": "2025-05-06"},
+                {"id": "D1", "title": "Perovskite Passivation Dynamics", "doi": "10.1000/d1", "authors": ["Chen, M."], "published_date": "2025-05-07"},
+                {"id": "D2", "title": "Perovskite Passivation Dynamics", "doi": "10.1000/d2", "authors": ["Chen, M."], "published_date": "2025-05-08"},
+            ],
+        }), encoding="utf-8")
+
+        ana_p = tmp / "work" / "tracking_analysis.json"
+        p = run_py(TRACKER, ["--out", str(ana_p), "--emit-result", "--out-dir", str(out_dir)], cwd=tmp)
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_p.read_text(encoding="utf-8"))
+        assert ana["case_id"] == "SYN-EMPTY-FALLBACK"
+        assert ana["delta_counts"]["unique_canonical_items"] == 4
+        assert ana["delta_counts"]["duplicate_suppressed"] == 0
+        assert set(ana["snapshot_diff"].keys()) == {"new_since_snapshot", "updated_or_superseded", "retracted_or_corrected", "carryover"}
+
+        res_p = out_dir / "result.json"
+        res = json.loads(res_p.read_text(encoding="utf-8"))
+        assert set(res.keys()) == {"case_id", "status", "status_reason", "result", "evidence", "uncertainties"}
+        assert "result.json" not in res and "result_json" not in res
+        assert res["status"] == "success" and res["uncertainties"] == []
+
+        vp = run_py(VALIDATOR, ["--analysis-json", str(ana_p), "--out-dir", str(out_dir)], cwd=tmp)
+        assert vp.returncode == 0, vp.stdout + vp.stderr
+
+        # Leaked result_json path key must be rejected by validator
+        res["result_json"] = "result.json"
+        res_p.write_text(json.dumps(res), encoding="utf-8")
+        vp_bad = run_py(VALIDATOR, ["--analysis-json", str(ana_p), "--out-dir", str(out_dir)], cwd=tmp)
+        assert vp_bad.returncode == 1
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_positive_and_negatives()
     test_multiformat_freshness_velocity_and_false_freshness()
     test_collision_idempotency_tz_and_malformed_xml()
+    test_empty_input_fallback_homonym_safety_and_emit_result()

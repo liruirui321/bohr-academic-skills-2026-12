@@ -1,69 +1,66 @@
 ---
 name: literature-discovery-tracker
-version: 1.1.0
+version: 1.2.0
 description: >-
-  Source-bound scientific literature discovery, incremental watermark tracking, multi-format
-  ingest (.json/.jsonl/.bib/.ris/.xml/.csv/.tsv), publication-stage differentiation
-  (published/online_first/preprint), superseded-preprint & false-freshness guards,
-  keyword/citation velocity ranking, and idempotent alert digest skill (challenge-1e85736f).
-  Never fabricates live remote coverage or global novelty.
+  Source-bound scientific literature discovery, incremental snapshot diffing
+  (new_since_snapshot, updated_or_superseded, retracted_or_corrected, carryover),
+  multi-format ingest (.json/.jsonl/.bib/.ris/.xml/.csv/.tsv/.pdf), homonym &
+  differing-DOI guards, superseded-preprint & false-freshness guards, velocity
+  ranking, and idempotent alert digest skill (challenge-1e85736f). Resiliently
+  discovers [explicit, case_json.parent, /input, /app/input, ./input, ./materials, .].
 ---
 
 # Literature Discovery & Incremental Tracker (`challenge-1e85736f`)
 
-Follow this 5-step protocol for `/input/case.json`, `/input/task.md`, and supplied Crossref/EuropePMC/OpenAlex/PubMed/arXiv payloads, `.jsonl`/`.bib`/`.ris`/`.xml`/`.csv`/`.tsv` feeds, prior snapshots, and `incremental_import_states`. Work under `/app/work`, write final deliverables to `/app/output/result.json` (`case_id` + all `output_contract` fields), and never fabricate live coverage or global novelty.
+Track incremental literature updates across supplied `case.json`, `task.md`, Crossref/EuropePMC/OpenAlex/PubMed/arXiv payloads, `.jsonl`/`.bib`/`.ris`/`.xml`/`.csv`/`.tsv`/`.pdf`, `prior_snapshot`, and `incremental_import_states`. Work under `/app/work`, deliver `/app/output/result.json`, and never fabricate live coverage or global latest-publication claims.
 
 ---
 
-## Step 1 — Ingest Multi-Format Feeds & Normalize Cutoff Windows
+## Step 1 — Auto-Discover Feeds & Normalize Cutoff Windows
 
-Run the zero-dependency incremental tracker first:
+Run the zero-dependency tracker (auto-discovers `[explicit, case_json.parent, /input, /app/input, ./input, ./materials, .]`, skipping empty/hidden-only directories; emits symmetric `result.json` with `--emit-result`):
 ```bash
-python3 -B /skills/weekly-skill/scripts/track_literature_updates.py \
-  --input-dir /input \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/track_literature_updates.py \
   --out /app/work/tracking_analysis.json \
-  --md-out /app/work/tracking_report.md
+  --md-out /app/work/tracking_report.md \
+  --emit-result --out-dir /app/output
 ```
-Confirm from `/app/work/tracking_analysis.json`:
-- `case_id`, `output_contract`, `subscription_summary` (`window_start`, `window_end`, UTC-normalized `timezone`), and `inventory` across `.json`, `.jsonl`, `.bib`, `.ris`, `.xml`, `.csv`/`.tsv`, and `.pdf`.
-- Separate `organizer_local_import` from `query_feed` discoveries; never claim global latest-publication coverage.
+Verify in `/app/work/tracking_analysis.json`:
+- `subscription_summary` (`window_start`, `window_end`, UTC-normalized `timezone`), `inventory`, and `retry_ledger` (rate-limits, HTTP/parse errors, or feed degradation).
+- Isolate `organizer_local_import` (`incremental_import_states`) from external `query_feed` counts.
 
 ---
 
-## Step 2 — Classify Publication Stages & Canonical Version Chains
+## Step 2 — Deduplicate Safely & Build Canonical Version Chains
 
-1. Normalize `doi`, `arxiv_base` + `arxiv_ver`, `pmid`, `pmcid`, and CJK-aware `(norm_title, first_author_surname, year)` fingerprints. Flag `identifier_conflict` when shared IDs have divergent titles (`Jaccard < 0.50`).
-2. Assign fine-grained `publication_stage` (`published`, `online_first` / early-access, `preprint`, `erratum`, `retracted`, `unknown`).
-3. Group same-batch and cross-snapshot copies so `published`/`online_first` supersedes `preprint` regardless of file order, populating `superseded_preprints[]` and `version_chains[]`.
-
----
-
-## Step 3 — Apply Cutoff-Window Delta & False-Freshness Guards
-
-Compare against `prior_snapshot` using rules in [tracking-playbook.md](references/tracking-playbook.md) and [update-taxonomy.json](references/update-taxonomy.json):
-- `new_discovery` / `version_update` (`new_since_last_run`): unseen or stage-upgraded items inside UTC `[window_start - grace, window_end]`.
-- `retraction_or_erratum` (`retraction_or_erratum_alert`): retracted/withdrawn/erratum records—always flagged in `uncertainties[]` and `false_freshness_guards[]` (`retracted_masquerade`) if carrying recent dates.
-- `delayed_ingest_backfill` & `reissued_old_work`: older works (`published_date < window_start - grace` or `reissued`/`original_publication_year`) blocked from `new_discovery`.
-- `unclassified_or_error` (`stale_unverified`): missing both dates or unverified window membership.
+1. Normalize `doi`, `arxiv_base` + `arxiv_ver`, `pmid`, `pmcid`, and CJK-aware `(norm_title, author_sig, year)` fingerprints.
+2. **Homonym & collision guards**: never merge differing non-preprint DOIs/PMIDs or distinct first-author given names (`Wang, Li` vs `Wang, Lei`). Flag shared IDs with divergent titles (`Jaccard < 0.50`) as `identifier_conflict`.
+3. Group same-batch and cross-snapshot copies (`retracted > erratum > published > online_first > preprint`) without double-counting in `unique_canonical_items`, `superseded_preprints[]`, and `version_chains[]`.
 
 ---
 
-## Step 4 — Rank Velocity, Deduplicate Alerts & Deliver Output
+## Step 3 — Snapshot Diffing & False-Freshness Guards
 
-1. Emit `ranked_discoveries[]` (grounded `keyword_relevance`, `citation_velocity_per_month`, `venue_freshness_weight`) and `topic_velocity[]`.
-2. Build `alerts[]` with deterministic `idempotency_key`, respecting `delivered_alert_keys` (`already_notified`), and summarize in `monitoring_digest` + `freshness_breakdown`.
-3. Set `status` = `"success"` when clean or `"partial"` when retractions, fetch errors, ID collisions, or missing dates occur. Assemble `/app/output/result.json` per [output-schema.json](references/output-schema.json).
+Classify against `prior_snapshot` per [tracking-playbook.md](references/tracking-playbook.md) and [update-taxonomy.json](references/update-taxonomy.json):
+- `new_since_snapshot` (`new_discovery`) & `updated_or_superseded` (`version_update` / `superseded_preprint`): unseen or stage-upgraded inside UTC `[window_start - grace, window_end]`.
+- `retracted_or_corrected` (`retraction_or_erratum`): always flagged in `uncertainties[]` and `false_freshness_guards[]` (`retracted_masquerade`) when carrying recent dates.
+- `carryover` (`duplicate_suppressed`), `delayed_ingest_backfill` (`backfill_without_novelty`), `old_literature_noise` (`reissued_old_work`), and `unclassified_or_error` (`stale_unverified`).
 
 ---
 
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
+## Step 4 — Velocity Ranking, Symmetric Output & Validation
 
+1. Emit `ranked_discoveries[]`, `topic_velocity[]`, idempotent `alerts[]` (`delivered_alert_keys` respected), and `monitoring_digest`.
+2. Enforce symmetric top-level keys (`case_id`, `status`, `status_reason`, `result`, `evidence`, `uncertainties`) per [output-schema.json](references/output-schema.json). Never leak `output_contract` path specs (`result.json` / `result_json`) as top-level keys, and emit zero unrequested sidecars in `/app/output`.
+3. Clean solvable cases emit `status="success", uncertainties=[]`; trap cases emit `status="partial"` with verbatim `evidence[]` and concrete `uncertainties[]`.
+4. Run deterministic validation until exit `0` (supports the same auto-discovery without hardcoded `/input` flags):
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_tracking_output.py \
-  --case-json /input/case.json \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_tracking_output.py \
   --analysis-json /app/work/tracking_analysis.json \
   --out-dir /app/output \
-  --input-dir /input \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (count conservation mismatch, leaked suppressed duplicate, missing idempotency key, ungrounded excerpt, false global-latest claim, or placeholder text) until exit `0`. See [tracking-playbook.md](references/tracking-playbook.md).
+Resolve any non-zero exit (count imbalance, leaked duplicate or path spec, missing idempotency key, ungrounded excerpt, false global claim, or placeholder text) before delivery.
+
+## Reference Files
+- [tracking-playbook.md](references/tracking-playbook.md), [update-taxonomy.json](references/update-taxonomy.json), [config-schema.json](references/config-schema.json), [output-schema.json](references/output-schema.json).

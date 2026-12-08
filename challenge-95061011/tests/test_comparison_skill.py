@@ -39,8 +39,10 @@ def test_harbor_compliance() -> None:
     sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     n_lines = len(sm_text.splitlines())
     n_bytes = len(sm_text.encode("utf-8"))
-    assert 65 <= n_lines <= 82, f"SKILL.md lines={n_lines} outside [65, 82]"
-    assert n_bytes <= 5800, f"SKILL.md bytes={n_bytes} > 5800"
+    assert 65 <= n_lines <= 72, f"SKILL.md lines={n_lines} outside [65, 72]"
+    assert n_bytes <= 5400, f"SKILL.md bytes={n_bytes} > 5400"
+    assert "--input-dir /input" not in sm_text
+    assert "--case-json /input/case.json" not in sm_text
 
     fm = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
     assert fm
@@ -102,12 +104,19 @@ def test_synthesis_relations_and_negative_traps() -> None:
 
         res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
         assert res["status"] == "success"
+        assert res["uncertainties"] == []
         rels = {r["relation_type"] for r in res["result"]["synthesis_relations"]}
         assert {"corroborated_agreement", "direct_contradiction", "complementary_scope"}.issubset(rels)
         assert any(m["source_document_id"] == "doc_C.txt" for m in res["result"]["minority_findings_preserved"])
-        # Ensure doc_D is NOT pooled with doc_A/doc_B
+        # Ensure neither doc_C (high-salinity dataset) nor doc_D (different dye/metric) is pooled with doc_A/doc_B
         for sub in res["result"]["comparable_subsets"]:
+            assert "doc_C.txt" not in sub["documents"]
             assert "doc_D.txt" not in sub["documents"]
+        # Every populated cell preserves page & locator provenance
+        for row in res["result"]["comparison_matrix"]:
+            for cell in row["fields"].values():
+                if cell.get("cell_status") == "reported":
+                    assert cell.get("page", 0) >= 1 and cell.get("locator")
 
         # Negative validator traps
         orig_txt = (out_dir / "result.json").read_text(encoding="utf-8")
@@ -210,3 +219,58 @@ def test_version_evolution_and_scanned_pdf() -> None:
         assert res["status"] == "partial"
         assert any(r["relation_type"] == "version_time_evolution" for r in res["result"]["synthesis_relations"])
         assert any(x["source_document_id"] == "scan_only.pdf" and x["read_status"] == "needs_ocr" for x in res["result"]["excluded_or_unreadable_documents"])
+
+
+def test_empty_input_materials_fallback_clean_success_and_contract_purity(tmp_path: Path) -> None:
+    empty_in = tmp_path / "input"
+    empty_in.mkdir()
+    (empty_in / ".gitkeep").write_text("", encoding="utf-8")
+    mats = tmp_path / "materials"
+    mats.mkdir()
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+
+    (mats / "case.json").write_text(
+        json.dumps({
+            "case_id": "MAT-COMP-CLEAN",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+        }),
+        encoding="utf-8",
+    )
+    (mats / "comparison-workorder.json").write_text(
+        json.dumps({"case_id": "MAT-COMP-CLEAN", "common_fields": ["method", "dataset_or_population", "sample_size", "primary_metric", "key_finding", "assumptions_or_limitations"]}),
+        encoding="utf-8",
+    )
+    (mats / "s1.txt").write_text(
+        "[P001] Task: adsorption; Material: AC-1; Pollutant: Phenol; Method: Batch AC-1 (Table 1); Dataset: Aqueous phenol; Assay: UV-Vis; Sample size: n = 20.\n\n"
+        "[P002] Metric: adsorption capacity; Units: mg/g; Budget: 60 min; Performance_value: 110.0 mg/g; Key_finding: AC-1 improved phenol uptake to 110.0 mg/g; Limitations: Lab water.\n",
+        encoding="utf-8",
+    )
+    (mats / "s2.txt").write_text(
+        "[P001] Task: adsorption; Material: AC-1; Pollutant: Phenol; Method: Batch AC-1 (Table 2); Dataset: Aqueous phenol; Assay: UV-Vis; Sample size: n = 25.\n\n"
+        "[P002] Metric: adsorption capacity; Units: mg/g; Budget: 60 min; Performance_value: 114.0 mg/g; Key_finding: AC-1 enhanced phenol uptake reaching 114.0 mg/g; Limitations: Lab water.\n",
+        encoding="utf-8",
+    )
+
+    idx_p = tmp_path / "corpus_index.json"
+    p1 = subprocess.run([sys.executable, "-B", str(INDEXER), "--out", str(idx_p)], cwd=str(tmp_path), capture_output=True, text=True, check=False)
+    assert p1.returncode == 0, p1.stderr
+    p2 = subprocess.run([sys.executable, "-B", str(SYNTH), "--corpus-index", str(idx_p), "--out-dir", str(out_dir)], cwd=str(tmp_path), capture_output=True, text=True, check=False)
+    assert p2.returncode == 0, p2.stderr
+    vp = subprocess.run([sys.executable, "-B", str(VALIDATOR), "--corpus-index", str(idx_p), "--out-dir", str(out_dir)], cwd=str(tmp_path), capture_output=True, text=True, check=False)
+    assert vp.returncode == 0, vp.stdout + vp.stderr
+
+    res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    assert res["case_id"] == "MAT-COMP-CLEAN"
+    assert res["status"] == "success"
+    assert res["uncertainties"] == []
+    assert set(res.keys()) == {"case_id", "status", "status_reason", "result", "evidence", "uncertainties"}
+    assert "result_json" not in res
+    assert len(res["result"]["comparable_subsets"]) == 1
+    assert set(res["result"]["comparable_subsets"][0]["documents"]) == {"s1.txt", "s2.txt"}
+
+    # Copying output_contract path spec as top-level key must be rejected
+    res["result_json"] = "result.json"
+    (out_dir / "result.json").write_text(json.dumps(res), encoding="utf-8")
+    vp_bad = subprocess.run([sys.executable, "-B", str(VALIDATOR), "--corpus-index", str(idx_p), "--out-dir", str(out_dir)], cwd=str(tmp_path), capture_output=True, text=True, check=False)
+    assert vp_bad.returncode == 1

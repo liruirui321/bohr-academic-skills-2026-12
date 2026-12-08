@@ -40,8 +40,10 @@ def test_harbor_compliance() -> None:
     sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     n_lines = len(sm_text.splitlines())
     n_bytes = len(sm_text.encode("utf-8"))
-    assert 65 <= n_lines <= 82, f"SKILL.md lines={n_lines} outside [65, 82]"
-    assert n_bytes <= 5800, f"SKILL.md bytes={n_bytes} > 5800"
+    assert 65 <= n_lines <= 72, f"SKILL.md lines={n_lines} outside [65, 72]"
+    assert n_bytes <= 5400, f"SKILL.md bytes={n_bytes} > 5400"
+    assert "--input-dir /input" not in sm_text
+    assert "--case-json /input/case.json" not in sm_text
 
     fm = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
     assert fm
@@ -300,3 +302,74 @@ def test_clean_missing_values_do_not_force_partial(tmp_path: Path) -> None:
     assert b["status"] == "success"
     assert b["uncertainties"] == []
     assert run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--cleaned-bundle", str(bundle_p), "--out-dir", str(out_dir), "--input-dir", str(in_dir)]).returncode == 0
+
+
+def test_empty_input_materials_fallback_and_locale_and_contract_purity(tmp_path: Path) -> None:
+    empty_in = tmp_path / "input"
+    empty_in.mkdir()
+    (empty_in / ".gitkeep").write_text("", encoding="utf-8")
+    mats = tmp_path / "materials"
+    mats.mkdir()
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+
+    (mats / "case.json").write_text(
+        json.dumps({
+            "case_id": "MAT-FALLBACK-01",
+            "output_contract": {
+                "result_json": {"type": "path", "required": True, "value": "result.json"},
+                "cleaned_csv": {"type": "path", "required": True, "value": "cleaned_data.csv"},
+            },
+        }),
+        encoding="utf-8",
+    )
+    (mats / "locale_meas.csv").write_text(
+        "source_row_id,source_doc,entity,metric,temperature,value,unit\n"
+        'L1,PaperA,Cat-X,uptake,298 K,"0,25",g/g\n'
+        'L2,PaperB,Cat-X,uptake,298 K,"1,250.0",mg/g\n',
+        encoding="utf-8",
+    )
+
+    bundle_p = tmp_path / "bundle.json"
+    res_p = out_dir / "result.json"
+    # Run from tmp_path WITHOUT --input-dir or --case-json -> empty ./input falls back to ./materials
+    p = subprocess.run(
+        [sys.executable, "-B", str(CLEANER), "--out-json", str(bundle_p), "--out-csv", str(out_dir / "cleaned_data.csv"), "--out-result", str(res_p)],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    res = json.loads(res_p.read_text(encoding="utf-8"))
+    assert res["case_id"] == "MAT-FALLBACK-01"
+    assert set(res.keys()) == {"case_id", "status", "status_reason", "result", "evidence", "uncertainties"}
+    assert "result_json" not in res and "cleaned_csv" not in res
+    by_id = {r["source_row_id"]: r for r in res["result"]["cleaned_records"]}
+    assert by_id["L1"]["raw_value"] == "0,25" and by_id["L1"]["normalized_value"] == 250.0
+    assert by_id["L2"]["raw_value"] == "1,250.0" and by_id["L2"]["normalized_value"] == 1250.0
+    assert res["status"] == "partial"
+    assert any(p_item.get("issue_type") == "scientific_conflict" and "distinction" in p_item for p_item in res["result"]["pending_review"])
+
+    # Validator also auto-discovers ./materials when --case-json and --input-dir are omitted
+    vp = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR), "--cleaned-bundle", str(bundle_p), "--out-dir", str(out_dir)],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert vp.returncode == 0, vp.stdout + vp.stderr
+
+    # Copying output_contract path spec as top-level key must be rejected by validator
+    bad = json.loads(res_p.read_text(encoding="utf-8"))
+    bad["result_json"] = "result.json"
+    res_p.write_text(json.dumps(bad), encoding="utf-8")
+    vp_bad = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR), "--cleaned-bundle", str(bundle_p), "--out-dir", str(out_dir)],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert vp_bad.returncode == 1

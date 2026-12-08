@@ -21,8 +21,8 @@ BUILDER = SKILL_DIR / "scripts" / "build_and_render_deck.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_presentation_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-B", str(script), *args], cwd=str(cwd) if cwd else None, capture_output=True, text=True, check=False)
 
 
 def test_harbor_compliance() -> None:
@@ -39,8 +39,9 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total <= 2 * 1024 * 1024
     sm_txt = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    assert 65 <= len(sm_txt.splitlines()) <= 82
-    assert len(sm_txt.encode("utf-8")) <= 5800
+    assert 65 <= len(sm_txt.splitlines()) <= 72
+    assert len(sm_txt.encode("utf-8")) <= 5529
+    assert "--input-dir /input" not in sm_txt and "--case-json /input/case.json" not in sm_txt
     fm = re.match(r"^---\n(.*?)\n---", sm_txt, re.DOTALL)
     assert fm
     for k in ("name:", "version:", "description:"):
@@ -253,8 +254,16 @@ def test_positive_v2_rigor_and_negatives() -> None:
         expect_fail("N14_overstuffed_bullets", lambda d: d["result"]["slides"][1].__setitem__("on_slide_bullets", ["b1", "b2", "b3", "b4", "b5", "b6"]))
         expect_fail("N15_vague_hype", lambda d: d["result"]["slides"][0].__setitem__("key_claim", "This method revolutionizes catalysis completely."))
         expect_fail("N16_backup_live_time_nonzero", lambda d: d["result"]["slides"][3].__setitem__("allocated_minutes", 1.0))
+        expect_fail("N17_contract_path_key_leaked", lambda d: d.__setitem__("result_json", "result.json"))
 
-        print("ALL challenge-20870c35 TESTS PASSED (Harbor + V2 Positive + 16 Negative Checks)")
+        (out_dir / "result.json").write_text(json.dumps(valid_res, indent=2), encoding="utf-8")
+        sidecar = out_dir / "unrequested_dump.tar.gz"
+        sidecar.write_bytes(b"junk")
+        v_sidecar = run_py(VALIDATOR, ["--case-json", str(case_path), "--brief-json", str(brief_path), "--out-dir", str(out_dir)])
+        sidecar.unlink()
+        assert v_sidecar.returncode == 1, f"Unrequested sidecar passed unexpectedly: {v_sidecar.stdout}"
+
+        print("ALL challenge-20870c35 TESTS PASSED (Harbor + V2 Positive + 18 Negative Checks)")
 
 
 def test_w6_blind_sim2_regressions(tmp_path: Path) -> None:
@@ -375,6 +384,79 @@ def test_w6_blind_sim2_regressions(tmp_path: Path) -> None:
     vp_bad = run_py(VALIDATOR, ["--case-json", str(case_p), "--brief-json", str(brief_p), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
     assert vp_bad.returncode == 1
     assert "10%" in vp_bad.stdout
+
+
+def test_empty_input_dir_falls_back_to_materials(tmp_path: Path) -> None:
+    """Empty ./input/ (even with hidden dotfiles) must cleanly fall back to ./materials/."""
+    empty_in = tmp_path / "input"
+    empty_in.mkdir()
+    (empty_in / ".DS_Store").write_text("hidden", encoding="utf-8")
+    mat_dir = tmp_path / "materials"
+    mat_dir.mkdir()
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+
+    Presentation().save(str(mat_dir / "template.pptx"))
+    (mat_dir / "paper.md").write_text("# Fallback Study\n\nTable 1 shows 88.2% accuracy across 50 samples.\n", encoding="utf-8")
+    (mat_dir / "task.md").write_text("4-minute briefing from paper.md.", encoding="utf-8")
+    (mat_dir / "case.json").write_text(json.dumps({
+        "case_id": "FALLBACK-PRES-01",
+        "audience_level": "specialist_conference",
+        "talk_duration_minutes": 4,
+        "slide_count": 2,
+        "template_path": "template.pptx",
+        "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+    }), encoding="utf-8")
+
+    brief_p = tmp_path / "brief.json"
+    p_insp = run_py(INSPECTOR, ["--out", str(brief_p)], cwd=tmp_path)
+    assert p_insp.returncode == 0, p_insp.stderr
+    brief = json.loads(brief_p.read_text(encoding="utf-8"))
+    assert brief["case_id"] == "FALLBACK-PRES-01"
+    assert brief["status"] == "success"
+    assert "88.2%" in brief["source_metrics"]
+
+    plan = {
+        "slides": [
+            {
+                "slide_number": 1, "layout_name": "Title Slide", "title": "Fallback Study",
+                "narrative_stage": "hook_gap", "slide_role": "core_text", "is_backup": False,
+                "allocated_minutes": 1.5, "key_claim": "Fallback study benchmarks accuracy at 88.2%.",
+                "evidence_strength": "framing", "on_slide_bullets": ["Conference Briefing (4 min)"],
+                "speaker_notes": "Opening framing for our conference briefing based on materials discovered automatically.",
+                "evidence_refs": [{"source_document_id": "paper.md", "locator": "Table 1", "verbatim_excerpt": "Table 1 shows 88.2% accuracy across 50 samples."}],
+            },
+            {
+                "slide_number": 2, "layout_name": "Title and Content", "title": "Accuracy Benchmark",
+                "narrative_stage": "quantitative_evidence", "slide_role": "core_text", "is_backup": False,
+                "allocated_minutes": 2.0, "key_claim": "Table 1 achieves 88.2% accuracy across 50 samples.",
+                "evidence_strength": "strong", "on_slide_bullets": ["88.2% accuracy (Table 1)", "50 samples evaluated"],
+                "speaker_notes": "Turning to Table 1, our protocol reaches eighty-eight point two percent across fifty evaluated samples.",
+                "figure_table_refs": ["Table 1"],
+                "evidence_refs": [{"source_document_id": "paper.md", "locator": "Table 1", "verbatim_excerpt": "Table 1 shows 88.2% accuracy across 50 samples."}],
+            },
+        ],
+    }
+    plan_p = tmp_path / "plan.json"
+    plan_p.write_text(json.dumps(plan), encoding="utf-8")
+    p_bld = run_py(BUILDER, ["--brief", str(brief_p), "--plan", str(plan_p), "--out-pptx", str(out_dir / "presentation.pptx"), "--preview-dir", str(out_dir / "previews")], cwd=tmp_path)
+    assert p_bld.returncode == 0, p_bld.stderr
+
+    (out_dir / "result.json").write_text(json.dumps({
+        "case_id": "FALLBACK-PRES-01",
+        "status": "success",
+        "status_reason": "Built 2-slide deck via empty-input fallback to ./materials/.",
+        "result": {
+            "presentation_brief_summary": {"goal": "Present accuracy", "audience": "specialist_conference", "audience_level": "specialist_conference", "duration_minutes": 4, "talk_duration_minutes": 4, "target_slide_count": 2, "actual_slide_count": 2},
+            "slides": plan["slides"],
+            "qa_prep": [{"question": "Sample size?", "target_slide": 2, "answer_points": ["50 samples in Table 1."]}],
+            "render_artifacts": {"pptx_path": "presentation.pptx", "pdf_preview_path": None, "png_previews": [], "render_status": "renderer_unavailable"},
+        },
+        "evidence": [{"element_id": "E1", "source_document_id": "paper.md", "locator": "Table 1", "verbatim_excerpt": "Table 1 shows 88.2% accuracy across 50 samples."}],
+        "uncertainties": [],
+    }), encoding="utf-8")
+    vp = run_py(VALIDATOR, ["--brief-json", str(brief_p), "--out-dir", str(out_dir)], cwd=tmp_path)
+    assert vp.returncode == 0, vp.stdout + vp.stderr
 
 
 if __name__ == "__main__":

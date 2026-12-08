@@ -18,8 +18,8 @@ PLANNER = SKILL_DIR / "scripts" / "plan_and_audit_search.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_question_search.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-B", str(script), *args], cwd=str(cwd) if cwd else None, capture_output=True, text=True, check=False)
 
 
 def test_harbor_compliance() -> None:
@@ -38,8 +38,9 @@ def test_harbor_compliance() -> None:
 
     sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     sm_lines = sm_text.splitlines()
-    assert 65 <= len(sm_lines) <= 82, f"SKILL.md line count {len(sm_lines)} outside [65, 82]"
-    assert len(sm_text.encode("utf-8")) <= 5800, f"SKILL.md bytes {len(sm_text.encode('utf-8'))} > 5800"
+    assert 65 <= len(sm_lines) <= 72, f"SKILL.md line count {len(sm_lines)} outside [65, 72]"
+    assert len(sm_text.encode("utf-8")) <= 5529, f"SKILL.md bytes {len(sm_text.encode('utf-8'))} > 5529"
+    assert "--input-dir /input" not in sm_text and "--case-json /input/case.json" not in sm_text
     fm_match = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
@@ -278,8 +279,150 @@ def test_positive_and_negatives() -> None:
         expect_fail("N8_fabricated_human_review", lambda d: d["result"]["boundary_declaration"].__setitem__("human_review_fabricated", True))
         expect_fail("N9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated sentence xyz"))
         expect_fail("N10_placeholder_text", lambda d: d.__setitem__("status_reason", "TODO search SQ-2"))
+        expect_fail("N11_contract_path_key_leaked", lambda d: d.__setitem__("result_json", "result.json"))
 
-        print("ALL challenge-e7598a44 TESTS PASSED (Harbor + V2 PICO/Facet + Positive + 10 Negative Checks)")
+        (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
+        sidecar = out_dir / "extra_sidecar.txt"
+        sidecar.write_text("junk", encoding="utf-8")
+        v_sc = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
+        sidecar.unlink()
+        assert v_sc.returncode == 1, f"Unrequested sidecar passed unexpectedly: {v_sc.stdout}"
+
+        print("ALL challenge-e7598a44 TESTS PASSED (Harbor + V2 PICO/Facet + Positive + 12 Negative Checks)")
+
+
+def test_empty_input_dir_falls_back_to_materials(tmp_path: Path) -> None:
+    """Empty ./input/ (even with hidden files) must cleanly fall back to ./materials/."""
+    empty_in = tmp_path / "input"
+    empty_in.mkdir()
+    (empty_in / ".gitkeep").write_text("", encoding="utf-8")
+    mat_dir = tmp_path / "materials"
+    mat_dir.mkdir()
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+
+    case_payload = {
+        "case_id": "FALLBACK-QDS-01",
+        "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+        "research_question": "Does Al2O3 ALD improve LLZO vs bare LLZO in 2020-2025?",
+        "pico_facets": {
+            "population": ["LLZO"],
+            "intervention_or_method": ["atomic layer deposition"],
+            "comparator": ["bare LLZO"],
+            "outcome": ["critical current density"],
+            "constraints": ["2020-2025"],
+        },
+        "subquestions": [{
+            "subquestion_id": "SQ-1",
+            "question_text": "Al2O3 ALD on LLZO vs bare LLZO",
+            "facets": {"object": "LLZO", "mechanism": "interface modification", "method": "atomic layer deposition", "time_window": "2020-2025", "comparison": "bare LLZO", "evidence_requirement": "critical current density"},
+            "keywords": ["llzo", "critical current density"],
+        }],
+        "papers": [{
+            "paper_id": "P-M1",
+            "doi": "10.9999/mat.1",
+            "year": 2024,
+            "title": "Al2O3 Atomic Layer Deposition on LLZO vs Bare LLZO",
+            "abstract": "Atomic layer deposition increases critical current density vs bare LLZO.",
+            "supports_subquestions": ["SQ-1"],
+        }],
+        "query_rounds": [{
+            "round_id": "R1",
+            "target_subquestion_ids": ["SQ-1"],
+            "query_string": "(LLZO) AND (\"atomic layer deposition\") AND (\"bare LLZO\") AND (\"critical current density\") AND (\"2020-2025\")",
+            "results": [{"doi": "10.9999/mat.1", "title": "Al2O3 Atomic Layer Deposition on LLZO vs Bare LLZO"}],
+        }],
+    }
+    (mat_dir / "case.json").write_text(json.dumps(case_payload), encoding="utf-8")
+    (mat_dir / "task.md").write_text("Fallback test.", encoding="utf-8")
+
+    aud_p = tmp_path / "audit.json"
+    p = run_py(PLANNER, ["--out", str(aud_p)], cwd=tmp_path)
+    assert p.returncode == 0, p.stderr
+    aud = json.loads(aud_p.read_text(encoding="utf-8"))
+    assert aud["case_id"] == "FALLBACK-QDS-01"
+    assert aud["status"] == "success"
+    assert aud["uncertainties"] == []
+
+    (out_dir / "result.json").write_text(json.dumps({
+        "case_id": "FALLBACK-QDS-01",
+        "status": "success",
+        "status_reason": "Resolved cleanly via ./materials/ fallback.",
+        "result": {
+            "pico_decomposition": aud["pico_decomposition"],
+            "question_facet_coverage_matrix": aud["question_facet_coverage_matrix"],
+            "record_facet_matrix": aud["record_facet_matrix"],
+            "subquestions": aud["subquestions"],
+            "query_plan": aud["query_plan"],
+            "iteration_rounds": aud["iteration_rounds"],
+            "subquestion_evidence_matrix": aud["subquestion_evidence_matrix"],
+            "stopping_decision": aud["stopping_decision"],
+            "boundary_declaration": aud["boundary_declaration"],
+        },
+        "evidence": aud["evidence_candidates"],
+        "uncertainties": [],
+    }), encoding="utf-8")
+    vp = run_py(VALIDATOR, ["--audit-json", str(aud_p), "--out-dir", str(out_dir)], cwd=tmp_path)
+    assert vp.returncode == 0, vp.stdout + vp.stderr
+
+
+def test_boolean_precedence_and_negative_evidence(tmp_path: Path) -> None:
+    """Detect unparenthesized OR+AND operator precedence drift and preserve negative/null evidence."""
+    in_dir = tmp_path / "input"
+    in_dir.mkdir()
+    case_payload = {
+        "case_id": "SYN-BOOL-NEG",
+        "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+        "research_question": "Does Al2O3 ALD improve critical current density vs bare LLZO in 2020-2025?",
+        "pico_facets": {
+            "population": ["LLZO"],
+            "intervention_or_method": ["atomic layer deposition"],
+            "comparator": ["bare LLZO"],
+            "outcome": ["critical current density"],
+            "constraints": ["2020-2025"],
+        },
+        "subquestions": [{
+            "subquestion_id": "SQ-1",
+            "question_text": "Does Al2O3 ALD improve CCD vs bare LLZO?",
+            "facets": {"object": "LLZO", "mechanism": "interface modification", "method": "atomic layer deposition", "time_window": "2020-2025", "comparison": "bare LLZO", "evidence_requirement": "critical current density"},
+            "keywords": ["llzo", "critical current density"],
+        }],
+        "papers": [{
+            "paper_id": "P-NULL",
+            "doi": "10.9999/null.1",
+            "year": 2024,
+            "title": "Null Effect of Thick Al2O3 ALD on LLZO Critical Current Density",
+            "abstract": "Al2O3 atomic layer deposition does not improve critical current density compared with bare LLZO; no significant difference observed.",
+            "supports_subquestions": ["SQ-1"],
+        }],
+        "query_rounds": [{
+            "round_id": "R-DRIFT",
+            "target_subquestion_ids": ["SQ-1"],
+            "query_string": "LLZO OR \"garnet solid electrolyte\" AND \"atomic layer deposition\" AND \"bare LLZO\" AND \"critical current density\" AND 2020-2025",
+            "results": [{"doi": "10.9999/null.1", "title": "Null Effect of Thick Al2O3 ALD on LLZO Critical Current Density"}],
+        }],
+    }
+    (in_dir / "case.json").write_text(json.dumps(case_payload), encoding="utf-8")
+    (in_dir / "task.md").write_text("Boolean precedence and null evidence test.", encoding="utf-8")
+
+    aud_p = tmp_path / "audit.json"
+    p = run_py(PLANNER, ["--input-dir", str(in_dir), "--out", str(aud_p)])
+    assert p.returncode == 0, p.stderr
+    aud = json.loads(aud_p.read_text(encoding="utf-8"))
+
+    rd = aud["round_diagnostics"][0]
+    assert "unparenthesized_or_with_and" in rd["boolean_precedence_issues"]
+    assert rd["diagnosis"] == "boolean_precedence_drift"
+    assert rd["query_drift"] is True
+    assert any(u["issue_type"] == "boolean_precedence_error" for u in aud["uncertainties"])
+    assert aud["query_refinements"][0]["action"] == "parenthesize_or_clauses"
+
+    sq1 = aud["subquestion_evidence_matrix"][0]
+    assert sq1["coverage_status"] == "supported"
+    assert sq1["supporting_paper_ids"] == ["P-NULL"]
+    assert sq1["negative_or_null_paper_ids"] == ["P-NULL"]
+    assert sq1["evidence_polarity"] == "negative_or_null"
+    assert aud["facet_summary"]["negative_or_null_evidence_ids"] == ["P-NULL"]
 
 
 if __name__ == "__main__":

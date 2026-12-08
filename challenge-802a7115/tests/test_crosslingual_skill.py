@@ -19,8 +19,8 @@ ANALYZER = SKILL_DIR / "scripts" / "analyze_crosslingual.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_crosslingual_output.py"
 
 
-def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
+def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-B", str(script), *args], cwd=str(cwd) if cwd else None, capture_output=True, text=True, check=False)
 
 
 def test_harbor_compliance() -> None:
@@ -406,8 +406,74 @@ def test_positive_and_negatives() -> None:
         print("ALL challenge-802a7115 TESTS PASSED (Harbor + V2 CrossScript/Bias + Positive + 10 Negative Checks)")
 
 
+def test_empty_input_fallback_scripts_homonyms_and_emit_result() -> None:
+    """Empty ./input/ falls back to ./materials/, Cyrillic/Arabic/Romance detected, homonyms & differing DOIs never merge, and --emit-result stays symmetric."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "input" / ".DS_Store").write_text("", encoding="utf-8")
+        mat = tmp / "materials"
+        mat.mkdir()
+        out_dir = tmp / "output"
+        out_dir.mkdir()
+        (mat / "case.json").write_text(json.dumps({
+            "case_id": "SYN-XLING-V3",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "declared_languages": ["en", "ru", "ar", "es"],
+            "requested_databases": ["CNKI", "J-STAGE", "SciELO", "Crossref", "EuropePMC"],
+            "questions": [{"question_id": "Q1", "question_text": "pyroptosis in endothelial cells"}],
+            "views": [
+                {"view_id": "V-H1", "title": "Endothelial Pyroptosis Kinetics", "body": "The study examined endothelial cells and pyroptosis.", "authors": ["Wang, Li"], "year": 2024, "doi": "10.1000/h1", "source": "crossref_local", "view_type": "original_body"},
+                {"view_id": "V-H2", "title": "Endothelial Pyroptosis Kinetics", "body": "The study examined endothelial cells and pyroptosis.", "authors": ["Wang, Lei"], "year": 2024, "doi": "10.1000/h2", "source": "europepmc_local", "view_type": "original_body"},
+                {"view_id": "V-RU", "title": "Пироптоз и инфламмасома в эндотелиальных клетках", "body": "Исследование показало активацию пироптоза.", "authors": ["Иванов, А."], "year": 2024, "doi": "10.1000/ru1", "source": "crossref_local", "view_type": "original_body"},
+                {"view_id": "V-AR", "title": "بايروبتوزيس في الخلايا البطانية", "body": "دراسة حول بايروبتوزيس والالتهاب.", "authors": ["حسن, م."], "year": 2024, "doi": "10.1000/ar1", "source": "scielo_local", "view_type": "original_body"},
+                {"view_id": "V-ES", "title": "Estudio sobre piroptosis y autofagia en células endoteliales", "body": "Análisis mediante células endoteliales con piroptosis.", "authors": ["García, L."], "year": 2024, "doi": "10.1000/es1", "source": "scielo_local", "view_type": "original_body"},
+            ],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        ana_p = tmp / "work" / "crosslingual_analysis.json"
+        p = run_py(ANALYZER, ["--out", str(ana_p), "--emit-result", "--out-dir", str(out_dir)], cwd=tmp)
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_p.read_text(encoding="utf-8"))
+        assert ana["case_id"] == "SYN-XLING-V3"
+        assert ana["corpus_summary"]["unique_work_count"] == 5
+        vmap = {v["view_id"]: v for v in ana["view_inventory"]}
+        assert vmap["V-RU"]["original_script"] == "Cyrillic" and vmap["V-RU"]["body_language"] == "ru"
+        assert vmap["V-AR"]["original_script"] == "Arabic" and vmap["V-AR"]["body_language"] == "ar"
+        assert vmap["V-ES"]["body_language"] == "es"
+        assert {"CNKI", "J-STAGE"}.issubset(set(ana["regional_database_coverage"]["missing_requested_databases"]))
+        assert any(u.get("issue_type") == "missing_requested_database" for u in ana["uncertainties"])
+
+        res_p = out_dir / "result.json"
+        res = json.loads(res_p.read_text(encoding="utf-8"))
+        assert set(res.keys()) == {"case_id", "status", "status_reason", "result", "evidence", "uncertainties"}
+        assert "result.json" not in res and "result_json" not in res
+        vp = run_py(VALIDATOR, ["--analysis-json", str(ana_p), "--out-dir", str(out_dir)], cwd=tmp)
+        assert vp.returncode == 0, vp.stdout + vp.stderr
+
+        # Clean solvable case -> status == 'success' and uncertainties == []
+        clean_dir = tmp / "clean"
+        clean_dir.mkdir()
+        clean_out = tmp / "clean_out"
+        clean_out.mkdir()
+        (clean_dir / "case.json").write_text(json.dumps({
+            "case_id": "SYN-XLING-CLEAN",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "views": [
+                {"view_id": "VC-1", "title": "Endothelial Pyroptosis Kinetics", "body": "The study examined pyroptosis activation.", "authors": ["Smith, J."], "year": 2024, "doi": "10.1000/c1", "source": "europepmc_local", "view_type": "original_body", "body_language": "en"}
+            ],
+        }), encoding="utf-8")
+        clean_ana = tmp / "clean_ana.json"
+        assert run_py(ANALYZER, ["--input-dir", str(clean_dir), "--out", str(clean_ana), "--emit-result", "--out-dir", str(clean_out)]).returncode == 0
+        cres = json.loads((clean_out / "result.json").read_text(encoding="utf-8"))
+        assert cres["status"] == "success" and cres["uncertainties"] == []
+        assert set(cres.keys()) == set(res.keys())
+        assert set(cres["result"].keys()) == set(res["result"].keys())
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_cross_script_dedup_and_bias()
     test_redteam_w6_regressions()
     test_positive_and_negatives()
+    test_empty_input_fallback_scripts_homonyms_and_emit_result()
