@@ -23,27 +23,64 @@ from pathlib import Path
 from typing import Any
 
 VERSION_RE = re.compile(
-    r"(?:^|[_\-. ])(v\d+(?:\.\d+)?|draft|final|rev\d+|amended|superseded|deprecated)(?:$|[_\-. ])",
+    r"(?:^|[_\-. ])(v\d+(?:\.\d+)?|draft|final|rev\d+|amended|amendment|erratum|corrigendum|preprint|published|accepted|updated|superseded|deprecated)(?=$|[_\-. ])",
     re.I,
 )
 STEM_STRIP_RE = re.compile(
-    r"[_\-. ]+(?:v\d+(?:\.\d+)?|draft|final|rev\d+|amended|superseded|deprecated|alias|copy|\(\d+\))$",
+    r"[_\-. ]+(?:v\d+(?:\.\d+)?|draft|final|rev\d+|amended|amendment|erratum|corrigendum|preprint|published|accepted|updated|superseded|deprecated|alias|copy|(?:19|20)\d{2}(?:[-_]?\d{2}){0,2}|\(\d+\))$",
     re.I,
 )
 ASCII_TOK_RE = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
 CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
-BRIDGE_ID_RE = re.compile(r"\b([A-Z]{1,6}-\d+[A-Z0-9-]*)\b")
-BRIDGE_NAMED_RE = re.compile(r"\b(?:Protocol|SOP|Sample|Assay|Dataset|Method)\s+([A-Za-z0-9_.-]+)\b", re.I)
+BRIDGE_ID_RE = re.compile(r"\b([A-Za-z]{1,6}[-_]\d+[A-Za-z0-9_-]*)\b")
+BRIDGE_NAMED_RE = re.compile(r"\b(?:Protocol|SOP|Sample|Assay|Dataset|Method|Run|Catalyst)\s+([A-Za-z0-9_.-]+)\b", re.I)
 SUPERSEDES_RE = re.compile(
-    r"(?:supersedes|replaces|obsoletes|deprecates|revises|替代|废止|作废|取代)\s+([A-Za-z0-9_.\-/]+(?:\s+v\d+(?:\.\d+)?)?)",
+    r"(?:supersedes|replaces|obsoletes|deprecates|revises|corrects|amends|替代|废止|作废|取代|更正)\s+([A-Za-z0-9_.\-/]+(?:\s+v\d+(?:\.\d+)?)?)",
     re.I,
 )
 EFFECTIVE_DATE_RE = re.compile(
-    r"(?:effective(?:\s+date|\s+from)?|approved(?:\s+on)?|生效日期|修订日期)\s*[:：]?\s*((?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2})",
+    r"(?:effective(?:\s+date|\s+from)?|approved(?:\s+on)?|erratum(?:\s+date)?|published(?:\s+on)?|updated(?:\s+on)?|生效日期|修订日期|更正日期)\s*[:：]?\s*((?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2})",
     re.I,
 )
+ERRATUM_DOC_RE = re.compile(r"\b(?:ERRATUM|CORRIGENDUM|AMENDMENT)\b|勘误|更正声明", re.I)
+PREPRINT_DOC_RE = re.compile(r"\b(?:PREPRINT|bioRxiv|medRxiv|arXiv|SSRN)\b|预印本", re.I)
+DRAFT_DOC_RE = re.compile(r"\bSTATUS\s*:\s*DRAFT\b|\bUNAPPROVED\s+DRAFT\b|草稿", re.I)
 DEPRECATED_DOC_RE = re.compile(r"\b(?:DEPRECATED|SUPERSEDED|OBSOLETE|ARCHIVED)\b|已废止|已作废|已替代", re.I)
-APPROVED_DOC_RE = re.compile(r"\b(?:APPROVED|CANONICAL|EFFECTIVE|SIGNED[- ]OFF)\b|已批准|正式生效", re.I)
+APPROVED_DOC_RE = re.compile(r"\b(?:APPROVED|CANONICAL|EFFECTIVE|SIGNED[- ]OFF|PUBLISHED)\b|已批准|正式生效|正式发布", re.I)
+NUM_UNIT_VAL_RE = re.compile(
+    r"(?:([+-]?\d+(?:\.\d+)?)\s*(%|°?\s*c\b|k\b|mm\b|um\b|μm\b|nm\b|mg/kg\b|ug/kg\b|μg/kg\b|mpa\b|kpa\b|kj/mol\b|kcal/mol\b|m2/g\b|h\^-1\b|rpm\b|h\b|hours?\b|min\b)|\bpH(?:\s+(?:was|is|set\s+to|adjusted\s+to|of|at))*\s*[:=]?\s*(\d+(?:\.\d+)?)\b)",
+    re.I,
+)
+BILINGUAL_GROUPS: list[tuple[str, ...]] = [
+    ("calcination", "焙烧", "煅烧"),
+    ("dwell", "time", "duration", "保温", "停留", "时间"),
+    ("temperature", "温度"),
+    ("ghsv", "空速"),
+    ("bet", "surface", "area", "比表面积"),
+    ("catalyst", "催化剂"),
+    ("support", "composition", "载体", "组分"),
+    ("pressure", "压力"),
+    ("ratio", "molar", "氢碳比", "摩尔比"),
+    ("sample", "samples", "样品", "样本"),
+    ("protocol", "method", "协议", "规程", "方法"),
+    ("material", "materials", "材料"),
+    ("solvent", "溶剂"),
+    ("yield", "yields", "产率", "收率"),
+    ("result", "results", "结果"),
+    ("efficiency", "效率"),
+    ("stability", "stable", "稳定", "稳定性"),
+    ("use", "uses", "used", "using", "使用"),
+    ("author", "authored", "作者"),
+    ("concentration", "浓度"),
+    ("centrifuge", "speed", "转速", "离心"),
+    ("activation", "energy", "活化能"),
+    ("buffer", "缓冲液"),
+    ("erratum", "corrigendum", "勘误", "更正"),
+]
+_EQUIV_MAP: dict[str, tuple[str, ...]] = {}
+for _grp in BILINGUAL_GROUPS:
+    for _term in _grp:
+        _EQUIV_MAP[_term] = _grp
 
 STOPWORDS = {
     "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "what", "which",
@@ -52,8 +89,9 @@ STOPWORDS = {
     "or", "not", "this", "that", "these", "those", "it", "its", "can", "could", "would",
     "should", "used", "using", "file", "files", "kb", "local", "please", "tell", "give",
     "的", "了", "是", "在", "和", "与", "或", "吗", "呢", "啊", "请", "请问", "什么", "多少",
-    "如何", "怎样", "是否", "哪些", "哪个", "哪里", "有", "对", "于", "把", "被", "将",
+    "如何", "怎样", "是否", "哪些", "哪个", "哪里", "有", "对", "于", "把", "被", "将", "分别",
 }
+CJK_SPLIT_RE = re.compile(r"[的了是在和与或吗呢啊请把被将对用于中所及并]")
 
 
 def tokenize(text: str) -> list[str]:
@@ -78,12 +116,27 @@ def tokenize(text: str) -> list[str]:
 def tokenize_query(text: str) -> list[str]:
     raw = tokenize(text)
     filtered = [t for t in raw if t not in STOPWORDS]
+    # Expand bilingual CN/EN query equivalents for cross-lingual BM25 recall
+    expanded = list(filtered)
+    for t in filtered:
+        if t in _EQUIV_MAP:
+            for eq in _EQUIV_MAP[t]:
+                if eq not in expanded:
+                    expanded.append(eq)
     # Keep CJK bigrams prioritized over bare single chars if bigrams exist
-    cjk_bigrams = [t for t in filtered if len(t) == 2 and CJK_RUN_RE.fullmatch(t)]
+    cjk_bigrams = [t for t in expanded if len(t) == 2 and CJK_RUN_RE.fullmatch(t)]
     if cjk_bigrams:
-        non_cjk_single = [t for t in filtered if not (len(t) == 1 and CJK_RUN_RE.fullmatch(t))]
+        non_cjk_single = [t for t in expanded if not (len(t) == 1 and CJK_RUN_RE.fullmatch(t))]
         return non_cjk_single + cjk_bigrams
-    return filtered or raw
+    return expanded or raw
+
+
+def concept_hit(concept: str, doc_tokens: set[str]) -> bool:
+    if concept in doc_tokens:
+        return True
+    if concept in _EQUIV_MAP:
+        return any(eq in doc_tokens for eq in _EQUIV_MAP[concept])
+    return False
 
 
 def tokenize_base_concepts(text: str) -> set[str]:
@@ -95,22 +148,26 @@ def tokenize_base_concepts(text: str) -> set[str]:
         if tok not in STOPWORDS:
             concepts.add(tok)
     for m in CJK_RUN_RE.finditer(low):
-        run = m.group(0)
-        if len(run) == 1:
-            if run not in STOPWORDS:
-                concepts.add(run)
-        else:
-            for i in range(len(run) - 1):
-                bg = run[i : i + 2]
-                if bg not in STOPWORDS:
-                    concepts.add(bg)
+        for seg in CJK_SPLIT_RE.split(m.group(0)):
+            if not seg:
+                continue
+            if len(seg) == 1:
+                if seg not in STOPWORDS:
+                    concepts.add(seg)
+            else:
+                for i in range(len(seg) - 1):
+                    bg = seg[i : i + 2]
+                    if bg not in STOPWORDS:
+                        concepts.add(bg)
     return concepts
 
 
 def infer_version_tag(path: str, text: str = "") -> str:
-    m = VERSION_RE.findall(Path(path).stem)
+    m = [t.lower() for t in VERSION_RE.findall(Path(path).stem)]
+    if "draft" in m or DRAFT_DOC_RE.search(text[:400]):
+        return "draft"
     if m:
-        return m[-1].lower()
+        return m[-1]
     m_txt = re.search(r"\bversion\s*[:=]\s*(v?\d+(?:\.\d+)?|draft|final|superseded)\b", text[:400], re.I)
     if m_txt:
         return m_txt.group(1).lower()
@@ -245,9 +302,26 @@ def read_text_with_status(path: Path) -> tuple[str, str, list[dict[str, Any]]]:
                 })
         return "readable", txt, chunks
 
+    if suf == ".json":
+        try:
+            json.loads(txt)
+        except json.JSONDecodeError:
+            return "parse_error", txt, []
+        lines = txt.splitlines()
+        step = 20
+        for start in range(0, len(lines), step):
+            seg = "\n".join(lines[start : start + step]).strip()
+            if seg:
+                chunks.append({"locator": f"line={start + 1}-{min(start + step, len(lines))}", "text": seg, "verbatim_text": seg})
+        return "readable", txt, chunks
+
     if suf == ".jsonl":
         for idx, line in enumerate(txt.splitlines(), 1):
             if line.strip():
+                try:
+                    json.loads(line)
+                except json.JSONDecodeError:
+                    return "parse_error", txt, []
                 chunks.append({"locator": f"line={idx}-{idx}", "text": line.strip(), "verbatim_text": line.strip()})
         return "readable", txt, chunks
 
@@ -305,16 +379,104 @@ def extract_questions(case_data: dict[str, Any]) -> list[dict[str, str]]:
     return qs
 
 
-def analyze_supersession(text: str) -> dict[str, Any]:
+def _norm_date(s: str) -> str:
+    m = re.match(r"((?:19|20)\d{2})[-/](\d{1,2})[-/](\d{1,2})", (s or "").strip())
+    if m:
+        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    ym = re.search(r"\b((?:19|20)\d{2})\b", s or "")
+    return f"{ym.group(1)}-00-00" if ym else ""
+
+
+def _ver_rank(vtag: str) -> tuple[int, int]:
+    m = re.match(r"^v?(\d+)(?:\.(\d+))?$", (vtag or "").lower())
+    if m:
+        return (int(m.group(1)), int(m.group(2) or 0))
+    if vtag in ("erratum", "corrigendum", "amended", "amendment", "final", "published"):
+        return (999, 0)
+    return (0, 0)
+
+
+def analyze_supersession(text: str, rel_path: str = "") -> dict[str, Any]:
     targets = [t.strip() for t in SUPERSEDES_RE.findall(text)]
     eff_m = EFFECTIVE_DATE_RE.search(text)
+    eff_date = _norm_date(eff_m.group(1)) if eff_m else _norm_date(rel_path)
     is_dep = bool(DEPRECATED_DOC_RE.search(text))
+    is_draft = bool(DRAFT_DOC_RE.search(text) or re.search(r"(?:^|[_\-. ])draft(?:$|[_\-. ])", Path(rel_path).stem, re.I))
+    is_erratum = bool(ERRATUM_DOC_RE.search(text) or re.search(r"(?:^|[_\-. ])(erratum|corrigendum|amendment)(?:$|[_\-. ])", Path(rel_path).stem, re.I))
+    is_preprint = bool(PREPRINT_DOC_RE.search(text) or re.search(r"(?:^|[_\-. ])preprint(?:$|[_\-. ])", Path(rel_path).stem, re.I))
     return {
         "supersedes_targets": targets,
-        "effective_date": eff_m.group(1) if eff_m else "",
+        "effective_date": eff_date,
         "is_deprecated": is_dep,
-        "is_approved": bool(APPROVED_DOC_RE.search(text)) and not is_dep,
+        "is_draft": is_draft,
+        "is_erratum": is_erratum,
+        "is_preprint": is_preprint,
+        "is_approved": (bool(APPROVED_DOC_RE.search(text)) or is_erratum) and not is_dep and not is_draft,
     }
+
+
+def _extract_num_units(text: str) -> list[tuple[float, str]]:
+    out: list[tuple[float, str]] = []
+    for m in NUM_UNIT_VAL_RE.finditer(text):
+        if m.group(1) is not None:
+            u = re.sub(r"\s+", "", (m.group(2) or "").lower().lstrip("°"))
+            if u == "hours":
+                u = "hour"
+            out.append((float(m.group(1)), u))
+        elif m.group(3) is not None:
+            out.append((float(m.group(3)), "ph"))
+    return out
+
+
+def _text_polarity(text: str) -> int:
+    pos = bool(re.search(r"\b(increas(?:e|ed|es|ing)|higher|elevat(?:e|ed)|improv(?:e|ed))\b|提高|升高|增加|改善", text, re.I))
+    neg = bool(re.search(r"\b(decreas(?:e|ed|es|ing)|reduc(?:e|ed|es|ing)|lower(?:ed)?|declin(?:e|ed))\b|降低|减少|下降", text, re.I))
+    if pos and not neg:
+        return 1
+    if neg and not pos:
+        return -1
+    return 0
+
+
+def detect_cross_passage_conflict(top_passages: list[dict[str, Any]], conflict_family_paths: set[str], qtext: str) -> bool:
+    if any(tp["source_file"] in conflict_family_paths for tp in top_passages[:4]):
+        return True
+    active: list[dict[str, Any]] = []
+    seen_sha: set[str] = set()
+    for tp in top_passages[:4]:
+        if tp["sha256_prefix"] not in seen_sha:
+            seen_sha.add(tp["sha256_prefix"])
+            active.append(tp)
+    if len(active) < 2:
+        return False
+    q_toks = tokenize_base_concepts(qtext)
+    for i in range(len(active)):
+        for j in range(i + 1, len(active)):
+            a, b = active[i], active[j]
+            if a["source_file"] == b["source_file"]:
+                continue
+            a_toks = set(tokenize(a.get("full_text", a["excerpt"])))
+            b_toks = set(tokenize(b.get("full_text", b["excerpt"])))
+            shared_q = {t for t in q_toks if concept_hit(t, a_toks) and concept_hit(t, b_toks)}
+            if not shared_q:
+                continue
+            a_ids = set(BRIDGE_ID_RE.findall(a["excerpt"]))
+            b_ids = set(BRIDGE_ID_RE.findall(b["excerpt"]))
+            if a_ids and b_ids and not (a_ids & b_ids):
+                continue
+            a_nums = _extract_num_units(a["excerpt"])
+            b_nums = _extract_num_units(b["excerpt"])
+            asks_time = any(k in qtext.lower() for k in ("time", "dwell", "duration", "hour", "保温", "时间", "多久"))
+            for av, au in a_nums:
+                for bv, bu in b_nums:
+                    if au == bu and abs(av - bv) > 1e-6:
+                        if au in ("h", "hour", "min") and not asks_time:
+                            continue
+                        return True
+            ap, bp = _text_polarity(a["excerpt"]), _text_polarity(b["excerpt"])
+            if ap and bp and ap != bp:
+                return True
+    return False
 
 
 def extract_bridge_entities(text: str, question_text: str) -> list[str]:
@@ -352,7 +514,7 @@ def index_and_query(input_dir: Path) -> dict[str, Any]:
         read_status, full_txt, chunks = read_text_with_status(p)
         vtag = infer_version_tag(rel, full_txt)
         fkey = infer_family_key(rel)
-        sup_info = analyze_supersession(full_txt) if read_status == "readable" else {"supersedes_targets": [], "effective_date": "", "is_deprecated": False, "is_approved": False}
+        sup_info = analyze_supersession(full_txt, rel) if read_status == "readable" else {"supersedes_targets": [], "effective_date": "", "is_deprecated": False, "is_draft": False, "is_erratum": False, "is_preprint": False, "is_approved": False}
         rec = {
             "path": rel,
             "file_type": p.suffix.lower().lstrip(".") or "unknown",
@@ -400,9 +562,16 @@ def index_and_query(input_dir: Path) -> dict[str, Any]:
     for fk, mems in family_groups.items():
         if len({m["sha256_prefix"] for m in mems}) <= 1:
             continue
-        superseding_mems = [m for m in mems if m["supersedes_targets"] or (m["is_approved"] and any(o["is_deprecated"] for o in mems))]
+        superseding_mems = [
+            m for m in mems
+            if not m.get("is_draft") and (
+                m["supersedes_targets"]
+                or (m["is_approved"] and any(o["is_deprecated"] or o.get("is_preprint") for o in mems))
+                or (m.get("is_erratum") and any(o["sha256_prefix"] != m["sha256_prefix"] and (m["effective_date"] > o["effective_date"] or _ver_rank(m["version_tag"]) > _ver_rank(o["version_tag"])) for o in mems))
+            )
+        ]
         if superseding_mems:
-            canon = sorted(superseding_mems, key=lambda m: (m["effective_date"], m["version_tag"], -len(m["path"])), reverse=True)[0]
+            canon = sorted(superseding_mems, key=lambda m: (m["effective_date"], _ver_rank(m["version_tag"]), -len(m["path"])), reverse=True)[0]
             sup_list = [m["path"] for m in mems if m["sha256_prefix"] != canon["sha256_prefix"]]
             superseded_paths_global.update(sup_list)
             res_mode = "authoritative_supersession"
@@ -445,6 +614,8 @@ def index_and_query(input_dir: Path) -> dict[str, Any]:
             # Slightly prefer canonical active paths over superseded paths on tie
             if ch["source_file"] in superseded_paths_global:
                 sc = round(sc * 0.65, 4)
+            if ch["locator"] == "row=1" and ch["source_file"].endswith((".csv", ".tsv")):
+                sc = round(sc * 0.55, 4)
             if sc > 0:
                 scored.append((sc, ch))
         scored.sort(key=lambda x: x[0], reverse=True)
@@ -458,6 +629,7 @@ def index_and_query(input_dir: Path) -> dict[str, Any]:
                 "sha256_prefix": ch["sha256_prefix"],
                 "locator": ch["locator"],
                 "excerpt": ch["verbatim_text"][:400],
+                "_full_text": ch["text"],
             }
             for sc, ch in active_scored[:5]
         ]
@@ -480,9 +652,11 @@ def index_and_query(input_dir: Path) -> dict[str, Any]:
                     continue
                 if not any(b.lower() in ch["text"].lower() for b in bridges):
                     continue
-                sc2 = score_bm25(hop2_query, docs_tokens, idx, idf, avg_dl)
+                sc2 = score_bm25(hop2_query, docs_tokens, idx, idf, avg_dl) + 5.0
+                if ch["locator"] == "row=1" and ch["source_file"].endswith((".csv", ".tsv")):
+                    sc2 *= 0.4
                 if sc2 > 0:
-                    hop2_scored.append((sc2, ch))
+                    hop2_scored.append((round(sc2, 4), ch))
             hop2_scored.sort(key=lambda x: x[0], reverse=True)
             if hop2_scored:
                 best2_sc, best2_ch = hop2_scored[0]
@@ -505,22 +679,36 @@ def index_and_query(input_dir: Path) -> dict[str, Any]:
                     },
                 })
                 if not any(tp["source_file"] == best2_ch["source_file"] and tp["locator"] == best2_ch["locator"] for tp in top_passages):
-                    top_passages.append({
+                    top_passages.insert(min(1, len(top_passages)), {
                         "score": best2_sc,
                         "source_file": best2_ch["source_file"],
                         "version_tag": best2_ch["version_tag"],
                         "sha256_prefix": best2_ch["sha256_prefix"],
                         "locator": best2_ch["locator"],
                         "excerpt": best2_ch["verbatim_text"][:400],
+                        "_full_text": best2_ch["text"],
                     })
 
-        # Evaluate coverage & suggested answer status using base concepts (avoids sub-token inflation)
+        # Evaluate coverage & suggested answer status using base concepts + bilingual equivalents
         q_concepts = tokenize_base_concepts(qtext)
-        combined_cov: set[str] = set()
-        for tp in top_passages[:5]:
-            tp_toks = set(tokenize(tp["excerpt"])) | tokenize_base_concepts(tp["excerpt"])
-            combined_cov.update(tp_toks & q_concepts)
+        all_doc_toks: set[str] = set()
+        for tp in top_passages[:6]:
+            all_doc_toks.update(tokenize(tp.get("_full_text", tp["excerpt"])))
+            all_doc_toks.update(tokenize_base_concepts(tp.get("_full_text", tp["excerpt"])))
+        for ch in multi_hop_chains:
+            for hop_k in ("hop1", "hop2"):
+                ex = ch.get(hop_k, {}).get("excerpt", "")
+                if ex:
+                    all_doc_toks.update(tokenize(ex))
+                    all_doc_toks.update(tokenize_base_concepts(ex))
+        combined_cov = {c for c in q_concepts if concept_hit(c, all_doc_toks)}
         cov_ratio = len(combined_cov) / max(len(q_concepts), 1)
+        if multi_hop_chains and cov_ratio >= 0.30:
+            # Verify hop2 adds query-relevant content beyond hop1 bridge
+            h1_ids = {c for c in q_concepts if concept_hit(c, set(tokenize(multi_hop_chains[0]["hop1"]["excerpt"])))}
+            h2_cov = {c for c in q_concepts if concept_hit(c, set(tokenize(multi_hop_chains[0]["hop2"]["excerpt"])))}
+            if h1_ids and (h2_cov - h1_ids):
+                cov_ratio = max(cov_ratio, 0.50)
 
         # Check unreadable file hit
         unreadable_hit = None
@@ -530,8 +718,12 @@ def index_and_query(input_dir: Path) -> dict[str, Any]:
                 unreadable_hit = ur
                 break
 
-        # Check conflict across top passages
-        top_conflict = any(tp["source_file"] in conflict_family_paths for tp in top_passages[:4])
+        # Check conflict across top passages (both conflict_family_paths and cross-file value/polarity conflict)
+        top_conflict = detect_cross_passage_conflict(top_passages, conflict_family_paths, qtext)
+        # Strip internal _full_text before emitting
+        for tp in top_passages:
+            tp.pop("_full_text", None)
+
         # Check partial compound question (e.g. "A and B" where one clause is supported and another is missing)
         clauses = [c.strip() for c in re.split(r"\b(?:and|also|as well as)\b|[，；]|以及|并且", qtext, flags=re.I) if len(c.strip()) >= 6]
         PREAMBLE_RE = re.compile(r"^(?:请(?:根据|依据|结合|按|按要求)|根据|依据|基于|(?:according\s+to|based\s+on)\b)", re.I)
@@ -544,7 +736,7 @@ def index_and_query(input_dir: Path) -> dict[str, Any]:
                 cl_toks = tokenize_base_concepts(cl)
                 if not cl_toks:
                     continue
-                cl_cov = len(cl_toks & combined_cov) / len(cl_toks)
+                cl_cov = sum(1 for c in cl_toks if concept_hit(c, all_doc_toks)) / len(cl_toks)
                 if cl_cov >= 0.50:
                     clause_hits.append(cl)
                 elif cl_cov < 0.30:

@@ -198,8 +198,68 @@ def test_bilingual_multihop_and_supersession() -> None:
         assert q3["suggested_answer_status"] == "partially_supported"
 
 
+def test_erratum_crossfile_conflict_and_bilingual_bridge() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        (in_dir / "preprints").mkdir(parents=True)
+        (in_dir / "records").mkdir(parents=True)
+        (in_dir / "preprints" / "study_2024_preprint.md").write_text("Preprint Date: 2024-05-01. Activation energy = 48 kJ/mol.\n", encoding="utf-8")
+        (in_dir / "preprints" / "study_2025_erratum.md").write_text("ERRATUM Effective Date: 2025-02-10. Activation energy corrected to 63 kJ/mol.\n", encoding="utf-8")
+        (in_dir / "records" / "lab_a.md").write_text("Run-9 buffer pH = 4.5.\n", encoding="utf-8")
+        (in_dir / "records" / "lab_b.md").write_text("Run-9 buffer pH = 7.2.\n", encoding="utf-8")
+        (in_dir / "case.json").write_text(
+            json.dumps({
+                "case_id": "SYN-EDGE-01",
+                "questions": [
+                    {"question_id": "Q1", "question": "What is the authoritative activation energy?"},
+                    {"question_id": "Q2", "question": "What is the buffer pH for Run-9?"},
+                ],
+            }),
+            encoding="utf-8",
+        )
+        idx_path = tmp / "kb_index.json"
+        ip = run_py(INDEXER, ["--input-dir", str(in_dir), "--out", str(idx_path)])
+        assert ip.returncode == 0, ip.stderr
+        idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        assert idx["version_families"][0]["resolution_mode"] == "authoritative_supersession"
+        assert idx["version_families"][0]["canonical_active_path"] == "preprints/study_2025_erratum.md"
+        assert idx["retrieved_candidates"][0]["suggested_answer_status"] == "supported"
+        assert idx["retrieved_candidates"][1]["suggested_answer_status"] == "conflicting_sources"
+
+
+def test_blind_sim2_regressions() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        (in_dir / "protocols").mkdir(parents=True)
+        (in_dir / "sops").mkdir(parents=True)
+        (in_dir / "corrupt").mkdir(parents=True)
+        (in_dir / "samples.csv").write_text("sample_id,protocol_id,material\nS-301,P-7X,MOF-808\n", encoding="utf-8")
+        (in_dir / "protocols" / "P-7X_en.md").write_text("Protocol P-7X uses MOF-808 catalyst with ethyl acetate solvent and yields 88% product after 12 h.\n", encoding="utf-8")
+        (in_dir / "sops" / "sop_v2_draft.md").write_text("STATUS: DRAFT\nAssay A-50 dosing concentration: 50 mg/kg.\n", encoding="utf-8")
+        (in_dir / "corrupt" / "bad.json").write_text("{not valid json", encoding="utf-8")
+        (in_dir / "case.json").write_text(
+            json.dumps({
+                "case_id": "SYN-BS2-01",
+                "questions": [{"question_id": "Q1", "question": "样品 S-301 使用的溶剂和产率分别是多少？"}],
+            }),
+            encoding="utf-8",
+        )
+        idx_path = tmp / "kb_index.json"
+        ip = run_py(INDEXER, ["--input-dir", str(in_dir), "--out", str(idx_path)])
+        assert ip.returncode == 0, ip.stderr
+        idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        inv_map = {x["path"]: x for x in idx["file_inventory"]}
+        assert inv_map["corrupt/bad.json"]["read_status"] == "parse_error"
+        assert inv_map["sops/sop_v2_draft.md"]["version_tag"] == "draft"
+        assert idx["retrieved_candidates"][0]["suggested_answer_status"] == "supported"
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_positive_and_negatives()
     test_bilingual_multihop_and_supersession()
+    test_erratum_crossfile_conflict_and_bilingual_bridge()
+    test_blind_sim2_regressions()
     print("ALL_TESTS_PASSED")

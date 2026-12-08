@@ -176,9 +176,17 @@ def validate(
     corpus_norm = collect_corpus_strings(input_dir or case_json_path.parent, idx_data)
     qas = body.get("qa_answers", [])
     has_unreadable_or_missing = False
+    expected_qids = {
+        str(q.get("question_id") or q.get("id"))
+        for q in (case_data.get("questions") or [])
+        if isinstance(q, dict) and (q.get("question_id") or q.get("id"))
+    }
     if not isinstance(qas, list) or not qas:
         errors.append("result.qa_answers must be a non-empty array")
     else:
+        seen_qids = {str(qa.get("question_id", "")) for qa in qas if isinstance(qa, dict)}
+        if expected_qids - seen_qids:
+            errors.append(f"qa_answers missing expected question_ids: {sorted(expected_qids - seen_qids)}")
         for i, qa in enumerate(qas):
             if not isinstance(qa, dict):
                 errors.append(f"qa_answers[{i}] must be an object")
@@ -199,6 +207,8 @@ def validate(
                         sf = str(cit.get("source_file", ""))
                         if not sf or (inv_map and sf not in inv_map):
                             errors.append(f"qa_answers[{i}].citations[{cj}] source_file {sf!r} missing from file_inventory")
+                        elif inv_map and inv_map[sf].get("read_status") != "readable":
+                            errors.append(f"qa_answers[{i}].citations[{cj}] cites unreadable file {sf!r} ({inv_map[sf].get('read_status')})")
                         elif inv_map and str(cit.get("sha256_prefix", "")) != str(inv_map[sf].get("sha256_prefix", "")):
                             errors.append(f"qa_answers[{i}].citations[{cj}] sha256_prefix mismatch for {sf}")
                         if not str(cit.get("version_tag", "")).strip() or not str(cit.get("locator", "")).strip():
