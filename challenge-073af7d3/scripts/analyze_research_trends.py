@@ -183,20 +183,57 @@ def parse_ris(text: str, source_file: str, start_idx: int) -> list[dict[str, Any
     return records
 
 
+def _linear_slope(xs: list[float], ys: list[float]) -> float:
+    n = len(xs)
+    if n < 2:
+        return 0.0
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    denom = sum((x - mx) ** 2 for x in xs)
+    if denom == 0:
+        return 0.0
+    return round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / denom, 4)
+
+
+def _enrich_implicit_methods(unique: list[dict[str, Any]]) -> None:
+    explicit_vocab: set[str] = {m for r in unique for m in r.get("methods", []) if m}
+    for r in unique:
+        if r.get("methods"):
+            continue
+        inferred: list[str] = []
+        txt = f"{r.get('title', '')} {r.get('abstract', '')}"
+        for m in re.findall(r"\b(?:via|using)\s+([a-z0-9_]+(?:\s+and\s+[a-z0-9_]+)?)", txt, re.I):
+            for part in re.split(r"\s+and\s+", m, flags=re.I):
+                tok = part.strip().lower()
+                if "_" in tok and len(tok) > 3:
+                    inferred.append(tok)
+        for t in r.get("topics", []):
+            if t in explicit_vocab and t not in inferred:
+                inferred.append(t)
+        if inferred:
+            r["methods"] = list(dict.fromkeys(inferred))
+
+
 def _detect_terminology_drift(
     unique: list[dict[str, Any]],
     topic_early: Counter[str],
     topic_recent: Counter[str],
     early_total: int,
     recent_total: int,
+    topic_year_counts: dict[str, Counter[int]],
+    years: list[int],
 ) -> list[dict[str, Any]]:
     topic_methods: dict[str, set[str]] = defaultdict(set)
+    topic_venues: dict[str, set[str]] = defaultdict(set)
     topic_tokens: dict[str, set[str]] = defaultdict(set)
     for r in unique:
         ctx_toks = set(_tokens(f"{r.get('title', '')} {r.get('abstract', '')}"))
+        v = str(r.get("venue") or "").strip().lower()
         for t in r["topics"]:
             t_toks = set(_tokens(t.replace("_", " ")))
             topic_methods[t].update(m.lower() for m in r.get("methods", []) if m)
+            if v:
+                topic_venues[t].add(v)
             topic_tokens[t].update(ctx_toks - t_toks)
 
     declining_terms = []
@@ -204,7 +241,9 @@ def _detect_terminology_drift(
     for t in set(topic_early) | set(topic_recent):
         se = topic_early[t] / early_total if early_total else 0.0
         sr = topic_recent[t] / recent_total if recent_total else 0.0
-        if topic_early[t] > 0 and (topic_recent[t] == 0 or (sr - se) <= -0.10):
+        t_slope = _linear_slope([float(y) for y in years], [float(topic_year_counts[t][y]) for y in years])
+        raw_declining = topic_recent[t] < topic_early[t] or t_slope < 0.0
+        if topic_early[t] > 0 and raw_declining and (topic_recent[t] == 0 or (sr - se) <= -0.10):
             declining_terms.append(t)
         if topic_recent[t] > 0 and (topic_early[t] == 0 or (sr - se) >= 0.10):
             rising_terms.append(t)
@@ -216,23 +255,29 @@ def _detect_terminology_drift(
                 continue
             m1, m2 = topic_methods[t_old], topic_methods[t_new]
             m_jacc = (len(m1 & m2) / len(m1 | m2)) if (m1 and m2) else 0.0
+            v1, v2 = topic_venues[t_old], topic_venues[t_new]
+            v_jacc = (len(v1 & v2) / len(v1 | v2)) if (v1 and v2) else 0.0
             k1, k2 = topic_tokens[t_old], topic_tokens[t_new]
             k_jacc = (len(k1 & k2) / len(k1 | k2)) if (k1 and k2) else 0.0
-            conf = round(0.55 * m_jacc + 0.45 * k_jacc, 4)
-            if m_jacc >= 0.45 or k_jacc >= 0.25 or conf >= 0.35:
+            conf = round(0.45 * m_jacc + 0.30 * v_jacc + 0.25 * k_jacc, 4)
+            has_venue_or_lex = v_jacc > 0.0 or k_jacc >= 0.25
+            if has_venue_or_lex and (m_jacc >= 0.45 or (v_jacc >= 0.50 and k_jacc >= 0.20) or k_jacc >= 0.25 or conf >= 0.35):
                 pairs.append({
                     "older_term": t_old,
                     "newer_term": t_new,
                     "method_jaccard": round(m_jacc, 4),
+                    "venue_jaccard": round(v_jacc, 4),
                     "context_token_jaccard": round(k_jacc, 4),
                     "drift_confidence": conf,
                     "shared_methods": sorted(m1 & m2)[:5],
+                    "shared_venues": sorted(v1 & v2)[:5],
                 })
     pairs.sort(key=lambda x: x["drift_confidence"], reverse=True)
     return pairs
 
 
 def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: Counter[str]) -> dict[str, Any]:
+    _enrich_implicit_methods(unique)
     dated = [r for r in unique if r["year"] is not None]
     years = sorted({r["year"] for r in dated if r["year"] is not None})
     if len(years) >= 2:
@@ -251,15 +296,22 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
     recent_mid = (sum(recent_years) / len(recent_years)) if recent_years else (max(years) if years else 2025)
     dt = max(1.0, recent_mid - early_mid)
 
+    year_totals: Counter[int] = Counter(r["year"] for r in dated if r["year"] is not None)
     topic_early: Counter[str] = Counter()
     topic_recent: Counter[str] = Counter()
     topic_total: Counter[str] = Counter()
+    topic_year_counts: dict[str, Counter[int]] = defaultdict(Counter)
+    topic_year_cits: dict[str, Counter[int]] = defaultdict(Counter)
+    topic_total_cits: Counter[str] = Counter()
+    topic_records: dict[str, list[str]] = defaultdict(list)
     method_counts: Counter[str] = Counter()
+    method_records: dict[str, list[str]] = defaultdict(list)
     topic_method_pairs: Counter[tuple[str, str]] = Counter()
     topic_cooccur: Counter[tuple[str, str]] = Counter()
 
     tok_early: Counter[str] = Counter()
     tok_recent: Counter[str] = Counter()
+    tok_year_counts: dict[str, Counter[int]] = defaultdict(Counter)
     total_tok_early = 0
     total_tok_recent = 0
 
@@ -267,6 +319,9 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
         r_toks = _tokens(f"{r.get('title', '')} {r.get('abstract', '')}")
         r_bigrams = [f"{r_toks[i]} {r_toks[i + 1]}" for i in range(len(r_toks) - 1)]
         r_terms = set(r_toks) | set(r_bigrams)
+        if r["year"] is not None:
+            for term in r_terms:
+                tok_year_counts[term][r["year"]] += 1
         if r["year"] in early_years:
             tok_early.update(r_terms)
             total_tok_early += 1
@@ -274,24 +329,38 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
             tok_recent.update(r_terms)
             total_tok_recent += 1
 
+        for m in r["methods"]:
+            method_counts[m] += 1
+            method_records[m].append(r["record_id"])
+
         r_topics = list(dict.fromkeys(r["topics"]))
+        cit = r.get("citation_count") or 0
         for idx_t, t in enumerate(r_topics):
             topic_total[t] += 1
+            topic_total_cits[t] += cit
+            topic_records[t].append(r["record_id"])
+            if r["year"] is not None:
+                topic_year_counts[t][r["year"]] += 1
+                topic_year_cits[t][r["year"]] += cit
             if r["year"] in early_years:
                 topic_early[t] += 1
             elif r["year"] in recent_years:
                 topic_recent[t] += 1
             for m in r["methods"]:
-                method_counts[m] += 1
                 topic_method_pairs[(t, m)] += 1
             for t2 in r_topics[idx_t + 1 :]:
                 a, b = sorted((t, t2))
                 topic_cooccur[(a, b)] += 1
 
-    drift_pairs = _detect_terminology_drift(unique, topic_early, topic_recent, early_total, recent_total)
+    drift_pairs = _detect_terminology_drift(unique, topic_early, topic_recent, early_total, recent_total, topic_year_counts, years)
     drift_topics = {d["older_term"] for d in drift_pairs} | {d["newer_term"] for d in drift_pairs}
 
+    sorted_early_y = sorted(early_years)
+    sorted_recent_y = sorted(recent_years)
     frontier_topics: list[dict[str, Any]] = []
+    topic_inflection_map: dict[str, str] = {}
+    topic_active_years_map: dict[str, int] = {}
+
     for t, total in topic_total.most_common():
         ec, rc = topic_early[t], topic_recent[t]
         rec_share = round(rc / total, 4) if total else 0.0
@@ -299,35 +368,68 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
         share_recent = round(rc / recent_total, 4) if recent_total else 0.0
         share_delta = round(share_recent - share_early, 4)
 
-        # Volume-adjusted emergence velocity & smoothed CAGR
         vol_vel = round(((share_recent + 0.01) / (share_early + 0.01)) - 1.0, 4) if early_total else round(share_recent * 10.0, 4)
         rate_early = (ec / early_span) + 0.25
         rate_recent = (rc / recent_span) + 0.25
         cagr = round((rate_recent / rate_early) ** (1.0 / dt) - 1.0, 4)
 
-        # Lifecycle & evolution_signal (volume-bias guarded)
+        yearly_series = [
+            {
+                "year": y,
+                "paper_count": topic_year_counts[t][y],
+                "citation_total": topic_year_cits[t][y],
+                "share": round(topic_year_counts[t][y] / year_totals[y], 4) if year_totals[y] else 0.0,
+            }
+            for y in years
+        ]
+        y_counts = [row["paper_count"] for row in yearly_series]
+        active_yrs = sum(1 for c in y_counts if c > 0)
+        topic_active_years_map[t] = active_yrs
+        max_single_conc = round(max(y_counts) / total, 4) if (y_counts and total) else 0.0
+
+        first_slope = _linear_slope([float(y) for y in years], [float(c) for c in y_counts])
+        early_sl = _linear_slope([float(y) for y in sorted_early_y], [float(topic_year_counts[t][y]) for y in sorted_early_y])
+        recent_sl = _linear_slope([float(y) for y in sorted_recent_y], [float(topic_year_counts[t][y]) for y in sorted_recent_y])
+        second_slope = round(recent_sl - early_sl, 4)
+
+        max_streak = cur_streak = 0
+        for idx_y in range(1, len(y_counts)):
+            if y_counts[idx_y] > y_counts[idx_y - 1]:
+                cur_streak += 1
+                max_streak = max(max_streak, cur_streak)
+            else:
+                cur_streak = 0
+
         if t in drift_topics:
             ev_type = "terminology_drift"
             lifecycle = "terminology_drift"
+            inflection = "terminology_drift_alias"
         elif ec == 0 and rc > 0 and early_total > 0:
             ev_type = "emerging"
             lifecycle = "emerging"
+            inflection = "sustained_multi_year_acceleration" if (active_yrs >= 2 and (max_streak >= 2 or second_slope > 0)) else "single_year_spike_or_burst"
         elif share_delta >= 0.06 and cagr > 0.05:
             ev_type = "growing"
             lifecycle = "accelerating"
+            inflection = "sustained_multi_year_acceleration" if (active_yrs >= 2 and (max_streak >= 2 or second_slope > 0)) else "single_year_spike_or_burst"
         elif share_delta <= -0.06 or (ec > 0 and rc == 0):
             ev_type = "declining"
             lifecycle = "declining"
+            inflection = "volume_adjusted_decline"
         elif total >= 4 and abs(share_delta) < 0.06:
             ev_type = "growing" if share_delta >= 0 else "declining"
             lifecycle = "mature_plateau"
+            inflection = "steady_or_plateau"
         else:
             ev_type = "growing" if share_delta >= 0 else "declining"
             lifecycle = "accelerating" if share_delta > 0 else "mature_plateau"
+            inflection = "single_year_spike_or_burst" if (share_delta > 0 and active_yrs <= 1) else "steady_or_plateau"
 
+        topic_inflection_map[t] = inflection
         frontier_topics.append({
             "topic": t,
             "total_count": total,
+            "citation_total": topic_total_cits[t],
             "early_count": ec,
             "recent_count": rc,
             "share_early": share_early,
@@ -336,11 +438,18 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
             "cagr": cagr,
             "volume_adjusted_velocity": vol_vel,
             "recent_concentration": rec_share,
+            "first_order_slope": first_slope,
+            "second_order_slope": second_slope,
+            "consecutive_growth_years": max_streak,
+            "active_years": active_yrs,
+            "max_single_year_concentration": max_single_conc,
+            "inflection_type": inflection,
             "lifecycle_stage": lifecycle,
             "evolution_signal": ev_type,
+            "yearly_series": yearly_series,
         })
 
-    # Bursting keywords (recent vs early relative frequency)
+    # Bursting keywords (separate sustained multi-year burst vs single-year noisy spike)
     bursting_keywords: list[dict[str, Any]] = []
     for term, rc_tok in tok_recent.most_common():
         if rc_tok < 2:
@@ -348,8 +457,14 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
         ec_tok = tok_early[term]
         f_early = ec_tok / max(1, total_tok_early)
         f_recent = rc_tok / max(1, total_tok_recent)
-        b_score = round(((f_recent + 0.01) / (f_early + 0.01)) * math.log1p(rc_tok), 4)
         if f_recent > f_early:
+            yr_map = {str(y): tok_year_counts[term][y] for y in years if tok_year_counts[term][y] > 0}
+            rec_yr_cnts = [tok_year_counts[term][y] for y in sorted_recent_y if tok_year_counts[term][y] > 0]
+            act_rec = len(rec_yr_cnts)
+            max_yr_share = round(max(rec_yr_cnts) / max(1, rc_tok), 4) if rec_yr_cnts else 1.0
+            b_cls = "sustained_multi_year_burst" if (act_rec >= 2 and max_yr_share < 0.80) else "single_year_spike"
+            persist = (1.0 + 0.6 * max(0, act_rec - 1)) if b_cls == "sustained_multi_year_burst" else 0.65
+            b_score = round(((f_recent + 0.05) / (f_early + 0.05)) * math.log1p(rc_tok) * persist, 4)
             bursting_keywords.append({
                 "term": term,
                 "early_count": ec_tok,
@@ -357,8 +472,17 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
                 "freq_early": round(f_early, 4),
                 "freq_recent": round(f_recent, 4),
                 "burst_score": b_score,
+                "active_years_recent": act_rec,
+                "max_single_year_share": max_yr_share,
+                "burst_classification": b_cls,
+                "yearly_counts": yr_map,
             })
     bursting_keywords.sort(key=lambda x: x["burst_score"], reverse=True)
+    sust_bursts = [b for b in bursting_keywords if b["burst_classification"] == "sustained_multi_year_burst"]
+    spike_bursts = [b for b in bursting_keywords if b["burst_classification"] != "sustained_multi_year_burst"]
+    selected_bursts = sust_bursts[:8] + spike_bursts[:4]
+    if len(selected_bursts) < 12:
+        selected_bursts.extend([b for b in bursting_keywords if b not in selected_bursts][: 12 - len(selected_bursts)])
 
     # Co-occurrence clusters (topics + methods)
     cooccurrence_clusters: list[dict[str, Any]] = []
@@ -408,33 +532,49 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
         })
     rep_scores.sort(key=lambda x: x["composite_score"], reverse=True)
 
-    # Ensure diversity across criteria when available
     picked: list[dict[str, Any]] = []
-    seen_crit: set[str] = set()
     for crit in ("foundational_method", "recent_frontier_shift", "negative_or_failure_study", "benchmark_dataset", "high_centrality_bridge"):
         match = next((x for x in rep_scores if x["selection_criterion"] == crit), None)
         if match and match not in picked:
             picked.append(match)
-            seen_crit.add(crit)
     for item in rep_scores:
         if len(picked) >= 10:
             break
         if item not in picked:
             picked.append(item)
 
-    # Emerging gap sparsity matrix
+    # Emerging gap sparsity matrix (filter self-pairs; classify structural white-space vs sparse/unverified hype)
     top_topics = [t for t, _ in topic_total.most_common(6)]
     top_methods = [m for m, _ in method_counts.most_common(6)]
     gap_cells: list[dict[str, Any]] = []
     for t in top_topics:
         for m in top_methods:
+            if norm_title(t) == norm_title(m):
+                continue
             if topic_method_pairs[(t, m)] == 0:
+                is_struct = (
+                    topic_total[t] >= 3
+                    and method_counts[m] >= 2
+                    and topic_active_years_map.get(t, 0) >= 2
+                    and topic_inflection_map.get(t) != "single_year_spike_or_burst"
+                )
+                g_cls = "structural_whitespace" if is_struct else "sparse_or_unverified_hype"
                 gap_cells.append({
                     "topic": t,
                     "method_or_dimension": m,
                     "observed_count": 0,
+                    "topic_record_count": topic_total[t],
+                    "method_record_count": method_counts[m],
+                    "gap_classification": g_cls,
+                    "supporting_record_ids": list(dict.fromkeys(topic_records[t][:2] + method_records[m][:2])),
                     "search_scope_checked": f"Local bounded corpus ({len(unique)} deduplicated records, {min_year}-{max_year})",
                 })
+    gap_cells.sort(key=lambda x: (0 if x["gap_classification"] == "structural_whitespace" else 1, -(x["topic_record_count"] + x["method_record_count"])))
+    struct_gaps = [g for g in gap_cells if g["gap_classification"] == "structural_whitespace"]
+    hype_gaps = [g for g in gap_cells if g["gap_classification"] != "structural_whitespace"]
+    selected_gaps = struct_gaps[:8] + hype_gaps[:4]
+    if len(selected_gaps) < 12:
+        selected_gaps.extend([g for g in gap_cells if g not in selected_gaps][: 12 - len(selected_gaps)])
 
     # Explicit caveats on finite snapshot coverage / survivorship / venue bias
     venue_counts = Counter(r["venue"] for r in unique if r.get("venue"))
@@ -450,10 +590,10 @@ def compute_frontier_and_gaps(unique: list[dict[str, Any]], date_stage_counts: C
     return {
         "frontier_topics": frontier_topics,
         "terminology_drift_pairs": drift_pairs,
-        "bursting_keywords": bursting_keywords[:12],
+        "bursting_keywords": selected_bursts,
         "cooccurrence_clusters": cooccurrence_clusters,
         "representative_candidates": picked[:10],
-        "emerging_gap_matrix": gap_cells[:12],
+        "emerging_gap_matrix": selected_gaps,
         "bias_and_coverage_caveats": bias_caveats,
     }
 
@@ -528,15 +668,25 @@ def analyze_trends(input_dir: Path, allow_recursive: bool = False) -> dict[str, 
 
     temporal_trends: list[dict[str, Any]] = []
     prev_cnt: int | None = None
+    prev_delta: int | None = None
+    growth_streak = 0
     multi_year = len(by_year) >= 2
     for yr in sorted(by_year.keys()):
         recs = by_year[yr]
         cnt = len(recs)
         topic_cnt: Counter[str] = Counter()
+        cit_total = 0
+        cited_cnt = 0
         for r in recs:
+            if r.get("citation_count") is not None:
+                cit_total += int(r["citation_count"])
+                cited_cnt += 1
             for t in r["topics"]:
                 topic_cnt[t] += 1
         topic_shares = {t: round(c / cnt, 4) for t, c in sorted(topic_cnt.items())}
+        yoy_delta = (cnt - prev_cnt) if prev_cnt is not None else None
+        second_slope = (yoy_delta - prev_delta) if (yoy_delta is not None and prev_delta is not None) else None
+        growth_streak = (growth_streak + 1) if (yoy_delta is not None and yoy_delta > 0) else 0
         yoy = round((cnt - prev_cnt) / prev_cnt, 4) if (prev_cnt and prev_cnt > 0) else None
         if not multi_year:
             sig = "insufficient_span"
@@ -549,10 +699,16 @@ def analyze_trends(input_dir: Path, allow_recursive: bool = False) -> dict[str, 
         temporal_trends.append({
             "year": yr,
             "record_count": cnt,
+            "citation_total": cit_total,
+            "cited_record_count": cited_cnt,
             "topic_shares": topic_shares,
+            "yoy_delta": yoy_delta,
             "yoy_growth_rate": yoy,
+            "second_order_slope": second_slope,
+            "consecutive_growth_years": growth_streak,
             "signal_classification": sig,
         })
+        prev_delta = yoy_delta
         prev_cnt = cnt
 
     frontier_diag = compute_frontier_and_gaps(unique, date_stage_counts)

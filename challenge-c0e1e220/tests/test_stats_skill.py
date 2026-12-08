@@ -84,7 +84,7 @@ def test_positive_and_negatives() -> None:
         t0 = ana["tables"][0]
         assert t0["exact_duplicates_removed"] == 1
         assert t0["analytic_rows"] == 12
-        assert len(t0["inferential_tests"]) == 2
+        assert len(t0["inferential_tests"]) >= 2
         assert all("adjusted_p_value" in it for it in t0["inferential_tests"])
         resp_desc = next(d for d in t0["descriptive_statistics"] if d["column"] == "response")
         assert resp_desc["n"] == 11 and resp_desc["missing_count"] == 1

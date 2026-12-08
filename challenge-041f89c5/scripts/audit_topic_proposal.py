@@ -146,6 +146,14 @@ def deduplicate_prior_works(works: list[dict[str, Any]]) -> tuple[list[dict[str,
     return unique, dup_count
 
 
+def _extract_sentence(text: str, pattern: str) -> str:
+    for sent in re.split(r"(?<=[.!?])\s+|\n+", text):
+        s = sent.strip()
+        if s and re.search(pattern, s, re.I):
+            return s
+    return ""
+
+
 def parse_proposal_fields(proposal_raw: Any, text_blocks: list[str]) -> dict[str, str]:
     fields: dict[str, str] = {}
     if isinstance(proposal_raw, dict):
@@ -170,12 +178,52 @@ def parse_proposal_fields(proposal_raw: Any, text_blocks: list[str]) -> dict[str
         for canonical, aliases in PROPOSAL_FIELD_PATTERNS.items():
             if key_norm in aliases and not fields.get(canonical):
                 fields[canonical] = val
+
     prop_str = str(proposal_raw or "") if isinstance(proposal_raw, str) else ""
-    if not fields.get("target_subject") and (prop_str.strip() or combined_text.strip()):
-        src_txt = prop_str if prop_str.strip() else combined_text
-        first_sent = next((ln.lstrip("#*- ").strip() for ln in src_txt.splitlines() if len(ln.strip()) > 20), "")
+    src_txt = prop_str if prop_str.strip() else combined_text
+
+    if not fields.get("target_subject") and src_txt.strip():
+        heading = next((ln.lstrip("#*- ").strip() for ln in src_txt.splitlines() if ln.strip().startswith("#")), "")
+        first_sent = heading or next((ln.lstrip("#*- ").strip() for ln in src_txt.splitlines() if len(ln.strip()) > 20), "")
         if first_sent:
-            fields["target_subject"] = first_sent[:220]
+            fields["target_subject"] = re.sub(r"^research topic proposal:\s*", "", first_sent, flags=re.I).strip()[:220]
+
+    # Prose fallbacks for unstructured markdown/text proposals
+    if src_txt.strip():
+        if not fields.get("method"):
+            m_prop = re.search(
+                r"\bwe propose\s+(?:evaluating|developing|building|testing|studying|investigating|designing)?\s*(?:a|an)?\s*([^.]{6,160}?)(?:\s+(?:for|to)\s+(?:(?:predict|forecast|estimate|model|classify|evaluate)\s+)?([^.]{5,140}))?\.",
+                src_txt,
+                re.I,
+            )
+            if m_prop:
+                fields["method"] = m_prop.group(1).strip()
+                if m_prop.group(2) and not fields.get("problem"):
+                    fields["problem"] = m_prop.group(2).strip()
+        if not fields.get("problem") and fields.get("target_subject"):
+            fields["problem"] = fields["target_subject"]
+        if not fields.get("key_variables"):
+            kv = _extract_sentence(src_txt, r"\b(?:independent\s+intervention|dependent\s+outcomes?|confounder|controlling\s+for)\b")
+            if kv:
+                fields["key_variables"] = kv
+        if not fields.get("comparison_baseline"):
+            no_base = _extract_sentence(src_txt, r"\b(?:does not|doesn't|fails to|no)\s+(?:specify|include|name)[^.]{0,80}\bbaseline\b")
+            if no_base or not isinstance(proposal_raw, dict):
+                fields["comparison_baseline"] = "UNSPECIFIED_IN_PROPOSAL"
+        if not fields.get("expected_claim"):
+            ec = _extract_sentence(src_txt, r"\b(?:proposal claims|hypothesis is|aims to achieve|will achieve)\b")
+            if ec:
+                fields["expected_claim"] = ec
+        if not fields.get("falsification_condition"):
+            fc = _extract_sentence(src_txt, r"\b(?:falsified\s+if|refuted\s+if|disproved\s+if)\b")
+            if fc:
+                fields["falsification_condition"] = fc
+        if not fields.get("dataset"):
+            ds = re.search(r"\bon\s+([A-Z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)+)\b", src_txt)
+            if not ds:
+                ds = re.search(r"\bon\s+([A-Za-z0-9_.-]+(?:\s+[A-Za-z0-9_.-]+){1,6}\s+(?:graphs?|cohorts?|datasets?|benchmarks?|splits?))\b", src_txt, re.I)
+            if ds:
+                fields["dataset"] = ds.group(1).strip()
     return fields
 
 
@@ -193,19 +241,21 @@ def normalize_constraints(case_data: dict[str, Any], text_blocks: list[str] | No
                 merged[target_key] = v
     prose = "\n".join(text_blocks or [])
     if prose:
-        # Infer explicit prose constraint statuses into canonical 5 prerequisite keys when not in structured JSON
+        clauses = [c.strip() for c in re.split(r"[.;]\s+|\n+|\bhowever,?\s+|\bbut\s+|,\s+and\s+", prose, flags=re.I) if c.strip()]
         prose_rules = [
-            ("data", r"\b(?:data(?:set)?|cohort|ehr\s+transfer\s+snapshots?)\b[^\n.]{0,90}\b(available|verified|accessible|staged|signed|blocked|missing|restricted)\b"),
-            ("compute", r"\b(?:compute|gpus?|rtx\s*\d+|cluster|equipment|instrument)\b[^\n.]{0,90}\b(available|verified|allocated|ready|blocked|missing)\b"),
-            ("experimental_setup", r"\b(?:irb|ethics(?:\s+approval)?|protocol|experimental\s+setup)\b[^\n.]{0,90}\b(blocked|pending|unapproved|missing|verified|approved|available)\b"),
-            ("time_window", r"\b(?:time(?:line|_window)?|window|schedule)\b[^\n.]{0,90}\b(\d+[-\s]*(?:months?|weeks?)|available|verified|allocated|tight|insufficient)\b"),
-            ("team_capability", r"\b(?:team|personnel|engineering\s+support)\b[^\n.]{0,90}\b(assumes?|assumed|available|verified|missing|lacking)\b"),
+            ("data", r"\b(?:data(?:set)?s?|cohort|ehr\s+transfer\s+snapshots?)\b.{0,90}\b(available|verified|accessible|staged|signed|blocked|missing|restricted|assumes?|suffices?)\b"),
+            ("compute", r"\b(?:compute|gpus?|rtx\s*\d+|a100|cluster|equipment|instrument)\b.{0,90}\b(available|verified|allocated|ready|blocked|missing|assumes?|suffices?)\b"),
+            ("experimental_setup", r"\b(?:irb|ethics(?:\s+approval)?|protocol|experimental\s+setup|deployment)\b.{0,90}\b(blocked|pending|unapproved|missing|verified|approved|available|assumes?|assumed|assuming|suffices?|sufficient)\b"),
+            ("time_window", r"(?:\b\d+[-\s]*(?:months?|weeks?|days?)\s+(?:pilot\s+)?(?:window|timeline|schedule|sprint)\b|\b(?:time(?:line|_window)?|window|schedule)\b.{0,90}\b(?:\d+[-\s]*(?:months?|weeks?)|available|verified|allocated|tight|insufficient|pending|blocked|assumes?|suffices?)\b)"),
+            ("team_capability", r"\b(?:team|personnel|engineering\s+support)\b.{0,90}\b(assumes?|assumed|assuming|available|verified|missing|lacking|contingent)\b"),
         ]
         for pk, pat in prose_rules:
             if pk not in merged:
-                mp = re.search(pat, prose, re.I)
-                if mp:
-                    merged[pk] = mp.group(0).strip()
+                for cl in clauses:
+                    mp = re.search(pat, cl, re.I)
+                    if mp:
+                        merged[pk] = cl
+                        break
     return merged
 
 
@@ -265,6 +315,8 @@ def audit_proposal(input_dir: Path, allow_recursive: bool = False) -> dict[str, 
     )
     all_text_blocks = proposal_texts + ([task_text] if task_text else [])
     proposal_fields = parse_proposal_fields(proposal, all_text_blocks)
+    raw_cands = case_data.get("candidate_topics") or case_data.get("candidates") or case_data.get("proposals") or []
+    candidate_topics = [c for c in raw_cands if isinstance(c, dict)] if isinstance(raw_cands, list) else []
 
     return {
         "input_dir": str(input_dir),
@@ -274,6 +326,7 @@ def audit_proposal(input_dir: Path, allow_recursive: bool = False) -> dict[str, 
         "task_excerpt": task_text[:600],
         "proposal_summary": proposal,
         "proposal_fields": proposal_fields,
+        "candidate_topics": candidate_topics,
         "declared_constraints": normalize_constraints(case_data, all_text_blocks),
         "corpus_boundary": "local_bounded_sources",
         "file_inventory": file_inventory,

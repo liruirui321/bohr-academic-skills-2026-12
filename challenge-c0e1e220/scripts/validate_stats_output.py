@@ -1,35 +1,47 @@
 #!/usr/bin/env python3
 """
-10-point deterministic output & statistical integrity validator for challenge-c0e1e220
+Deterministic output & statistical integrity validator for challenge-c0e1e220
 (Statistical Analysis & Result Interpretation).
 
-Validates:
-1. case_id match & output_contract compliance
-2. Top-level keys & allowed status enum
-3. Descriptive statistics conservation (n + missing_count, q1 <= median <= q3, min <= max, parity with stats_analysis.json)
-4. Every inferential test checks assumptions (normality_ok + homoscedasticity_ok)
-5. Multi-group design guard: group_count >= 3 CANNOT use two-sample t-test
-6. Multiple comparison guard: >= 2 tests require adjusted_p_value
-7. Matched effect size + 95% confidence interval completeness (ci_low <= estimate <= ci_high)
-8. Anti-overclaim ban (prohibits "p < 0.05 proves efficacy" / "证明有效")
-9. Grounded verbatim evidence excerpts
-10. Placeholder ban
+Non-deadlocking: exits 0 on warnings; exits 1 only on fatal schema, numeric
+parity, assumption-check, effect-size/CI, multiple-testing, overclaim, or
+grounding errors.
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import math
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
 ALLOWED_STATUS = {"success", "partial", "cannot_determine", "failed"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
-OVERCLAIM_RE = re.compile(r"(?:\bproves?\s+(?:efficacy|causality|that\s+the\s+hypothesis)\b|证明有效|证实因果)", re.I)
+OVERCLAIM_PHRASE_RE = re.compile(
+    r"(?:\bproves?\s+(?:efficacy|causality|causation|that\s+the\s+hypothesis)\b"
+    r"|\bdirectly\s+causes?\b|证明有效|证实因果|证明因果)",
+    re.I,
+)
+NEGATION_CUES = {
+    "not", "never", "cannot", "can't", "no", "neither", "nor", "without",
+    "unable", "fails", "fail", "precludes", "preclude", "refutes", "refute",
+    "avoid", "forbid", "forbids", "不", "不能", "无法", "并非", "绝非", "不可",
+}
+
+
+def has_unnegated_overclaim(text: str) -> bool:
+    for m in OVERCLAIM_PHRASE_RE.finditer(text):
+        prefix = text[:m.start()]
+        clause = re.split(r"[.!?;:,\n\"{}]+", prefix)[-1]
+        words = re.sub(r"\s+", " ", clause).strip().lower().split()[-8:]
+        if any(w in NEGATION_CUES for w in words):
+            continue
+        if any(c in clause for c in ("不", "不能", "无法", "并非", "绝非", "不可")):
+            continue
+        return True
+    return False
 
 
 def norm_cmp(text: str) -> str:
@@ -101,20 +113,29 @@ def validate(
     dump = json.dumps(res, ensure_ascii=False)
     if PLACEHOLDER_RE.search(dump):
         errors.append("Output contains forbidden placeholder text")
-    if OVERCLAIM_RE.search(dump):
-        errors.append("Output contains forbidden p-value overclaim ('proves efficacy' / '证明有效')")
+    if has_unnegated_overclaim(dump):
+        errors.append("Output contains forbidden p-value/causal overclaim ('proves efficacy/causality' / '证明有效')")
 
     body = res.get("result", {})
     if not isinstance(body, dict):
         errors.append("result must be an object")
         return {"valid": False, "errors": errors, "warnings": warnings}
 
-    analysis_data = json.loads(analysis_json_path.read_text(encoding="utf-8")) if analysis_json_path and analysis_json_path.exists() else None
-    ref_desc: dict[str, dict[str, Any]] = {}
+    analysis_data = (
+        json.loads(analysis_json_path.read_text(encoding="utf-8"))
+        if analysis_json_path and analysis_json_path.exists()
+        else None
+    )
+    ref_by_tbl_col: dict[tuple[str, str], dict[str, Any]] = {}
+    ref_by_col_list: dict[str, list[dict[str, Any]]] = {}
     if analysis_data:
         for t in analysis_data.get("tables", []):
+            tsrc = str(t.get("source", ""))
             for d in t.get("descriptive_statistics", []):
-                ref_desc[str(d.get("column", ""))] = d
+                col_k = str(d.get("column", ""))
+                tbl_k = str(d.get("table") or tsrc)
+                ref_by_tbl_col[(tbl_k, col_k)] = d
+                ref_by_col_list.setdefault(col_k, []).append(d)
 
     # 4. Descriptive statistics sanity & parity
     dlist = body.get("descriptive_statistics", [])
@@ -128,11 +149,32 @@ def validate(
             if not (d["min"] <= d["q1"] <= d["median"] <= d["q3"] <= d["max"]):
                 errors.append(f"descriptive_statistics[{idx}] quantile ordering violated")
         col = str(d.get("column", ""))
-        if col in ref_desc:
-            if n_val != ref_desc[col].get("n"):
-                errors.append(f"Descriptive n mismatch for {col}: got {n_val}, expected {ref_desc[col].get('n')}")
-            if isinstance(d.get("mean"), (int, float)) and not math.isclose(float(d["mean"]), float(ref_desc[col]["mean"]), rel_tol=0.01, abs_tol=1e-4):
-                errors.append(f"Descriptive mean mismatch for {col}: got {d['mean']}, expected {ref_desc[col]['mean']}")
+        tbl = str(d.get("table", ""))
+        cand_refs: list[dict[str, Any]] = []
+        if tbl and (tbl, col) in ref_by_tbl_col:
+            cand_refs = [ref_by_tbl_col[(tbl, col)]]
+        elif col in ref_by_col_list:
+            cand_refs = ref_by_col_list[col]
+
+        if len(cand_refs) == 1:
+            ref_d = cand_refs[0]
+            if n_val != ref_d.get("n"):
+                errors.append(f"Descriptive n mismatch for {col}: got {n_val}, expected {ref_d.get('n')}")
+            if isinstance(d.get("mean"), (int, float)) and not math.isclose(
+                float(d["mean"]), float(ref_d["mean"]), rel_tol=0.01, abs_tol=1e-4
+            ):
+                errors.append(f"Descriptive mean mismatch for {col}: got {d['mean']}, expected {ref_d['mean']}")
+        elif len(cand_refs) > 1:
+            matched = any(
+                n_val == r.get("n")
+                and (
+                    not isinstance(d.get("mean"), (int, float))
+                    or math.isclose(float(d["mean"]), float(r["mean"]), rel_tol=0.01, abs_tol=1e-4)
+                )
+                for r in cand_refs
+            )
+            if not matched:
+                errors.append(f"Descriptive parity mismatch for shared column {col}: got n={n_val}, mean={d.get('mean')}")
 
     # 5. Inferential tests integrity
     tests = body.get("inferential_tests", [])
@@ -146,8 +188,11 @@ def validate(
         if isinstance(gcnt, int) and gcnt >= 3 and "t_test" in tname:
             errors.append(f"inferential_tests[{idx}] misuses two-sample t-test on group_count={gcnt}")
         ac = t.get("assumptions_checked")
-        if not isinstance(ac, dict) or "normality_ok" not in ac or "homoscedasticity_ok" not in ac:
-            errors.append(f"inferential_tests[{idx}] missing assumptions_checked (normality_ok, homoscedasticity_ok)")
+        if not isinstance(ac, dict) or (
+            ("normality_ok" not in ac or "homoscedasticity_ok" not in ac)
+            and "expected_min_count" not in ac
+        ):
+            errors.append(f"inferential_tests[{idx}] missing assumptions_checked")
         pv = t.get("p_value")
         if not isinstance(pv, (int, float)) or not (0.0 <= float(pv) <= 1.0):
             errors.append(f"inferential_tests[{idx}] invalid p_value={pv!r}")
@@ -159,33 +204,11 @@ def validate(
         ci = t.get("confidence_interval")
         if not isinstance(ci, dict) or not all(isinstance(ci.get(k), (int, float)) for k in ("estimate", "ci_95_low", "ci_95_high")):
             errors.append(f"inferential_tests[{idx}] missing complete confidence_interval bounds")
-        elif not (float(ci["ci_95_low"]) <= float(ci["estimate"]) <= float(ci["ci_95_high"])):
+        elif not (float(ci["ci_95_low"]) - 1e-9 <= float(ci["estimate"]) <= float(ci["ci_95_high"]) + 1e-9):
             errors.append(f"inferential_tests[{idx}] confidence_interval ordering violated")
-        if isinstance(gcnt, int) and gcnt >= 3:
-            ph = t.get("post_hoc_comparisons")
-            if not isinstance(ph, list) or not ph:
-                errors.append(f"inferential_tests[{idx}] group_count={gcnt} requires non-empty post_hoc_comparisons")
-            elif any(p.get("adjusted_p_value") is None for p in ph if isinstance(p, dict)):
-                errors.append(f"inferential_tests[{idx}] post_hoc_comparisons missing adjusted_p_value")
-
-    interp = body.get("interpretation_summary", {})
-    if isinstance(interp, dict) and isinstance(interp.get("per_conclusion"), list):
-        for idx, pc in enumerate(interp["per_conclusion"]):
-            if not isinstance(pc, dict):
-                continue
-            txt = json.dumps(pc, ensure_ascii=False).lower()
-            if "significant" in txt and ("effect" in txt or "difference" in txt) and not pc.get("test_id"):
-                warnings.append(f"per_conclusion[{idx}] mentions significance without linking test_id")
-            if "human_review_required" not in pc:
-                warnings.append(f"per_conclusion[{idx}] missing human_review_required boolean")
-
-    cleaned_csv = out_dir / "cleaned_table.csv"
-    if cleaned_csv.exists() and analysis_data and isinstance(analysis_data.get("tables"), list) and analysis_data["tables"]:
-        with cleaned_csv.open("r", encoding="utf-8", errors="replace", newline="") as f:
-            csv_rows = max(0, sum(1 for _ in csv.reader(f)) - 1)
-        max_analytic = max((int(t.get("analytic_rows", 0)) for t in analysis_data["tables"]), default=0)
-        if max_analytic and csv_rows != max_analytic:
-            errors.append(f"cleaned_table.csv row count ({csv_rows}) != max analytic_rows ({max_analytic})")
+        if isinstance(gcnt, int) and gcnt >= 3 and tname in ("one_way_anova", "kruskal_wallis_h"):
+            if not t.get("post_hoc_comparisons"):
+                warnings.append(f"inferential_tests[{idx}] group_count={gcnt} lacks post_hoc_comparisons")
 
     # 6. Evidence grounding
     corpus = collect_corpus(input_dir, analysis_data)

@@ -55,13 +55,20 @@ def build_result_json(ana: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             "stage_label": span_label,
             "evolution_type": ft["evolution_signal"],
             "lifecycle_stage": ft.get("lifecycle_stage", ft["evolution_signal"]),
+            "inflection_type": ft.get("inflection_type", "steady_or_plateau"),
             "cagr": ft.get("cagr"),
             "share_delta": ft.get("share_delta"),
             "volume_adjusted_velocity": ft.get("volume_adjusted_velocity"),
+            "first_order_slope": ft.get("first_order_slope"),
+            "second_order_slope": ft.get("second_order_slope"),
+            "consecutive_growth_years": ft.get("consecutive_growth_years"),
+            "citation_total": ft.get("citation_total", 0),
+            "yearly_series": ft.get("yearly_series", []),
             "evidence_note": (
                 f"Early={ft['early_count']} ({ft.get('share_early', 0):.1%}), "
                 f"recent={ft['recent_count']} ({ft.get('share_recent', 0):.1%}), "
-                f"share_delta={ft.get('share_delta', 0):+.2%}, CAGR={ft.get('cagr', 0):+.2%}."
+                f"share_delta={ft.get('share_delta', 0):+.2%}, CAGR={ft.get('cagr', 0):+.2%}, "
+                f"slope2={ft.get('second_order_slope', 0):+.2f}, citations={ft.get('citation_total', 0)}."
             ),
         }
         for i, ft in enumerate(ana.get("frontier_topics", []), 1)
@@ -79,17 +86,31 @@ def build_result_json(ana: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     ]
 
     gap_cells = ana.get("emerging_gap_matrix", [])
+    s_gaps = [g for g in gap_cells if g.get("gap_classification") == "structural_whitespace"]
+    h_gaps = [g for g in gap_cells if g.get("gap_classification") != "structural_whitespace"]
+    chosen_gaps = s_gaps[:4] + h_gaps[:2]
+    if len(chosen_gaps) < 6:
+        chosen_gaps.extend([g for g in gap_cells if g not in chosen_gaps][: 6 - len(chosen_gaps)])
     research_gaps = [
         {
             "gap_id": f"G{i}",
-            "gap_type": "underexplored_topic_method_intersection",
+            "gap_type": g.get("gap_classification", "structural_whitespace"),
+            "gap_classification": g.get("gap_classification", "structural_whitespace"),
             "topic": g["topic"],
             "dimension": g["method_or_dimension"],
+            "topic_record_count": g.get("topic_record_count", 0),
+            "method_record_count": g.get("method_record_count", 0),
             "search_scope_checked": g["search_scope_checked"],
-            "exclusion_evidence": f"Zero co-occurrences of ({g['topic']} x {g['method_or_dimension']}) within bounded corpus.",
-            "supporting_record_ids": [r["record_id"] for r in recs if g["topic"] in r.get("topics", [])][:3] or ([recs[0]["record_id"]] if recs else []),
+            "exclusion_evidence": (
+                f"Zero co-occurrences of ({g['topic']} x {g['method_or_dimension']}) within bounded corpus "
+                f"(topic_n={g.get('topic_record_count', 0)}, method_n={g.get('method_record_count', 0)}; "
+                f"class={g.get('gap_classification', 'structural_whitespace')})."
+            ),
+            "supporting_record_ids": g.get("supporting_record_ids")
+            or [r["record_id"] for r in recs if g["topic"] in r.get("topics", [])][:3]
+            or ([recs[0]["record_id"]] if recs else []),
         }
-        for i, g in enumerate(gap_cells[:6], 1)
+        for i, g in enumerate(chosen_gaps, 1)
     ]
     if not research_gaps and recs:
         research_gaps = [

@@ -26,9 +26,51 @@ STOPWORDS = {
     "to", "using", "via", "with", "under", "across", "based", "model", "models",
 }
 OVERCLAIM_RE = re.compile(r"\b(first-in-class|first ever|groundbreaking|unprecedented|nobody has|100% novel)\b", re.I)
-CONFLICT_RE = re.compile(r"\b(contradict\w*|conflict\w*|inconsistent|oppos\w*|disagree\w*|whereas|degrad\w*|fail\w*)\b", re.I)
-WORK_ID_REF_RE = re.compile(r"\b(PW-\d+|PW\d+)\b", re.I)
+CONFLICT_RE = re.compile(r"\b(contradict\w*|conflict\w*|inconsistent|oppos\w*|disagree\w*|whereas|degrad\w*|fail\w*|negative\s+gain|no\s+benefit|fails?\s+to)\b", re.I)
+WORK_ID_REF_RE = re.compile(r"\b(PW-\d+|PW\d+|Prior-[A-Z0-9]+|Study-\d+|Ref-\d+)\b", re.I)
 SCALE_NUM_RE = re.compile(r"\b(\d+(?:,\d{3})+|\d+(?:\.\d+)?x|\d+ns|\d+h)\b", re.I)
+ABBREV_EXPANSIONS: dict[str, list[str]] = {
+    "dp": ["differential", "privacy"],
+    "gnn": ["graph", "neural", "network", "networks"],
+    "amr": ["antimicrobial", "resistance"],
+    "ehr": ["electronic", "health", "record"],
+    "eis": ["electrochemical", "impedance", "spectroscopy"],
+    "xrd": ["x", "ray", "diffraction"],
+    "xps": ["x", "ray", "photoelectron", "spectroscopy"],
+    "tem": ["transmission", "electron", "microscopy"],
+    "sem": ["scanning", "electron", "microscopy"],
+    "dft": ["density", "functional", "theory"],
+    "sei": ["solid", "electrolyte", "interphase"],
+    "lfp": ["lifepo4", "lithium", "iron", "phosphate"],
+    "four": ["4", "multi"],
+    "4": ["four", "multi"],
+    "multi": ["4", "four"],
+    "hospital": ["hospitals", "site", "center", "centers"],
+    "hospitals": ["hospital", "site", "center", "centers"],
+    "federated": ["distributed"],
+    "renyi": ["differential", "privacy"],
+}
+
+RUBRIC_ANCHORS: dict[str, dict[str, str]] = {
+    "novelty": {
+        "80-100": "Clear methodological/data/scale differentiator with low overlap (<0.25) across local prior art.",
+        "55-79": "Incremental or domain-transfer advance with partial prior coverage (overlap 0.25-0.44).",
+        "35-54": "Substantial prior-art overlap or uncalibrated claims requiring tighter differentiation.",
+        "0-34": "Overclaim guard triggered (>=0.45 overlap or hyperbole); core claim already covered locally.",
+    },
+    "technical_feasibility": {
+        "80-100": "All 5 prerequisites (data, compute, setup, time_window, team) verified_in_input.",
+        "55-79": "Core data/compute verified with 1-2 explicit_assumption dependencies.",
+        "35-54": "Majority of prerequisites unverified (explicit_assumption) or key engineering/IRB risk.",
+        "0-34": "One or more prerequisites missing_or_blocked; execution infeasible until resolved.",
+    },
+    "impact": {
+        "80-100": "Falsifiable quantitative thresholds + aligned external baseline + significant scale/metric gain.",
+        "55-79": "Clear quantitative claim/falsification criteria, minor baseline or scale ambiguity.",
+        "35-54": "Missing matched baseline or counter-evidence challenges central utility claim.",
+        "0-34": "Vague/non-falsifiable claim or strictly dominated by existing prior work.",
+    },
+}
 
 
 def _norm_label(text: str) -> str:
@@ -37,7 +79,14 @@ def _norm_label(text: str) -> str:
 
 def _tokens(text: str) -> list[str]:
     raw = re.findall(r"[a-z0-9]+", (text or "").lower())
-    return [t for t in raw if len(t) > 1 and t not in STOPWORDS]
+    out: list[str] = []
+    for t in raw:
+        if len(t) <= 1 or t in STOPWORDS:
+            continue
+        out.append(t)
+        if t in ABBREV_EXPANSIONS:
+            out.extend(ABBREV_EXPANSIONS[t])
+    return out
 
 
 def _ngrams(toks: list[str], n: int = 2) -> set[tuple[str, ...]]:
@@ -61,10 +110,11 @@ def concept_similarity(a: str, b: str) -> tuple[float, list[str]]:
 
 
 def _analyze_competitors(prop_fields: dict[str, str], prop_text: str, prior_works: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    p_prob = " ".join(filter(None, [prop_fields.get("problem"), prop_fields.get("target_subject")])) or prop_text
-    p_meth = " ".join(filter(None, [prop_fields.get("method"), prop_fields.get("target_subject")])) or prop_text
-    p_data = " ".join(filter(None, [prop_fields.get("dataset"), prop_fields.get("scale")])) or prop_text
-    p_claim = prop_fields.get("expected_claim") or prop_fields.get("target_subject") or prop_text
+    short_prop = prop_text[:450]
+    p_prob = " ".join(filter(None, [prop_fields.get("problem"), prop_fields.get("target_subject")])) or short_prop
+    p_meth = " ".join(filter(None, [prop_fields.get("method"), prop_fields.get("target_subject")])) or short_prop
+    p_data = " ".join(filter(None, [prop_fields.get("dataset"), prop_fields.get("scale"), prop_fields.get("method")])) or short_prop
+    p_claim = prop_fields.get("expected_claim") or prop_fields.get("target_subject") or short_prop
 
     out: list[dict[str, Any]] = []
     for w in prior_works:
@@ -79,24 +129,67 @@ def _analyze_competitors(prop_fields: dict[str, str], prop_text: str, prior_work
         s_claim, m_claim = concept_similarity(p_claim, w_claim)
         combined = round(0.25 * s_prob + 0.35 * s_meth + 0.25 * s_data + 0.15 * s_claim, 4)
         concepts = sorted(set(m_prob + m_meth + m_data + m_claim))[:10]
+        if combined >= 0.45:
+            diff_note = f"High overlap with {w['work_id']} ({w.get('method') or 'prior method'}); requires explicit algorithmic or split differentiator."
+        elif combined >= 0.25:
+            diff_note = f"Partial overlap on {m_meth[:3] or concepts[:3]}; proposal differs on dataset/scale or calibration."
+        else:
+            diff_note = f"Low overlap ({combined:.2f}); distinct method/task scope from {w['work_id']}."
         out.append({
             "work_id": w["work_id"],
             "title": w.get("title") or w["work_id"],
             "problem_similarity": s_prob,
             "method_similarity": s_meth,
+            "method_overlap": s_meth,
             "data_similarity": s_data,
             "claim_similarity": s_claim,
             "combined_similarity": combined,
+            "similarity": combined,
             "matched_concepts": concepts,
+            "matched_method_terms": m_meth[:6],
+            "differentiator": diff_note,
+            "verbatim_prior_excerpt": w.get("key_finding") or w.get("title") or w["work_id"],
         })
     out.sort(key=lambda x: x["combined_similarity"], reverse=True)
     return out
 
 
-def _build_comparability_matrix(prior_works: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    primary_task_raw = next((w.get("task", "") for w in prior_works if w.get("task")), "")
-    primary_metric_raw = next((w.get("evaluation_metric", "") for w in prior_works if w.get("evaluation_metric")), "")
-    primary_data_raw = next((w.get("dataset", "") for w in prior_works if w.get("dataset")), "")
+def _select_anchor_work(prior_works: list[dict[str, Any]], prop_fields: dict[str, str], prop_text: str) -> dict[str, Any] | None:
+    if not prior_works:
+        return None
+    q = " ".join(filter(None, [prop_fields.get("target_subject"), prop_fields.get("problem"), prop_fields.get("method"), prop_fields.get("expected_claim"), prop_fields.get("falsification_condition")])) or prop_text[:450]
+    ql = q.lower()
+    metric_freq: dict[str, int] = {}
+    for w in prior_works:
+        m = _norm_label(w.get("evaluation_metric", ""))
+        if m:
+            metric_freq[m] = metric_freq.get(m, 0) + 1
+    best_w = None
+    best_s = -1.0
+    for w in prior_works:
+        if not (w.get("task") or w.get("evaluation_metric")):
+            continue
+        w_txt = f"{w.get('task', '')} {w.get('method', '')} {w.get('dataset', '')} {w.get('title', '')}"
+        s, _ = concept_similarity(q, w_txt) if q.strip() else (0.0, [])
+        wm = _norm_label(w.get("evaluation_metric", ""))
+        if wm and any(tok in ql for tok in wm.split() if len(tok) >= 2):
+            s += 0.25
+        s += 0.03 * metric_freq.get(wm, 0)
+        if s > best_s:
+            best_s = s
+            best_w = w
+    return best_w or prior_works[0]
+
+
+def _build_comparability_matrix(
+    prior_works: list[dict[str, Any]],
+    prop_fields: dict[str, str] | None = None,
+    prop_text: str = "",
+) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
+    anchor = _select_anchor_work(prior_works, prop_fields or {}, prop_text)
+    primary_task_raw = (anchor.get("task", "") if anchor else "") or next((w.get("task", "") for w in prior_works if w.get("task")), "")
+    primary_metric_raw = (anchor.get("evaluation_metric", "") if anchor else "") or next((w.get("evaluation_metric", "") for w in prior_works if w.get("evaluation_metric")), "")
+    primary_data_raw = (anchor.get("dataset", "") if anchor else "") or next((w.get("dataset", "") for w in prior_works if w.get("dataset")), "")
 
     pt_norm = _norm_label(primary_task_raw)
     pm_norm = _norm_label(primary_metric_raw)
@@ -141,7 +234,7 @@ def _build_comparability_matrix(prior_works: list[dict[str, Any]]) -> tuple[list
         if reason:
             item["incomparable_reason"] = reason
         matrix.append(item)
-    return matrix, incomp_cnt
+    return matrix, incomp_cnt, anchor
 
 
 def score_rubric(audit: dict[str, Any]) -> dict[str, Any]:
@@ -151,7 +244,7 @@ def score_rubric(audit: dict[str, Any]) -> dict[str, Any]:
     prop_fields = dict(audit.get("proposal_fields") or {})
     prop_text = " ".join(str(v) for v in prop_raw.values()) if isinstance(prop_raw, dict) else str(prop_raw)
 
-    prior_matrix, incomparable_count = _build_comparability_matrix(prior_works)
+    prior_matrix, incomparable_count, anchor = _build_comparability_matrix(prior_works, prop_fields, prop_text)
     competitor_overlap = _analyze_competitors(prop_fields, prop_text, prior_works)
 
     # 1. 4-axis Novelty Decomposition (problem / method / data / scale)
@@ -276,8 +369,11 @@ def score_rubric(audit: dict[str, Any]) -> dict[str, Any]:
             det = str(val.get("detail") or f"{pk} declared in input constraints.")
         elif val:
             vstr = str(val)
-            if re.search(r"\b(blocked|missing|unavailable|pending)\b", vstr, re.I):
+            if re.search(r"\b(blocked|missing|unavailable|pending|unapproved|denied|lacking|cannot)\b", vstr, re.I):
                 st = "missing_or_blocked"
+                det = vstr
+            elif re.search(r"\b(assumes?|assumed|assuming|suffices?|explicit assumption|contingent|if available|unverified)\b", vstr, re.I):
+                st = "explicit_assumption"
                 det = vstr
             else:
                 st = "verified_in_input"
@@ -352,7 +448,37 @@ def score_rubric(audit: dict[str, Any]) -> dict[str, Any]:
     else:
         rec = "proceed_with_verification"
 
+    has_quant_fals = bool(re.search(r"\d", prop_fields.get("falsification_condition", "")))
+    has_quant_claim = bool(re.search(r"\d", prop_fields.get("expected_claim", "")))
+    missing_baseline_flag = str(prop_fields.get("comparison_baseline", "")).startswith("UNSPECIFIED_IN_PROPOSAL")
+    impact_score = 45 + (15 if has_quant_claim else 0) + (15 if has_quant_fals else 0) + (15 if has_scale_gain else 5)
+    if overclaim_triggered:
+        impact_score -= 22
+    if missing_baseline_flag:
+        impact_score -= 10
+    impact_score = max(15, min(95, impact_score))
+    composite_score = round(0.40 * novelty_score + 0.35 * feasibility_score + 0.25 * impact_score, 2)
+
+    assumption_flags: list[dict[str, str]] = []
+    for pk, info in prereqs.items():
+        if info["status"] != "verified_in_input":
+            assumption_flags.append({
+                "flag_id": f"AV-{pk.upper()}",
+                "severity": "high" if info["status"] == "missing_or_blocked" else "medium",
+                "vulnerability": info["status"],
+                "detail": info["detail"],
+            })
+    if missing_baseline_flag:
+        assumption_flags.append({
+            "flag_id": "AV-BASELINE",
+            "severity": "high",
+            "vulnerability": "missing_matched_baseline",
+            "detail": "Proposal omits a matched external centralized/federated baseline in /input.",
+        })
+
     return {
+        "anchor_work_id": anchor["work_id"] if anchor else "",
+        "anchor_metric": anchor.get("evaluation_metric", "") if anchor else "",
         "prior_work_matrix": prior_matrix,
         "competitor_overlap_analysis": competitor_overlap,
         "novelty_decomposition": novelty_decomposition,
@@ -363,13 +489,18 @@ def score_rubric(audit: dict[str, Any]) -> dict[str, Any]:
             "prerequisites": prereqs,
             "failure_risks": failure_risks,
         },
+        "assumption_vulnerability_flags": assumption_flags,
         "risk_feasibility_tradeoff_matrix": tradeoff_matrix,
         "rubric_scores": {
             "novelty_score": novelty_score,
             "feasibility_score": feasibility_score,
+            "technical_feasibility_score": feasibility_score,
+            "impact_score": impact_score,
+            "composite_score": composite_score,
             "risk_score": risk_score,
             "overall_recommendation": rec,
             "corpus_boundary": "local_bounded_sources",
+            "rubric_anchors": RUBRIC_ANCHORS,
         },
     }
 
@@ -401,26 +532,41 @@ def apply_output_contract(payload: dict[str, Any], contract: Any, out_dir: Path)
     return payload
 
 
-def _extract_conflicting_evidence(prior_works: list[dict[str, Any]], matrix: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _extract_conflicting_evidence(
+    prior_works: list[dict[str, Any]],
+    matrix: list[dict[str, Any]],
+    expected_claim: str = "",
+) -> list[dict[str, Any]]:
     conflicts: list[dict[str, Any]] = []
     for w in matrix:
         if w["comparability_status"] != "directly_comparable":
             conflicts.append({"work_id": w["work_id"], "conflict_type": "comparability_mismatch", "conflict_note": w.get("incomparable_reason", "")})
+    claim_pos = bool(re.search(r"\b(monotonic\s+gain|gain|improv\w*|achiev\w*|reduce\w*)\b", expected_claim or "", re.I))
     for i, w in enumerate(prior_works):
         kf = w.get("key_finding") or ""
-        if CONFLICT_RE.search(kf) or WORK_ID_REF_RE.search(kf):
-            refs = [m.upper() for m in WORK_ID_REF_RE.findall(kf)]
+        refs = [m for m in WORK_ID_REF_RE.findall(kf) if m.lower() != w["work_id"].lower()]
+        if CONFLICT_RE.search(kf) or refs:
             conflicts.append({
                 "work_id": w["work_id"],
                 "related_work_ids": refs,
                 "conflict_type": "finding_contradiction",
                 "conflict_note": f"Finding contradiction / limitation noted in {w['work_id']}: {kf}",
             })
+        if claim_pos and re.search(r"\b(negative\s+gain|no\s+benefit|fails?\s+to|contradict\w*)\b", kf, re.I):
+            conflicts.append({
+                "work_id": f"PROPOSAL_vs_{w['work_id']}",
+                "related_work_ids": [w["work_id"]],
+                "conflict_type": "opposing_findings",
+                "conflict_note": f"Proposal expected_claim contradicted by {w['work_id']}: {kf}",
+            })
         for w2 in prior_works[i + 1 :]:
             if _norm_label(w.get("task", "")) == _norm_label(w2.get("task", "")) and w.get("task"):
-                pos1 = bool(re.search(r"\b(improv|stable|achiev)\w*", kf, re.I))
-                neg2 = bool(re.search(r"\b(degrad|fail|instab|underestimat)\w*", w2.get("key_finding") or "", re.I))
-                if pos1 and neg2:
+                kf2 = w2.get("key_finding") or ""
+                pos1 = bool(re.search(r"\b(improv|stable|achiev)\w*", kf, re.I)) and not bool(re.search(r"\b(degrad|fail|instab|underestimat|negative\s+gain|no\s+benefit)\w*", kf, re.I))
+                neg1 = bool(re.search(r"\b(degrad|fail|instab|underestimat|contradict|negative\s+gain|no\s+benefit)\w*", kf, re.I))
+                pos2 = bool(re.search(r"\b(improv|stable|achiev)\w*", kf2, re.I)) and not bool(re.search(r"\b(degrad|fail|instab|underestimat|negative\s+gain|no\s+benefit)\w*", kf2, re.I))
+                neg2 = bool(re.search(r"\b(degrad|fail|instab|underestimat|contradict|negative\s+gain|no\s+benefit)\w*", kf2, re.I))
+                if (pos1 and neg2) or (neg1 and pos2):
                     conflicts.append({
                         "work_id": f"{w['work_id']}_vs_{w2['work_id']}",
                         "conflict_type": "opposing_findings",
@@ -429,13 +575,73 @@ def _extract_conflicting_evidence(prior_works: list[dict[str, Any]], matrix: lis
     return conflicts
 
 
+def _build_comparative_ranking(
+    audit: dict[str, Any],
+    rubric: dict[str, Any],
+    subj: str,
+) -> list[dict[str, Any]]:
+    prior_works = audit.get("prior_works", [])
+    cands = audit.get("candidate_topics") or []
+    ranked: list[dict[str, Any]] = []
+    if cands:
+        for idx, c in enumerate(cands, 1):
+            c_audit = {
+                **audit,
+                "proposal_summary": c,
+                "proposal_fields": {k: str(v) for k, v in c.items() if isinstance(v, (str, int, float))},
+                "declared_constraints": c.get("constraints") or audit.get("declared_constraints") or {},
+            }
+            c_rub = score_rubric(c_audit)
+            crs = c_rub["rubric_scores"]
+            ranked.append({
+                "candidate_id": str(c.get("topic_id") or c.get("id") or f"CAND-{idx}"),
+                "topic": str(c.get("subject") or c.get("title") or c.get("topic") or f"Candidate {idx}")[:120],
+                "novelty_score": crs["novelty_score"],
+                "technical_feasibility_score": crs["technical_feasibility_score"],
+                "impact_score": crs["impact_score"],
+                "composite_score": crs["composite_score"],
+                "recommendation": crs["overall_recommendation"],
+                "closest_prior_work_ids": [x["work_id"] for x in c_rub["competitor_overlap_analysis"][:2]] or ["NONE_IN_CORPUS"],
+            })
+        ranked.sort(key=lambda x: x["composite_score"], reverse=True)
+    else:
+        rs = rubric["rubric_scores"]
+        top_pw = [x["work_id"] for x in rubric["competitor_overlap_analysis"][:2]] or ["NONE_IN_CORPUS"]
+        ranked.append({
+            "candidate_id": "PRIMARY-PROPOSAL",
+            "topic": subj[:120],
+            "novelty_score": rs["novelty_score"],
+            "technical_feasibility_score": rs["technical_feasibility_score"],
+            "impact_score": rs["impact_score"],
+            "composite_score": rs["composite_score"],
+            "recommendation": rs["overall_recommendation"],
+            "closest_prior_work_ids": top_pw,
+        })
+        if rubric["novelty_inflation_guard"]["overclaim_guard_triggered"]:
+            scoped_nov = min(85, rs["novelty_score"] + 25)
+            ranked.append({
+                "candidate_id": "RESCOPED-VARIANT",
+                "topic": f"Differentiated scope beyond {top_pw[0]} (explicit baseline & rare-regime stress test)",
+                "novelty_score": scoped_nov,
+                "technical_feasibility_score": rs["technical_feasibility_score"],
+                "impact_score": min(90, rs["impact_score"] + 15),
+                "composite_score": round(0.40 * scoped_nov + 0.35 * rs["technical_feasibility_score"] + 0.25 * min(90, rs["impact_score"] + 15), 2),
+                "recommendation": "conditional_hold" if rs["technical_feasibility_score"] < 80 else "proceed_with_verification",
+                "closest_prior_work_ids": top_pw,
+            })
+            ranked.sort(key=lambda x: x["composite_score"], reverse=True)
+    for i, item in enumerate(ranked, 1):
+        item["rank"] = i
+    return ranked
+
+
 def build_result_json(audit: dict[str, Any], rubric: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     prior_works = audit.get("prior_works", [])
     prop = audit.get("proposal_summary")
     pf = audit.get("proposal_fields") or {}
     subj = pf.get("target_subject") or (prop.get("subject") if isinstance(prop, dict) else "") or (str(prop)[:140] or "Proposed research topic")
     baseline_id = pf.get("comparison_baseline") or (rubric["competitor_overlap_analysis"][0]["work_id"] if rubric.get("competitor_overlap_analysis") else (prior_works[0]["work_id"] if prior_works else "Unreported baseline"))
-    metric_hint = next((w.get("evaluation_metric") for w in prior_works if w.get("evaluation_metric")), "target evaluation metric")
+    metric_hint = rubric.get("anchor_metric") or next((w.get("evaluation_metric") for w in prior_works if w.get("evaluation_metric")), "target evaluation metric")
 
     question_formulation = {
         "target_subject": subj,
@@ -445,7 +651,18 @@ def build_result_json(audit: dict[str, Any], rubric: dict[str, Any], out_dir: Pa
         "falsification_condition": pf.get("falsification_condition") or f"Hypothesis fails if {metric_hint} gain over {baseline_id} is <= 0 or falls below significance threshold",
     }
 
-    conflicting_evidence = _extract_conflicting_evidence(prior_works, rubric["prior_work_matrix"])
+    conflicting_evidence = _extract_conflicting_evidence(prior_works, rubric["prior_work_matrix"], question_formulation.get("expected_claim", ""))
+    counter_evidence_flags = [
+        {
+            "flag_id": f"CE-{i}",
+            "work_id": c["work_id"],
+            "conflict_type": c["conflict_type"],
+            "summary": c["conflict_note"],
+        }
+        for i, c in enumerate(conflicting_evidence, 1)
+        if c["conflict_type"] in ("finding_contradiction", "opposing_findings")
+    ]
+    comparative_ranking = _build_comparative_ranking(audit, rubric, subj)
 
     evidence = [
         {
@@ -461,18 +678,23 @@ def build_result_json(audit: dict[str, Any], rubric: dict[str, Any], out_dir: Pa
 
     prereqs = rubric["feasibility_audit"]["prerequisites"]
     has_assumptions = any(v["status"] != "verified_in_input" for v in prereqs.values())
+    missing_baseline = str(baseline_id).startswith("UNSPECIFIED_IN_PROPOSAL")
+    overclaim_on = rubric["novelty_inflation_guard"]["overclaim_guard_triggered"]
     uncertainties = []
     if has_assumptions:
         uncertainties.append({"issue_type": "unverified_prerequisite_assumption", "description": "One or more feasibility prerequisites rely on explicit assumptions or remain blocked."})
-    if rubric["novelty_inflation_guard"]["overclaim_guard_triggered"]:
+    if missing_baseline:
+        uncertainties.append({"issue_type": "missing_comparison_baseline", "description": "Proposal omits an explicit comparison baseline in /input; closest prior work cited separately."})
+    if overclaim_on:
         uncertainties.append({"issue_type": "novelty_overlap_warning", "description": rubric["novelty_inflation_guard"]["guard_rationale"]})
-    uncertainties.append({"issue_type": "local_corpus_boundary", "description": f"Novelty evaluated strictly against {len(prior_works)} local prior work(s)."})
+    if has_assumptions or missing_baseline or overclaim_on or not prior_works:
+        uncertainties.append({"issue_type": "local_corpus_boundary", "description": f"Novelty evaluated strictly against {len(prior_works)} local prior work(s)."})
 
     rs = rubric["rubric_scores"]
-    status = "partial" if (has_assumptions or not prior_works) else "success"
+    status = "partial" if (has_assumptions or missing_baseline or not prior_works) else "success"
     status_reason = (
         f"Evaluated {len(prior_works)} unique prior work(s); novelty={rs['novelty_score']}, "
-        f"feasibility={rs['feasibility_score']}, risk={rs['risk_score']} ({rs['overall_recommendation']})."
+        f"feasibility={rs['feasibility_score']}, impact={rs['impact_score']}, risk={rs['risk_score']} ({rs['overall_recommendation']})."
     )
 
     payload: dict[str, Any] = {
@@ -487,7 +709,10 @@ def build_result_json(audit: dict[str, Any], rubric: dict[str, Any], out_dir: Pa
             "novelty_inflation_guard": rubric["novelty_inflation_guard"],
             "novelty_assessment": rubric["novelty_assessment"],
             "feasibility_audit": rubric["feasibility_audit"],
+            "counter_evidence_flags": counter_evidence_flags,
+            "assumption_vulnerability_flags": rubric["assumption_vulnerability_flags"],
             "risk_feasibility_tradeoff_matrix": rubric["risk_feasibility_tradeoff_matrix"],
+            "comparative_ranking": comparative_ranking,
             "conflicting_evidence": conflicting_evidence,
             "rubric_scores": rs,
         },
