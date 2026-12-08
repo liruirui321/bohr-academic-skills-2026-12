@@ -30,10 +30,81 @@ VALID_VERIFY_STATUS = {"verified_defect", "pending_review", "passed", "not_appli
 VALID_STATUS_CODES = {"success", "partial", "unable_to_determine", "refused", "failed"}
 VAGUE_REC_RE = re.compile(r"^(?:建议修改|请修改|建议核实|建议完善|建议补充|needs\s+revision|please\s+fix|check\s+this)\.?$", re.IGNORECASE)
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
-NUM_TOKEN_RE = re.compile(r"(?:\b[Nn]\s*=\s*\d+(?:\.\d+)?|\bp\s*[<=>]\s*0?\.\d+|\b\d+(?:\.\d+)?\s*%|\[\d+\])")
+NUM_TOKEN_RE = re.compile(r"(?:\b[Nn]\s*=\s*\d+(?:\.\d+)?|\bp\s*[<=>]\s*0?\.\d+|[+-]?\b\d+(?:\.\d+)?\s*%|[+-]\d+(?:\.\d+)?\s*%|\b(?:SD|SEM)\b|\[\d+\])")
+SUMMARY_CLEAN_RE = re.compile(r"\b(?:all\s+claims\s+supported|no\s+defects(?:\s+found)?|no\s+issues\s+found)\b", re.I)
+SUMMARY_DEFECT_VERB_RE = re.compile(r"\b(?:detected|found|identified|flagged)\b", re.I)
+SUMMARY_NEG_PREFIX_RE = re.compile(r"(?:\bno|\bwithout|\bzero|\bnone|\b0)\s+$", re.I)
+SUMMARY_DEFECT_SPECS: list[tuple[str, re.Pattern[str], re.Pattern[str]]] = [
+    ("retraction", re.compile(r"\bretract(?:ed|ion)\b|\bwithdrawn\b", re.I), re.compile(r"retract|withdraw", re.I)),
+    ("erratum", re.compile(r"\berrat(?:um|a)\b|\bcorrigend(?:um|a)\b", re.I), re.compile(r"errat|corrigend", re.I)),
+    ("negation_flip", re.compile(r"negation\s*(?:flip|mismatch|drift)|altered\s+negation", re.I), re.compile(r"negation_flip|negation", re.I)),
+    ("dropped_condition", re.compile(r"dropped\s+(?:qualifying\s+)?condition|omitted\s+condition", re.I), re.compile(r"dropped_condition|qualifying.*condition|dropped.*condition|only\s+(?:at|in|when)|pH\s*<", re.I)),
+    ("sign/metric_swap", re.compile(r"sign/metric\s*(?:swap|mismatch)", re.I), re.compile(r"direction_flip|statistical_metric_swap|sign\s+(?:flip|swap)|metric\s+swap|\b(?:SD|SEM|IQR|HR|OR|RR)\b", re.I)),
+    ("sign_or_direction_flip", re.compile(r"(?<!/)\bsign\s*(?:swap|flip)|direction\s*flip|flipped\s+sign", re.I), re.compile(r"direction_flip|sign\s+(?:flip|swap)|flipped", re.I)),
+    ("metric_swap", re.compile(r"(?<!sign/)\b(?:statistical\s+)?metric\s*(?:swap|mismatch)|\bSD\s*(?:vs|/)\s*SEM\b|\bHR\s*(?:vs|/)\s*OR\b", re.I), re.compile(r"statistical_metric_swap|metric\s+swap|\b(?:SD|SEM|IQR|HR|OR|RR)\b", re.I)),
+    ("unit/value_swap", re.compile(r"unit/value\s*(?:swap|mismatch)", re.I), re.compile(r"unit_mismatch|numeric_value_mismatch|numeric_pct_mismatch|unit\s+(?:swap|mismatch)|value\s+(?:swap|mismatch)", re.I)),
+    ("unit_mismatch", re.compile(r"\bunit\s*(?:swap|mismatch)(?!/)", re.I), re.compile(r"unit_mismatch|unit\s+(?:swap|mismatch)", re.I)),
+    ("value_mismatch", re.compile(r"(?<!unit/)\b(?:numeric\s+)?value\s*(?:swap|mismatch)", re.I), re.compile(r"numeric_value_mismatch|numeric_pct_mismatch|value\s+(?:swap|mismatch)", re.I)),
+    ("extrapolation_or_scope", re.compile(r"\bextrapolation\b|scope\s+inflation", re.I), re.compile(r"extrapolation|scope_inflation|scope|in\s+vitro|observational|causal|generaliz", re.I)),
+    ("misattribution", re.compile(r"misattribution|author[- ]year\s+mismatch", re.I), re.compile(r"misattribution|author[- ]year|belongs\s+to|lists\s+year|year\s+\d{4}", re.I)),
+    ("secondary_laundering", re.compile(r"(?:secondary\s+(?:citation\s+)?)?laundering", re.I), re.compile(r"laundering|secondary\s+(?:citation|review)", re.I)),
+    ("preprint_misuse", re.compile(r"\bpreprint\b", re.I), re.compile(r"preprint|biorxiv|medrxiv|arxiv", re.I)),
+    ("orphan_reference", re.compile(r"orphan\s+(?:missing\s+)?ref|missing\s+reference", re.I), re.compile(r"orphan|absent\s+from\s+the\s+bibliography|missing\s+ref", re.I)),
+    ("cross_section_conflict", re.compile(r"\bN\s+mismatch|sample\s+size\s+(?:mismatch|contradiction)|cross[- ]section\s+conflict", re.I), re.compile(r"sample_size|N\s*=|n\s*=|cross[- ]section", re.I)),
+]
+
+
+def check_summary_consistency(res_obj: dict[str, Any], findings: list[Any], errors: list[str]) -> None:
+    sum_val = res_obj.get("summary")
+    if isinstance(sum_val, dict):
+        summary_text = " ".join(str(v) for v in sum_val.values() if isinstance(v, str))
+    elif isinstance(sum_val, str):
+        summary_text = sum_val
+    else:
+        summary_text = ""
+    if not summary_text.strip():
+        return
+
+    defect_findings = [
+        f for f in findings
+        if isinstance(f, dict) and f.get("category") != "passed" and f.get("verification_status") != "passed"
+    ]
+    defect_blob = "\n".join(
+        " ".join([
+            " ".join(str(x) for x in (f.get("parity_flags") or [])),
+            str(f.get("conflict_type") or ""),
+            str(f.get("facet") or ""),
+            str(f.get("category") or ""),
+            str(f.get("severity_rationale") or ""),
+            str(f.get("claim_or_target") or ""),
+            str(f.get("judgment_basis") or ""),
+            str(f.get("recommendation") or ""),
+        ])
+        for f in defect_findings
+    )
+
+    if SUMMARY_CLEAN_RE.search(summary_text) and defect_findings:
+        errors.append("SUMMARY_HIDES_FINDINGS: summary claims all supported/no defects while defect findings exist")
+    elif SUMMARY_DEFECT_VERB_RE.search(summary_text) and not SUMMARY_CLEAN_RE.search(summary_text) and not defect_findings:
+        errors.append("SUMMARY_CLAIMS_DEFECTS_WITHOUT_FINDINGS: summary claims defects but findings[] has no defect entries")
+
+    missing_defs: list[str] = []
+    for label, sum_pat, find_pat in SUMMARY_DEFECT_SPECS:
+        matched_pos = False
+        for m in sum_pat.finditer(summary_text):
+            prefix = summary_text[max(0, m.start() - 16) : m.start()]
+            if not SUMMARY_NEG_PREFIX_RE.search(prefix):
+                matched_pos = True
+                break
+        if matched_pos and not find_pat.search(defect_blob):
+            missing_defs.append(label)
+    if missing_defs:
+        errors.append(f"SUMMARY_UNENUMERATED_DEFECTS: summary claims {missing_defs} not enumerated in findings[]")
 
 
 def norm_ws(text: str) -> str:
+    if "\\u" in text:
+        text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -257,6 +328,8 @@ def audit_output(
 
     if not findings and not (res_obj.get("pending_review_items") or res_obj.get("unchecked_items")):
         warnings.append("NO_FINDINGS_OR_UNCHECKED_ITEMS")
+
+    check_summary_consistency(res_obj, findings, errors)
 
     ok = len(errors) == 0
     report = {

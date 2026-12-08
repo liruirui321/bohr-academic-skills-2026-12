@@ -1,15 +1,28 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "facet_operators": {
     "intra_facet_join": "OR",
     "inter_facet_join": "AND",
     "recommended_fields": ["title", "abstract", "keywords"],
-    "narrow_field_warnings": ["title_only", "author_only"]
+    "narrow_field_warnings": ["title_only", "title", "author_only"]
   },
   "expansion_strategies": [
-    {"strategy": "acronym_pair", "description": "Include both full term and acronym."},
-    {"strategy": "spelling_variant", "description": "Include British/American and hyphenation variants."},
+    {"strategy": "acronym_pair", "description": "Extract and pair full term and acronym (e.g., 'Solid Electrolyte Interphase (SEI)')."},
+    {"strategy": "spelling_variant", "description": "Include British/American and hyphenation/spacing variants."},
     {"strategy": "cross_lingual", "description": "Pair English technical terms with Chinese equivalents when bilingual corpus exists."},
-    {"strategy": "hierarchical_broader_term", "description": "Include parent/sibling concept when narrow query returns zero hits."}
+    {"strategy": "morphological_plural", "description": "Include singular/plural and domain stem variants without over-broadening."}
+  ],
+  "us_uk_pairs": [
+    ["behaviour", "behavior"],
+    ["colour", "color"],
+    ["modelling", "modeling"],
+    ["catalogue", "catalog"],
+    ["analyse", "analyze"],
+    ["catalyse", "catalyze"],
+    ["vapour", "vapor"],
+    ["fibre", "fiber"],
+    ["optimisation", "optimization"],
+    ["characterisation", "characterization"],
+    ["stabilisation", "stabilization"]
   ]
 }

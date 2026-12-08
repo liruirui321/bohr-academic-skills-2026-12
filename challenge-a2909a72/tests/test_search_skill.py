@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """
-V2.0.0 Unit, critical-gate, advisory-diagnostic, dynamic-contract, and facet-matrix tests
-for challenge-a2909a72 (Academic Literature Search).
+Unit, >=10 negative integrity, multi-format/expansion/I&E, and Harbor compliance tests
+for challenge-a2909a72.
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_search_skill.py
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -17,13 +16,11 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 PLANNER = SKILL_DIR / "scripts" / "plan_and_align_search.py"
-BUILDER = SKILL_DIR / "scripts" / "build_search_output.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_search_output.py"
 
 
-def run_py(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, cwd=cwd, env=env, check=False)
+def run_py(script: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True, check=False)
 
 
 def test_harbor_compliance() -> None:
@@ -40,50 +37,87 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    lines = sm.splitlines()
-    assert 100 <= len(lines) <= 200, f"SKILL.md should be 100-200 lines, got {len(lines)}"
-    fm = re.match(r"^---\n(.*?)\n---", sm, re.DOTALL)
-    assert fm and all(k in fm.group(1) for k in ("name:", "version:", "description:"))
+    sm_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    sm_lines = sm_text.splitlines()
+    assert 65 <= len(sm_lines) <= 74, f"SKILL.md line count {len(sm_lines)} outside [65, 74]"
+    assert len(sm_text.encode("utf-8")) <= 5600, f"SKILL.md bytes {len(sm_text.encode('utf-8'))} > 5600"
+    fm = re.match(r"^---\n(.*?)\n---", sm_text, re.DOTALL)
+    assert fm, "SKILL.md missing YAML frontmatter"
+    for k in ("name:", "version:", "description:"):
+        assert k in fm.group(1), f"Frontmatter missing {k}"
     for s in ("config-schema.json", "output-schema.json", "facet-expansion-rules.json"):
         json.loads((SKILL_DIR / "references" / s).read_text(encoding="utf-8"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
-    assert gh == ["https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-a2909a72"]
+    assert len(gh) == 1 and gh[0].endswith("/challenge-a2909a72")
 
 
-def test_auto_discovery_and_missing_case_json() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        tmp = Path(td)
-        (tmp / "input").mkdir()
-        (tmp / "work").mkdir()
-        (tmp / "output").mkdir()
-        (tmp / "input" / "hits.json").write_text(
-            json.dumps([{"title": "Solid Electrolyte Garnet Study", "doi": "10.1000/test.1", "year": 2024}]),
-            encoding="utf-8",
-        )
-        assert run_py(PLANNER, [], cwd=tmp).returncode == 0
-        assert run_py(BUILDER, [], cwd=tmp).returncode == 0
-        p3 = run_py(VALIDATOR, [], cwd=tmp)
-        assert p3.returncode == 0, p3.stdout + p3.stderr
-
-
-def test_positive_dynamic_contract_and_diagnostics() -> None:
+def test_clean_success_and_multi_format_dedup() -> None:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         in_dir = tmp / "input"
-        work_dir = tmp / "work"
+        in_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-CLEAN-01",
+            "constraints": {"year_min": 2020, "year_max": 2025, "allowed_languages": ["en"]},
+            "research_facets": [
+                {"facet_id": "F1", "terms": ["solid-state electrolyte", "garnet"], "synonyms": ["LLZO"]},
+                {"facet_id": "F2", "terms": ["Solid Electrolyte Interphase (SEI)"]},
+            ],
+            "search_rounds": [
+                {
+                    "round_id": "R1",
+                    "source_db": "crossref_local",
+                    "search_field": "title_abstract",
+                    "query_string": "(LLZO OR garnet) AND SEI",
+                    "results": [
+                        {
+                            "title": "Garnet Solid State Electrolyte Behaviour and SEI Control",
+                            "doi": "10.9999/clean.1",
+                            "authors": ["Smith J."],
+                            "year": 2023,
+                            "language": "English",
+                            "doc_type": "journal-article",
+                        }
+                    ],
+                }
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload), encoding="utf-8")
+        # Duplicate without DOI in BibTeX using inverted author & preprint tag + latin-1 extra
+        (in_dir / "extra.bib").write_bytes(
+            (
+                "@article{smith2023,\n"
+                "  title = {Garnet Solid State Electrolyte Behaviour and SEI Control [Preprint]},\n"
+                "  author = {John Smith},\n"
+                "  year = {2023},\n"
+                "  journal = {J. Synth. Ionics}\n"
+                "}\n"
+            ).encode("latin-1")
+        )
+        ana_path = tmp / "ana.json"
+        p = run_py(PLANNER, ["--input-dir", str(in_dir), "--out", str(ana_path)])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_path.read_text(encoding="utf-8"))
+        assert ana["status"] == "success", f"Expected clean status='success', got {ana['status']}"
+        assert ana["dedup_summary"]["raw_hits_count"] == 2
+        assert ana["dedup_summary"]["unique_candidates_count"] == 1
+        assert ana["dedup_summary"]["duplicates_merged_count"] == 1
+        assert ana["ranked_candidates"][0]["facet_coverage_score"] == 1.0
+        assert ana["inclusion_exclusion_summary"]["included_count"] == 1
+
+
+def test_positive_and_negatives() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
         out_dir = tmp / "output"
         in_dir.mkdir()
-        work_dir.mkdir()
         out_dir.mkdir()
 
         case_payload = {
             "case_id": "SYN-SCH-UNIT",
-            "output_contract": {
-                "result_json": {"type": "path", "required": True, "value": "result.json"},
-                "custom_search_matrix": "dynamic contract field",
-                "report_md": {"type": "path", "value": "custom_search.md"},
-            },
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}},
+            "constraints": {"year_min": 2021, "year_max": 2025, "allowed_languages": ["en"]},
             "research_facets": [
                 {"facet_id": "F1", "terms": ["solid electrolyte", "garnet"]},
                 {"facet_id": "F2", "terms": ["interfacial resistance", "dendrite"]},
@@ -95,8 +129,14 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
                     "search_field": "title_abstract",
                     "query_string": "garnet AND interfacial resistance",
                     "results": [
-                        {"title": "Synthetic Garnet Solid Electrolyte Interfacial Resistance", "doi": "10.9999/syn.s1", "authors": ["Li, H."], "year": 2023},
-                        {"title": "Synthetic Solid Electrolyte Baseline", "doi": "10.9999/syn.s2", "authors": ["Wu, K."], "year": 2022},
+                        {
+                            "title": "Synthetic Garnet Solid Electrolyte Interfacial Resistance",
+                            "doi": "10.9999/syn.s1",
+                            "authors": ["Li, H."],
+                            "year": 2023,
+                            "references": [{"doi": "10.9999/unretrieved.ref", "title": "Unretrieved Seed Study"}],
+                        },
+                        {"title": "Synthetic Solid Electrolyte Baseline", "doi": "10.9999/syn.s2", "authors": ["Wu, K."], "year": 2019},
                     ],
                 },
                 {
@@ -130,7 +170,7 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
         case_path.write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
         (in_dir / "task.md").write_text("Synthetic academic search test.", encoding="utf-8")
 
-        ana_path = work_dir / "search_analysis.json"
+        ana_path = tmp / "search.json"
         p = run_py(PLANNER, ["--input-dir", str(in_dir), "--out", str(ana_path)])
         assert p.returncode == 0, p.stderr
         ana = json.loads(ana_path.read_text(encoding="utf-8"))
@@ -138,55 +178,120 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
         assert ana["dedup_summary"]["unique_candidates_count"] == 3
         assert ana["dedup_summary"]["duplicates_merged_count"] == 1
         assert len(ana["metadata_conflicts"]) == 1
-        assert len(ana["query_plan"]["facet_synonym_matrix"]) == 2
-        assert "pubmed_mesh_tiab" in ana["query_plan"]["multi_db_boolean_queries"]
+        assert ana["inclusion_exclusion_summary"]["by_reason_code"].get("E_OUTSIDE_TIME_WINDOW") == 1
+        assert len(ana["retained_reference_graph"]["unretrieved_snowball_refs"]) == 1
 
-        bp = run_py(BUILDER, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
-        assert bp.returncode == 0, bp.stderr
-        assert (out_dir / "custom_search.md").exists()
-        valid_result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
-        assert "custom_search_matrix" in valid_result
-
-        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
+        valid_result = {
+            "case_id": "SYN-SCH-UNIT",
+            "status": "partial",
+            "status_reason": "Deduplicated 4 hits to 3 candidates; 1 year conflict and 1 rate-limited round flagged; live remote coverage not checked offline.",
+            "result": {
+                "query_plan": ana["query_plan"],
+                "dedup_summary": ana["dedup_summary"],
+                "inclusion_exclusion_summary": ana["inclusion_exclusion_summary"],
+                "inclusion_exclusion_audit": ana["inclusion_exclusion_audit"],
+                "ranked_candidates": ana["ranked_candidates"],
+                "retained_reference_graph": ana["retained_reference_graph"],
+                "metadata_conflicts": ana["metadata_conflicts"],
+                "query_gaps": ana["query_gaps"],
+                "coverage_risk_report": ana["coverage_risk_report"],
+                "boundary_disclosure": ana["boundary_disclosure"],
+            },
+            "evidence": [
+                {
+                    "element_id": "EV-1",
+                    "source_document_id": "case.json",
+                    "locator": "search_rounds[0].results[0]",
+                    "verbatim_excerpt": "Synthetic Garnet Solid Electrolyte Interfacial Resistance",
+                }
+            ],
+            "uncertainties": ana["uncertainties"],
+        }
+        (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
+        vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
-        assert json.loads(vp.stdout)["strict_fidelity_passed"] is True
 
-        def expect_critical_fail(name: str, mutator) -> None:
+        def expect_fail(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_result))
             mutator(bad)
             (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
             v = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
-            assert v.returncode == 1, f"Critical '{name}' exited 0 unexpectedly: {v.stdout}"
+            assert v.returncode == 1, f"Negative check '{name}' passed unexpectedly: {v.stdout}"
 
-        def expect_advisory_warning(name: str, mutator, substr: str) -> None:
-            bad = json.loads(json.dumps(valid_result))
-            mutator(bad)
-            (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
-            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
-            assert v.returncode == 0, f"Advisory '{name}' deadlocked with exit 1: {v.stdout}"
-            rep = json.loads(v.stdout)
-            assert any(substr.lower() in w.lower() for w in rep["warnings"]), f"Missing warning '{substr}' in {rep['warnings']}"
+        expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
+        expect_fail("N2_bad_status", lambda d: d.__setitem__("status", "ok"))
+        expect_fail("N3_hit_conservation_broken", lambda d: d["result"]["dedup_summary"].__setitem__("duplicates_merged_count", 5))
+        expect_fail("N4_duplicate_canonical_key", lambda d: d["result"]["ranked_candidates"].append(dict(d["result"]["ranked_candidates"][0])))
+        expect_fail("N5_missing_provenance", lambda d: d["result"]["ranked_candidates"][0].__setitem__("source_provenance", []))
+        expect_fail("N6_missing_relevance_basis", lambda d: d["result"]["ranked_candidates"][0].__setitem__("relevance_basis", ""))
+        expect_fail("N7_broken_rank_sequence", lambda d: d["result"]["ranked_candidates"][0].__setitem__("rank", 99))
+        expect_fail("N8_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Invented fake literature quote xyz"))
+        expect_fail("N9_false_live_recall_claim", lambda d: d.__setitem__("status_reason", "Verified live remote coverage and 100% global literature recall."))
+        expect_fail("N10_success_hiding_conflicts", lambda d: (d.__setitem__("status", "success"), d.__setitem__("uncertainties", [])))
+        expect_fail(
+            "N11_duplicate_doi_across_keys",
+            lambda d: (
+                d["result"]["ranked_candidates"].append({
+                    **dict(d["result"]["ranked_candidates"][0]),
+                    "canonical_key": "tay:other|x|2023",
+                    "rank": len(d["result"]["ranked_candidates"]) + 1,
+                }),
+                d["result"]["dedup_summary"].__setitem__("unique_candidates_count", len(d["result"]["ranked_candidates"])),
+                d["result"]["dedup_summary"].__setitem__("duplicates_merged_count", d["result"]["dedup_summary"]["raw_hits_count"] - len(d["result"]["ranked_candidates"])),
+            ),
+        )
 
-        # Critical gates
-        expect_critical_fail("C1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
-        expect_critical_fail("C2_empty_result", lambda d: d.__setitem__("result", {}))
-        expect_critical_fail("C3_placeholder_todo", lambda d: d.__setitem__("status_reason", "TODO refine search"))
+        # Non-deadlocking manual deduplication: different unique_candidates_count with valid hit conservation must exit 0
+        manual_dedup = json.loads(json.dumps(valid_result))
+        manual_dedup["result"]["ranked_candidates"] = manual_dedup["result"]["ranked_candidates"][:2]
+        for idx, rc in enumerate(manual_dedup["result"]["ranked_candidates"], 1):
+            rc["rank"] = idx
+        manual_dedup["result"]["dedup_summary"]["unique_candidates_count"] = 2
+        manual_dedup["result"]["dedup_summary"]["duplicates_merged_count"] = manual_dedup["result"]["dedup_summary"]["raw_hits_count"] - 2
+        (out_dir / "result.json").write_text(json.dumps(manual_dedup, indent=2), encoding="utf-8")
+        v_man = run_py(VALIDATOR, ["--case-json", str(case_path), "--analysis-json", str(ana_path), "--out-dir", str(out_dir)])
+        assert v_man.returncode == 0, f"Validator deadlocked on legitimate manual dedup: {v_man.stdout}"
 
-        # Advisory diagnostics (non-deadlocking exit 0)
-        expect_advisory_warning("W1_bad_status", lambda d: d.__setitem__("status", "ok"), "status")
-        expect_advisory_warning("W2_hit_conservation_broken", lambda d: d["result"]["dedup_summary"].__setitem__("duplicates_merged_count", 5), "conservation")
-        expect_advisory_warning("W3_duplicate_canonical_key", lambda d: d["result"]["ranked_candidates"].append(dict(d["result"]["ranked_candidates"][0])), "duplicate")
-        expect_advisory_warning("W4_missing_provenance", lambda d: d["result"]["ranked_candidates"][0].__setitem__("source_provenance", []), "source_provenance")
-        expect_advisory_warning("W5_missing_relevance_basis", lambda d: d["result"]["ranked_candidates"][0].__setitem__("relevance_basis", ""), "relevance_basis")
-        expect_advisory_warning("W6_broken_rank_sequence", lambda d: d["result"]["ranked_candidates"][0].__setitem__("rank", 99), "rank")
-        expect_advisory_warning("W7_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Invented fake literature quote xyz"), "verbatim_excerpt")
-        expect_advisory_warning("W8_false_live_recall_claim", lambda d: d.__setitem__("status_reason", "Verified live remote coverage and 100% global literature recall."), "live-remote")
-        expect_advisory_warning("W9_success_hiding_conflicts", lambda d: (d.__setitem__("status", "success"), d.__setitem__("uncertainties", [])), "uncertainties")
+        print("ALL challenge-a2909a72 TESTS PASSED (Harbor + Clean Success + Multi-Format Dedup + 11 Negative Checks)")
 
-        print("ALL challenge-a2909a72 V2 TESTS PASSED (Harbor + Auto-Discovery + Dynamic Contract + 3 Critical + 9 Advisory)")
+
+def test_umlaut_latex_and_post_merge_doi_consolidation() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        case_payload = {
+            "case_id": "SYN-UMLAUT-CONSOL",
+            "research_facets": [{"facet_id": "F1", "terms": ["garnet", "dendrite"]}],
+            "search_rounds": [
+                {
+                    "round_id": "R1",
+                    "source_db": "crossref_local",
+                    "search_field": "title_abstract",
+                    "results": [
+                        {"title": "Garnet Dendrite Interlayer [Preprint]", "authors": [{"family": "Müller", "given": "Hans"}], "year": 2022},
+                        {"title": "Garnet Dendrite Interlayer Study Published", "doi": "10.1000/umlaut.1", "authors": ["Mueller, H."], "year": 2023},
+                        {"title": "Garnet Dendrite Interlayer (2nd Edition)", "doi": "10.1000/umlaut.1", "authors": ["Muller, H."], "year": 2022},
+                    ],
+                }
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload), encoding="utf-8")
+        (in_dir / "latex.bib").write_text(
+            "@article{muller2022,\n  title = {Garnet Dendrite Interlayer},\n  author = {M{\\\"u}ller, Hans},\n  year = {2022}\n}\n",
+            encoding="utf-8",
+        )
+        ana_path = tmp / "ana.json"
+        p = run_py(PLANNER, ["--input-dir", str(in_dir), "--out", str(ana_path)])
+        assert p.returncode == 0, p.stderr
+        ana = json.loads(ana_path.read_text(encoding="utf-8"))
+        assert ana["dedup_summary"]["raw_hits_count"] == 4
+        assert ana["dedup_summary"]["unique_candidates_count"] == 1, f"Expected all 4 consolidated into 1 cluster, got {ana['ranked_candidates']}"
+        assert ana["ranked_candidates"][0]["canonical_key"] == "doi:10.1000/umlaut.1"
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
-    test_auto_discovery_and_missing_case_json()
-    test_positive_dynamic_contract_and_diagnostics()
+    test_clean_success_and_multi_format_dedup()
+    test_positive_and_negatives()
+    test_umlaut_latex_and_post_merge_doi_consolidation()

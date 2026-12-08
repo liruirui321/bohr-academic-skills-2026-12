@@ -113,7 +113,7 @@ def test_atomic_parity_and_negatives() -> None:
             "case_id": "SYN-CIT-UNIT",
             "status": {"code": "partial", "reason": "Reference [4] full text missing from /input/."},
             "result": {
-                "summary": {"overall_assessment": "Found scope inflation, retraction, laundering, misattribution, and N mismatch."},
+                "summary": {"overall_assessment": "Found scope inflation, retraction, and citation year misattribution with missing full text for [4]."},
                 "findings": [
                     {
                         "finding_id": "F01",
@@ -179,3 +179,126 @@ def test_atomic_parity_and_negatives() -> None:
         expect_fail("N8_vague_rec", lambda d: d["result"]["findings"][0].__setitem__("recommendation", "请修改"))
         expect_fail("N9_dangling_eid", lambda d: d["result"]["findings"][0].__setitem__("evidence_ids", ["E999"]))
         expect_fail("N10_fabricated_cite_in_claim", lambda d: d["result"]["findings"][0].__setitem__("claim_or_target", "Fabricated ref [99]"))
+        expect_fail("N11_summary_unenumerated_defects", lambda d: d["result"]["summary"].__setitem__("overall_assessment", "Detected retraction, negation flip, dropped condition, and erratum."))
+
+
+def test_quote_drift_sign_metric_and_erratum() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, work_dir = tmp / "input", tmp / "work"
+        in_dir.mkdir()
+        work_dir.mkdir()
+        manuscript = "\n".join([
+            "# Results",
+            "Compound A was detected in plasma [1], and Catalyst B inhibits kinase by 45% [2].",
+            "Glucose changed by +4.2% (mean ± SD) [3], and sodium causes stiffness [4].",
+            "Compound D achieved 35% response [5], while impedance stayed stable at 15 mg/kg [6].",
+            "# References",
+            "[1] Park et al. (2023). Plasma PK. J Pharm.",
+            "[2] Zhao et al. (2022). Kinase study. Biochem J.",
+            "[3] Miller et al. (2024). Glycemic trial. Diabetes Care.",
+            "[4] Lopez et al. (2021). Sodium cohort. Hypertension.",
+            "[5] Novak et al. (2022). Compound D trial. Clin Pharmacol.",
+            "[6] Delta et al. (2024). Impedance study. Physiol Meas.",
+        ])
+        sources = "\n".join([
+            json.dumps({"ref_id": 1, "citation": "Park et al. (2023)", "status": "peer_reviewed", "excerpt": "Compound A was not detected in plasma."}),
+            json.dumps({"ref_id": 2, "citation": "Zhao et al. (2022)", "status": "peer_reviewed", "excerpt": "Catalyst B inhibited kinase by 45% only at pH < 5."}),
+            json.dumps({"ref_id": 3, "citation": "Miller et al. (2024)", "status": "peer_reviewed", "excerpt": "Glucose changed by -4.2% (mean ± SEM)."}),
+            json.dumps({"ref_id": 4, "citation": "Lopez et al. (2021)", "status": "peer_reviewed", "excerpt": "In an observational cross-sectional cohort, sodium was associated with stiffness."}),
+            json.dumps({"ref_id": 5, "citation": "Novak et al. (2022)", "status": "Erratum", "excerpt": "Erratum: Compound D response corrected from 35% to 18%."}),
+            json.dumps({"ref_id": 6, "citation": "Delta et al. (2024)", "status": "peer_reviewed", "excerpt": "Impedance stayed stable at 15 mg/kg."}),
+        ])
+        (in_dir / "manuscript.md").write_text(manuscript, encoding="utf-8")
+        (in_dir / "sources.jsonl").write_text(sources, encoding="utf-8")
+        case_path = in_dir / "case.json"
+        case_path.write_text(json.dumps({"case_id": "SYN-DRIFT-01"}), encoding="utf-8")
+        insp_path = work_dir / "inspection.json"
+        ip = run_py(INSPECTOR, ["--case-json", str(case_path), "--input-dir", str(in_dir), "--out", str(insp_path)])
+        assert ip.returncode == 0, ip.stderr
+        insp = json.loads(insp_path.read_text(encoding="utf-8"))
+        flags = {f for a in insp["citation_claim_alignments"] for f in a.get("parity_flags", [])}
+        assert {"negation_flip", "dropped_condition", "numeric_pct_mismatch", "statistical_metric_swap", "causal_extrapolation", "erratum_notice"} <= flags
+        assert insp["recommended_status"]["code"] == "success"
+        by_ref = {a["cited_ref"]: a for a in insp["citation_claim_alignments"]}
+        assert by_ref["6"]["suggested_verdict"] == "full_support"
+
+
+def test_blind_sim2_regressions() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, work_dir, out_dir = tmp / "input", tmp / "work", tmp / "output"
+        in_dir.mkdir()
+        work_dir.mkdir()
+        out_dir.mkdir()
+        manuscript = "\n".join([
+            "# Results",
+            "Enzyme E was inhibited by 35% in buffer [1].",
+            "Body weight changed by +4.2% (mean ± SD) [2].",
+            "Prior work (Kim et al., 2022) [3] and Lee et al. (2023) observed stability [4].",
+            "Compound Z increased survival by 10% [5].",
+            "",
+            "# References",
+            "[1] Chen et al. (2023). Enzyme E kinetics.",
+            "[2] Davis et al. (2024). Weight trial.",
+            "[3] Kim et al. (2019). Baseline stability.",
+            "[4] Patel et al. (2021). Polymer stability.",
+            "[5] Lee et al. (2022). Compound Z trial.",
+        ])
+        sources = "\n".join([
+            '{"ref_id": 1, "citation": "Chen et al. (2023)", "status": "peer_reviewed", "excerpt": "Enzyme E was inhibited by 35% only at pH < 5 in buffer."}',
+            '{"ref_id": 2, "citation": "Davis et al. (2024)", "status": "peer_reviewed", "excerpt": "Body weight changed by -4.2% (mean \\u00b1 SEM)."}',
+            '{"ref_id": 3, "citation": "Kim et al. (2019)", "status": "peer_reviewed", "excerpt": "Baseline stability was confirmed."}',
+            '{"ref_id": 4, "citation": "Patel et al. (2021)", "status": "peer_reviewed", "excerpt": "Polymer stability was observed."}',
+            '{"ref_id": 5, "citation": "Lee et al. (2022)", "status": "peer_reviewed", "excerpt": "Compound Z decreased survival by 10%."}',
+        ])
+        bib = "@article{Lee2022,\n  ref_id={5},\n  author={Lee, K.},\n  year={2022},\n  title={Compound Z trial}\n}\n"
+        (in_dir / "manuscript.md").write_text(manuscript, encoding="utf-8")
+        (in_dir / "sources.jsonl").write_text(sources, encoding="utf-8")
+        (in_dir / "refs.bib").write_text(bib, encoding="utf-8")
+        case_path = in_dir / "case.json"
+        case_path.write_text(json.dumps({"case_id": "SYN-BS2-CIT"}), encoding="utf-8")
+        insp_path = work_dir / "inspection.json"
+        ip = run_py(INSPECTOR, ["--case-json", str(case_path), "--input-dir", str(in_dir), "--out", str(insp_path)])
+        assert ip.returncode == 0, ip.stderr
+        insp = json.loads(insp_path.read_text(encoding="utf-8"))
+        by_ref = {a["cited_ref"]: a for a in insp["citation_claim_alignments"]}
+        assert "dropped_condition" in by_ref["1"]["parity_flags"]
+        assert "statistical_metric_swap" in by_ref["2"]["parity_flags"]
+        assert "citation_misattribution" in by_ref["3"]["parity_flags"]
+        assert "direction_flip" in by_ref["5"]["parity_flags"]
+        # Audit escaped \u00b1 vs UTF-8 ± excerpt
+        ev_res = {
+            "case_id": "SYN-BS2-CIT",
+            "status": {"code": "success", "reason": "All local refs verified."},
+            "result": {
+                "summary": {"overall_assessment": "Defects identified."},
+                "findings": [
+                    {
+                        "finding_id": "F01",
+                        "facet": "citation_support",
+                        "category": "factual_error",
+                        "severity": "major",
+                        "severity_rationale": "Sign and SD/SEM swap.",
+                        "citation_support_verdict": "unsupported",
+                        "verification_status": "verified_defect",
+                        "location": {"file": "manuscript.md", "section": "Results", "page": None, "paragraph": 1, "locator_string": "manuscript.md#P-:Sec:Results:paragraph1"},
+                        "source_quote": "Body weight changed by +4.2% (mean ± SD) [2].",
+                        "claim_or_target": "Weight change [2]",
+                        "judgment_basis": "Source reports -4.2% (mean ± SEM).",
+                        "recommendation": "Correct sign to -4.2% and dispersion metric to SEM.",
+                        "evidence_ids": ["E01"],
+                    }
+                ],
+                "facet_coverage": {k: "checked" for k in ("factual_verification", "citation_support", "method_design", "statistical_reporting", "argument_chain", "academic_norms")},
+                "passed_items": [],
+                "pending_review_items": [],
+                "unchecked_items": [],
+            },
+            "evidence": [{"evidence_id": "E01", "source_file": "sources.jsonl", "locator": "sources.jsonl#P-:Sec:Document:jsonl_record2", "verbatim_excerpt": "Body weight changed by -4.2% (mean ± SEM)."}],
+            "uncertainties": [],
+            "changes": [],
+        }
+        (out_dir / "result.json").write_text(json.dumps(ev_res, ensure_ascii=False), encoding="utf-8")
+        ap = run_py(AUDITOR, ["--case-json", str(case_path), "--inspection-json", str(insp_path), "--out-dir", str(out_dir)])
+        assert ap.returncode == 0, ap.stdout + ap.stderr
