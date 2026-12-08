@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-V2 unit, negative integrity, non-deadlocking validator, and Harbor compliance tests
+V3 unit, negative integrity, non-deadlocking validator, and Harbor compliance tests
 for challenge-c050aaed.
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_annotation_skill.py
 """
@@ -43,8 +43,10 @@ def test_harbor_compliance() -> None:
         total_bytes += sz
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024
-    slines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    assert 100 <= len(slines) <= 200, f"SKILL.md lines={len(slines)}"
+    raw_skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    slines = raw_skill.splitlines()
+    assert 65 <= len(slines) <= 82, f"SKILL.md lines={len(slines)}"
+    assert len(raw_skill.encode("utf-8")) <= 5800, f"SKILL.md bytes={len(raw_skill.encode('utf-8'))}"
     assert re.match(r"^---\n.*name:.*\n---", "\n".join(slines), re.DOTALL)
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert len(gh) == 1 and gh[0] == "https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-c050aaed"
@@ -106,6 +108,7 @@ def test_multidoc_anchoring_and_non_deadlocking() -> None:
         assert res["case_id"] == "SYN-ANN-V2"
         assert "deliverable" in res
         assert len(res["result"]["knowledge_links"]) >= 1
+        assert res["result"]["backlink_conservation"]["conserved"] is True
 
         vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--bundle-json", str(bundle_path), "--out-dir", str(out_dir), "--input-dir", str(in_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
@@ -119,11 +122,115 @@ def test_multidoc_anchoring_and_non_deadlocking() -> None:
         vw = run_py(VALIDATOR, ["--case-json", str(case_path), "--bundle-json", str(bundle_path), "--out-dir", str(out_dir)])
         assert vw.returncode == 0 and len(json.loads(vw.stdout)["warnings"]) >= 2
 
+        # Broken asymmetric or dangling backlinks MUST fail (exit 1)
+        broken_bl = json.loads(json.dumps(res))
+        broken_bl["result"]["structured_notes"][0]["related_notes"].append({"note_id": "N099", "link_id": "L-DAN", "relation": "supports", "direction": "outgoing"})
+        (out_dir / "result.json").write_text(json.dumps(broken_bl, indent=2), encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(case_path), "--bundle-json", str(bundle_path), "--out-dir", str(out_dir)]).returncode == 1
+
+        asym_bl = json.loads(json.dumps(res))
+        asym_bl["result"]["structured_notes"][1]["related_notes"] = []
+        (out_dir / "result.json").write_text(json.dumps(asym_bl, indent=2), encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(case_path), "--bundle-json", str(bundle_path), "--out-dir", str(out_dir)]).returncode == 1
+
         # Critical failure checks MUST fail (exit 1)
         bad_res = json.loads(json.dumps(res))
         bad_res["case_id"] = "BAD"
         (out_dir / "result.json").write_text(json.dumps(bad_res, indent=2), encoding="utf-8")
         assert run_py(VALIDATOR, ["--case-json", str(case_path), "--out-dir", str(out_dir)]).returncode == 1
+
+
+def test_concept_canonicalization_backlinks_and_contradictions() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, out_dir, work_dir = tmp / "input", tmp / "output", tmp / "work"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        work_dir.mkdir()
+
+        (in_dir / "paper_a_v1.md").write_text(
+            "Retrieval-Augmented Generation (RAG) improves factual precision by 18%.\n"
+            "We apply dense passage indexing before decoding.\n",
+            encoding="utf-8",
+        )
+        (in_dir / "paper_a_v1_copy.md").write_text(
+            "Retrieval-Augmented Generation (RAG) improves factual precision by 18%.\n"
+            "We apply dense passage indexing before decoding.\n",
+            encoding="utf-8",
+        )
+        (in_dir / "paper_b_v2.md").write_text(
+            "However, knowledge grounded prompting degrades accuracy by 9% under noisy retrieval.\n",
+            encoding="utf-8",
+        )
+        case_payload = {
+            "case_id": "ADV-ANN-CANON",
+            "concept_aliases": {"retrieval_augmented_generation": ["RAG", "knowledge grounded prompting"]},
+            "annotations": [
+                {
+                    "annotation_id": "A1",
+                    "source_file": "paper_a_v1.md",
+                    "page": 1,
+                    "annotation_type": "highlight",
+                    "color_or_tag": "yellow_finding",
+                    "annotated_text": "Retrieval-Augmented Generation (RAG) improves factual precision by 18%.",
+                    "topic": "RAG",
+                },
+                {
+                    "annotation_id": "A1_DUP",
+                    "source_file": "paper_a_v1_copy.md",
+                    "page": 1,
+                    "annotation_type": "highlight",
+                    "color_or_tag": "yellow_finding",
+                    "annotated_text": "Retrieval-Augmented Generation (RAG) improves factual precision by 18%.",
+                    "topic": "Retrieval-Augmented Generation",
+                },
+                {
+                    "annotation_id": "A2",
+                    "source_file": "paper_a_v1.md",
+                    "page": 1,
+                    "annotation_type": "underline",
+                    "color_or_tag": "blue_method",
+                    "annotated_text": "We apply dense passage indexing before decoding.",
+                    "topic": "retrieval_augmented_generation",
+                },
+                {
+                    "annotation_id": "A3",
+                    "source_file": "paper_b_v2.md",
+                    "page": 1,
+                    "annotation_type": "margin_note",
+                    "color_or_tag": "red_doubt",
+                    "annotated_text": "However, knowledge grounded prompting degrades accuracy by 9% under noisy retrieval.",
+                    "topic": "knowledge grounded prompting",
+                },
+                {
+                    "annotation_id": "A4_UNGROUNDED",
+                    "source_file": "paper_b_v2.md",
+                    "page": 1,
+                    "annotation_type": "highlight",
+                    "color_or_tag": "green_claim",
+                    "annotated_text": "Fabricated quote not appearing in any document whatsoever.",
+                    "topic": "RAG",
+                },
+            ],
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
+
+        bundle_path = work_dir / "bundle.json"
+        assert run_py(EXTRACTOR, ["--input-dir", str(in_dir), "--out", str(bundle_path)]).returncode == 0
+        assert run_py(SYNTH, ["--bundle-json", str(bundle_path), "--out-dir", str(out_dir)]).returncode == 0
+
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        body = res["result"]
+        assert res["status"] == "partial"
+        assert len(body["duplicate_groups"]) == 1
+        assert len(body["canonical_concepts"]) == 1
+        assert body["canonical_concepts"][0]["canonical_concept"] == "retrieval_augmented_generation"
+        assert list(body["retrieval_index"]["by_topic"].keys()) == ["retrieval_augmented_generation"]
+        cats = {n["note_category"] for n in body["structured_notes"]}
+        assert {"empirical_finding", "method", "limitation"}.issubset(cats)
+        assert body["backlink_conservation"]["conserved"] is True
+        assert len(body["contradictions_and_evolutions"]) >= 1
+        assert any(u["issue_type"] == "unanchored_quote" for u in res["uncertainties"])
 
 
 def test_missing_case_json_discovery() -> None:
@@ -138,8 +245,68 @@ def test_missing_case_json_discovery() -> None:
         assert run_py(VALIDATOR, ["--out-dir", str(tmp / "output"), "--input-dir", str(tmp / "input")], cwd=tmp).returncode == 0
 
 
+def test_stopword_alias_nonadjacent_contradiction_and_numeric_mismatch() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, out_dir, work_dir = tmp / "input", tmp / "output", tmp / "work"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        work_dir.mkdir()
+
+        (in_dir / "paper_a.md").write_text(
+            "Solid-State Electrolyte (SSE) improves ionic conductivity by 35% at room temperature.\n"
+            "Our Graph Neural Network (GNN) predicts ion hopping barriers within 0.04 eV across garnet lattices.\n"
+            "Garnet SSE pellets are sintered at 1050C in argon.\n",
+            encoding="utf-8",
+        )
+        (in_dir / "paper_b.md").write_text(
+            "However, SSE fails under high humidity (>70% RH), causing conductivity to drop by 48%.\n"
+            "GNN message passing remains accurate on dry crystal structures.\n",
+            encoding="utf-8",
+        )
+        (in_dir / "case.json").write_text(json.dumps({
+            "case_id": "REG-C050-W5",
+            "annotations": [
+                {"annotation_id": "R1", "source_file": "paper_a.md", "page": 1, "annotation_type": "highlight",
+                 "annotated_text": "Solid-State Electrolyte (SSE) improves ionic conductivity by 35% at room temperature.", "topic": "SSE"},
+                {"annotation_id": "R2_MID", "source_file": "paper_a.md", "page": 1, "annotation_type": "underline",
+                 "annotated_text": "Garnet SSE pellets are sintered at 1050C in argon.", "topic": "SSE"},
+                {"annotation_id": "R3", "source_file": "paper_b.md", "page": 1, "annotation_type": "margin_note",
+                 "annotated_text": "However, SSE fails under high humidity (>70% RH), causing conductivity to drop by 48%.", "topic": "Solid-State Electrolyte"},
+                {"annotation_id": "R4_GNN", "source_file": "paper_a.md", "page": 1, "annotation_type": "underline",
+                 "annotated_text": "Our Graph Neural Network (GNN) predicts ion hopping barriers within 0.04 eV across garnet lattices.", "topic": "Graph Neural Network"},
+                {"annotation_id": "R5_GNN", "source_file": "paper_b.md", "page": 1, "annotation_type": "inline_comment",
+                 "annotated_text": "GNN message passing remains accurate on dry crystal structures.", "topic": "GNN"},
+                {"annotation_id": "R6_NUM_ERR", "source_file": "paper_a.md", "page": 1, "annotation_type": "highlight",
+                 "annotated_text": "Solid-State Electrolyte improves ionic conductivity by 99% at room temperature.", "topic": "SSE"},
+            ],
+        }), encoding="utf-8")
+
+        bp = work_dir / "bundle.json"
+        assert run_py(EXTRACTOR, ["--input-dir", str(in_dir), "--out", str(bp)]).returncode == 0
+        assert run_py(SYNTH, ["--bundle-json", str(bp), "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        body = res["result"]
+
+        # Lead-in stopword "Our" stripped -> GNN merges cleanly with Graph Neural Network (no our_graph_neural_network)
+        topics = set(body["retrieval_index"]["by_topic"].keys())
+        assert "our_graph_neural_network" not in topics
+        assert topics == {"solid_state_electrolyte", "graph_neural_network"}, f"Got topics={topics}"
+
+        # Non-adjacent R1 and R3 linked with contradicts; R6_NUM_ERR flagged for numeric discrepancy & excluded from contradictions
+        ann_map = {a["annotation_id"]: a for a in body["extracted_annotations"]}
+        assert ann_map["R6_NUM_ERR"]["anchor_similarity"] < 1.0
+        assert ann_map["R6_NUM_ERR"].get("anchor_mismatch") is True
+        ce_pairs = [set(c["annotation_ids"]) for c in body["contradictions_and_evolutions"]]
+        assert {"R1", "R3"} in ce_pairs
+        assert all("R6_NUM_ERR" not in p for p in ce_pairs)
+        assert res["status"] == "partial"
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_multidoc_anchoring_and_non_deadlocking()
+    test_concept_canonicalization_backlinks_and_contradictions()
     test_missing_case_json_discovery()
-    print("ALL_ANNOTATION_V2_TESTS_PASSED")
+    test_stopword_alias_nonadjacent_contradiction_and_numeric_mismatch()
+    print("ALL_ANNOTATION_V3_TESTS_PASSED")

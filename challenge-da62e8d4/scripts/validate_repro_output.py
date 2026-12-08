@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Non-deadlocking V2 validator for challenge-da62e8d4 (Paper Reproduction & Method Verification).
+Non-deadlocking V3 validator for challenge-da62e8d4 (Paper Reproduction & Method Verification).
 
 Critical errors (exit 1) ONLY on:
   - missing or invalid result.json
@@ -9,8 +9,7 @@ Critical errors (exit 1) ONLY on:
   - unreplaced placeholder tokens (TODO/TBD/FIXME/lorem ipsum/EXAMPLE-NOT-A-TEST-CASE)
   - missing required output_contract fields or files declared in live case.json
 
-All domain/math/provenance/style diagnostics emit structured `warnings[]` with exit 0
-so the agent receives actionable feedback without getting trapped in retry loops.
+All domain/math/provenance/style diagnostics emit structured `warnings[]` with exit 0.
 """
 
 from __future__ import annotations
@@ -127,11 +126,9 @@ def validate(
             "warnings": warnings,
         }
 
-    # --- CRITICAL CHECK 1: case_id when expected ---
     if expected_case_id and str(res.get("case_id", "")).strip() != expected_case_id:
         critical_errors.append(f"case_id mismatch: expected {expected_case_id!r}, got {res.get('case_id')!r}")
 
-    # --- CRITICAL CHECK 2: live output_contract fields & files ---
     missing_fields: list[str] = []
     missing_files: list[str] = []
     if isinstance(contract, dict):
@@ -160,7 +157,6 @@ def validate(
     for mfile in missing_files:
         critical_errors.append(f"output_contract missing or empty file: {mfile}")
 
-    # --- CRITICAL CHECK 3: non-empty deliverable ---
     has_payload = any(
         bool(res.get(k))
         for k in ("result", "deliverable", "metric_comparisons", "parameter_table", "summary")
@@ -168,12 +164,11 @@ def validate(
     if not has_payload and res.get("status") not in ("failed", "cannot_determine", "unable_to_determine"):
         critical_errors.append("Empty deliverable: result.json contains no substantive result/deliverable payload")
 
-    # --- CRITICAL CHECK 4: unreplaced placeholders ---
     raw_dump = json.dumps(res, ensure_ascii=False)
     if PLACEHOLDER_RE.search(raw_dump):
         critical_errors.append("Output contains forbidden unreplaced placeholder text")
 
-    # --- ADVISORY DIAGNOSTICS (warnings only, non-deadlocking) ---
+    # Advisory diagnostics (warnings only)
     status = res.get("status")
     if status not in ALLOWED_STATUS:
         warnings.append(f"Non-standard status {status!r}; expected one of {sorted(ALLOWED_STATUS)}")
@@ -202,11 +197,11 @@ def validate(
         warnings.append("missing_artifacts omitted declared missing artifacts from input case")
     if res_missing and verdict == "reproducible":
         warnings.append("repro_verdict should not be 'reproducible' when missing_artifacts is non-empty")
+    if res_missing and status == "success":
+        warnings.append("status should not be 'success' when missing_artifacts is non-empty")
 
     ptable = body.get("parameter_table", [])
-    if not isinstance(ptable, list) or not ptable:
-        warnings.append("parameter_table is empty; add provenance-tagged hyperparameters")
-    else:
+    if isinstance(ptable, list):
         for i, p in enumerate(ptable):
             if isinstance(p, dict):
                 if p.get("provenance") not in ALLOWED_PROVENANCE:
@@ -216,9 +211,9 @@ def validate(
 
     comps = body.get("metric_comparisons", [])
     any_failed_tol = False
-    if not isinstance(comps, list) or not comps:
+    if not isinstance(comps, list) or (not comps and status != "cannot_determine"):
         warnings.append("metric_comparisons is empty")
-    else:
+    elif isinstance(comps, list):
         for i, mc in enumerate(comps):
             if not isinstance(mc, dict):
                 continue
@@ -272,7 +267,7 @@ def validate(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Non-deadlocking V2 validator for paper reproduction result.json.")
+    parser = argparse.ArgumentParser(description="Non-deadlocking V3 validator for paper reproduction result.json.")
     parser.add_argument("--case-json", default="")
     parser.add_argument("--audit-json", default="")
     parser.add_argument("--out-dir", default="")

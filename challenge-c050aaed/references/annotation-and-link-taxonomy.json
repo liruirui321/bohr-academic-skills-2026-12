@@ -1,5 +1,5 @@
 {
-  "taxonomy_version": "1.0.0",
+  "taxonomy_version": "2.0.0",
   "annotation_types": [
     "highlight",
     "underline",
@@ -8,9 +8,18 @@
     "web_clip",
     "inline_comment"
   ],
-  "note_categories": [
-    "question",
+  "card_categories": [
     "method",
+    "claim",
+    "empirical_finding",
+    "limitation"
+  ],
+  "note_categories": [
+    "method",
+    "claim",
+    "empirical_finding",
+    "limitation",
+    "question",
     "finding",
     "reusable_takeaway",
     "open_doubt"
@@ -19,15 +28,15 @@
     "supports",
     "contradicts",
     "extends",
-    "uses_method",
-    "same_dataset",
-    "pending_verification"
+    "refines",
+    "cites_context",
+    "depends_on"
   ],
   "uncertainty_codes": [
     "low_ocr_confidence",
-    "anchor_drift_risk",
+    "unanchored_quote",
+    "anchor_drift_or_paraphrase",
     "version_split_annotations",
-    "encrypted_or_unreadable_source",
-    "pending_link_verification"
+    "encrypted_or_unreadable_source"
   ]
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Non-deadlocking V2 validator for challenge-c050aaed (Reading Annotations & Knowledge Distillation).
+Non-deadlocking V3 validator for challenge-c050aaed (Reading Annotations & Knowledge Distillation).
 
 Critical errors (exit 1) ONLY on:
   - missing/invalid result.json
@@ -21,7 +21,20 @@ from pathlib import Path
 from typing import Any
 
 ALLOWED_STATUS = {"success", "partial", "cannot_determine", "failed", "unable_to_determine"}
-ALLOWED_NOTE_CATS = {"finding", "argument", "methodology_note", "critique", "open_doubt", "action_item"}
+ALLOWED_NOTE_CATS = {
+    "method",
+    "claim",
+    "empirical_finding",
+    "limitation",
+    "finding",
+    "argument",
+    "methodology_note",
+    "critique",
+    "open_doubt",
+    "action_item",
+    "question",
+    "reusable_takeaway",
+}
 ALLOWED_LINK_RELS = {"supports", "contradicts", "extends", "refines", "cites_context", "depends_on"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|EXAMPLE-NOT-A-TEST-CASE)\b|\[insert\b|<placeholder>", re.I)
 WEAK_LINK_RE = re.compile(r"^(?:same keyword|shared keyword|keyword overlap|related|similar|相关|关键词重合)[.。]?$", re.I)
@@ -158,9 +171,19 @@ def validate(
             warnings.append("Annotation types appear flattened into a single category")
 
     notes = body.get("structured_notes", [])
+    note_ids: set[str] = set()
+    note_rel_map: dict[str, set[str]] = {}
     if isinstance(notes, list):
         for i, n in enumerate(notes):
             if isinstance(n, dict):
+                nid = str(n.get("note_id", "")).strip()
+                if nid:
+                    note_ids.add(nid)
+                    note_rel_map[nid] = {
+                        str(rn.get("note_id", ""))
+                        for rn in n.get("related_notes", [])
+                        if isinstance(rn, dict) and rn.get("note_id")
+                    }
                 if n.get("note_category") not in ALLOWED_NOTE_CATS:
                     warnings.append(f"structured_notes[{i}] non-standard note_category {n.get('note_category')!r}")
                 sids = n.get("source_annotation_ids", [])
@@ -169,12 +192,21 @@ def validate(
                 elif ann_ids and any(str(x) not in ann_ids for x in sids):
                     warnings.append(f"structured_notes[{i}] references unknown annotation_id")
 
+    for nid, rels in note_rel_map.items():
+        for other in rels:
+            if other not in note_ids:
+                critical_errors.append(f"structured_notes {nid} has dangling related_notes target {other}")
+            elif nid not in note_rel_map.get(other, set()):
+                critical_errors.append(f"Asymmetric backlink: {nid} -> {other} missing reciprocal link in {other}.related_notes")
+
     links = body.get("knowledge_links", [])
     if isinstance(links, list):
         for i, lk in enumerate(links):
             if isinstance(lk, dict):
                 if lk.get("relation") not in ALLOWED_LINK_RELS:
                     warnings.append(f"knowledge_links[{i}] non-standard relation {lk.get('relation')!r}")
+                if note_ids and (lk.get("source_note_id") not in note_ids or lk.get("target_id") not in note_ids):
+                    critical_errors.append(f"knowledge_links[{i}] references dangling note_id")
                 rat = str(lk.get("link_rationale", "")).strip()
                 if len(rat) < 8 or WEAK_LINK_RE.match(rat):
                     warnings.append(f"knowledge_links[{i}] link_rationale missing or bare keyword overlap")
@@ -192,9 +224,9 @@ def validate(
                 if ex.strip() and norm_cmp(ex) not in corpus_norm:
                     warnings.append(f"evidence[{i}] verbatim_excerpt did not match local corpus verbatim")
 
-    if bundle_data and bundle_data.get("low_ocr_annotation_ids"):
+    if bundle_data and (bundle_data.get("low_ocr_annotation_ids") or bundle_data.get("unanchored_annotation_ids")):
         if status == "success" and not res.get("uncertainties"):
-            warnings.append("Low OCR confidence annotations detected; uncertainties should not be empty with status='success'")
+            warnings.append("Low OCR or unanchored annotations detected; uncertainties should not be empty with status='success'")
 
     return {
         "valid": len(critical_errors) == 0,
@@ -211,7 +243,7 @@ def validate(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Non-deadlocking V2 validator for annotation distillation result.json.")
+    parser = argparse.ArgumentParser(description="Non-deadlocking V3 validator for annotation distillation result.json.")
     parser.add_argument("--case-json", default="")
     parser.add_argument("--bundle-json", default="")
     parser.add_argument("--out-dir", default="")

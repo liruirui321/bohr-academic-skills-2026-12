@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-V2 unit, negative integrity, non-deadlocking validator, and Harbor compliance tests
-for challenge-da62e8d4.
+V3 unit, negative integrity, stochastic variance, completeness audit,
+non-deadlocking validator, and Harbor compliance tests for challenge-da62e8d4.
 Run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_repro_skill.py
 """
 
@@ -44,8 +44,10 @@ def test_harbor_compliance() -> None:
         f.read_text(encoding="utf-8")
     assert total_bytes <= 2 * 1024 * 1024, f"Total > 2MB: {total_bytes}"
 
-    skill_lines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    assert 100 <= len(skill_lines) <= 200, f"SKILL.md lines={len(skill_lines)}"
+    raw_skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    skill_lines = raw_skill.splitlines()
+    assert 65 <= len(skill_lines) <= 82, f"SKILL.md lines={len(skill_lines)}"
+    assert len(raw_skill.encode("utf-8")) <= 5800, f"SKILL.md bytes={len(raw_skill.encode('utf-8'))}"
     fm = re.match(r"^---\n(.*?)\n---", "\n".join(skill_lines), re.DOTALL)
     assert fm, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
@@ -91,8 +93,8 @@ def test_discrepancy_matrix_contract_and_validator_modes() -> None:
         out_dir.mkdir()
         work_dir.mkdir()
 
-        (in_dir / "cand_a.py").write_text("alpha = 0.01\nimport json\nprint(json.dumps({'rmse': 0.051}))\n", encoding="utf-8")
-        (in_dir / "cand_b.py").write_text("alpha = 0.1\nimport json\nprint(json.dumps({'rmse': 0.095}))\n", encoding="utf-8")
+        (in_dir / "cand_a.py").write_text("alpha = 0.01\nseed = 42\nimport json\nprint(json.dumps({'rmse': 0.051}))\n", encoding="utf-8")
+        (in_dir / "cand_b.py").write_text("alpha = 0.1\nseed = 42\nimport json\nprint(json.dumps({'rmse': 0.095}))\n", encoding="utf-8")
         case_payload = {
             "case_id": "SYN-REPRO-V2",
             "output_contract": {
@@ -101,7 +103,7 @@ def test_discrepancy_matrix_contract_and_validator_modes() -> None:
                 "result_json": {"type": "path", "required": True, "value": "result.json"},
             },
             "missing_artifacts": ["author_original_dataset"],
-            "paper_parameters": {"alpha": 0.01},
+            "paper_parameters": {"alpha": 0.01, "seed": 42},
             "target_metrics": {"rmse": 0.05},
             "tolerances": {"rmse": {"abs_tol": 0.005}},
         }
@@ -161,8 +163,111 @@ def test_discrepancy_matrix_contract_and_validator_modes() -> None:
         assert vm.returncode == 1
 
 
+def test_per_script_attribution_stochastic_variance_and_clean_success() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, out_dir, work_dir = tmp / "input", tmp / "output", tmp / "work"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        work_dir.mkdir()
+
+        # cand_clean matches alpha=0.01 and reports multi-seed variance around target 0.85
+        (in_dir / "cand_stoch.py").write_text(
+            "alpha = 0.01\nseed = 42\nimport json\n"
+            "print(json.dumps({'f1_runs': [0.842, 0.855, 0.848], 'seeds': [1, 2, 3]}))\n",
+            encoding="utf-8",
+        )
+        # cand_bug matches alpha=0.01 too! So its failure MUST NOT be misattributed to hyperparam mismatch
+        (in_dir / "cand_bug.py").write_text(
+            "alpha = 0.01\nseed = 42\nimport json\n"
+            "print(json.dumps({'f1': 0.62}))\n",
+            encoding="utf-8",
+        )
+        # cand_param_drift has alpha=0.25 != 0.01
+        (in_dir / "cand_param.py").write_text(
+            "alpha = 0.25\nseed = 42\nimport json\n"
+            "print(json.dumps({'f1': 0.71}))\n",
+            encoding="utf-8",
+        )
+        case_payload = {
+            "case_id": "ADV-REPRO-V3",
+            "paper_parameters": {"alpha": 0.01, "seed": 42},
+            "dataset_splits": {"train": 0.8, "test": 0.2},
+            "claimed_metrics": {"f1": 0.85},
+            "tolerances": {"f1": {"abs_tol": 0.01, "rel_tol": 0.05}},
+        }
+        (in_dir / "case.json").write_text(json.dumps(case_payload, indent=2), encoding="utf-8")
+
+        audit_path = work_dir / "audit.json"
+        assert run_py(INSPECTOR, ["--input-dir", str(in_dir), "--work-dir", str(work_dir), "--out", str(audit_path)]).returncode == 0
+        assert run_py(DISCREPANCY, ["--audit-json", str(audit_path), "--out", str(work_dir / "m.json"), "--build-result", "--out-dir", str(out_dir)]).returncode == 0
+
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        attrs = {a["candidate_id"]: a["discrepancy_code"] for a in res["result"]["discrepancy_attributions"]}
+        assert attrs.get("cand_bug.py") == "implementation_bug_or_divergence"
+        assert attrs.get("cand_param.py") == "hyperparameter_mismatch_or_default"
+        stoch_comp = next(c for c in res["result"]["metric_comparisons"] if c["candidate_id"] == "cand_stoch.py")
+        assert stoch_comp["within_tolerance"] is True
+        assert "stochastic_summary" in stoch_comp
+        assert stoch_comp["stochastic_summary"]["n_seeds"] == 3
+
+
+def test_helper_skip_split_reconcile_per_script_seed_and_dedup() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, out_dir, work_dir = tmp / "input", tmp / "output", tmp / "work"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        work_dir.mkdir()
+
+        # Helper module with arbitrary def helper(x=10) must NOT be run or scraped as hyperparam
+        (in_dir / "utils.py").write_text("def helper(x=10):\n    return x * 2\n", encoding="utf-8")
+        (in_dir / "cand_clean.py").write_text("import json\nlr = 0.001\nsplit = 0.8\nseed = 42\nprint(json.dumps({'acc': 0.92, 'f1': 0.89, 'seed': seed}))\n", encoding="utf-8")
+        (in_dir / "cand_bad_split.py").write_text("import json\nlr = 0.001\ntrain_split = 0.6\nseed = 42\nprint(json.dumps({'acc': 0.84, 'f1': 0.80, 'seed': seed}))\n", encoding="utf-8")
+        (in_dir / "cand_wrong_lr_noseed.py").write_text("import json\nlr = 0.05\nsplit = 0.8\nprint(json.dumps({'acc': 0.81, 'f1': 0.77}))\n", encoding="utf-8")
+
+        (in_dir / "case.json").write_text(json.dumps({
+            "case_id": "REG-DA62-W5",
+            "paper_parameters": {"lr": 0.001, "seed": 42},
+            "required_hyperparameters": ["lr", "seed"],
+            "dataset_splits": {"train": 0.8, "val": 0.1, "test": 0.1},
+            "claimed_metrics": {"acc": 0.92, "f1": 0.89},
+            "tolerances": {"acc": {"abs_tol": 0.005}, "f1": {"abs_tol": 0.005}},
+        }, indent=2), encoding="utf-8")
+
+        audit_path = work_dir / "repro_audit.json"
+        assert run_py(INSPECTOR, ["--input-dir", str(in_dir), "--work-dir", str(work_dir), "--out", str(audit_path)]).returncode == 0
+        aud = json.loads(audit_path.read_text(encoding="utf-8"))
+        assert aud["status"] == "partial"
+        assert "utils.py" in aud.get("skipped_helper_modules", [])
+        assert "utils.py" not in aud["candidate_scripts"]
+        assert not any(p["name"] == "x" for p in aud["parameter_mismatch_matrix"])
+        assert "cand_wrong_lr_noseed.py" in aud["completeness_audit"]["scripts_missing_seed"]
+        assert aud["completeness_audit"]["seeds_specified"] is False
+
+        assert run_py(DISCREPANCY, ["--audit-json", str(audit_path), "--out", str(work_dir / "m.json"), "--build-result", "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        attrs = res["result"]["discrepancy_attributions"]
+        # Deduplicated per (candidate_id, discrepancy_code)
+        bad_split_attrs = [a for a in attrs if a["candidate_id"] == "cand_bad_split.py"]
+        assert len(bad_split_attrs) == 1
+        assert bad_split_attrs[0]["discrepancy_code"] == "data_split_or_preprocessing_diff"
+        assert set(bad_split_attrs[0]["mismatched_metrics"]) == {"acc", "f1"}
+
+        wrong_lr_attrs = [a for a in attrs if a["candidate_id"] == "cand_wrong_lr_noseed.py"]
+        assert len(wrong_lr_attrs) == 1
+        assert wrong_lr_attrs[0]["discrepancy_code"] == "hyperparameter_mismatch_or_default"
+        assert set(wrong_lr_attrs[0]["mismatched_metrics"]) == {"acc", "f1"}
+
+        lr_row = next(p for p in res["result"]["parameter_table"] if p["name"] == "lr")
+        assert lr_row["code_values_by_script"]["cand_clean.py"] == 0.001
+        assert lr_row["code_values_by_script"]["cand_wrong_lr_noseed.py"] == 0.05
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_flexible_discovery_and_missing_case_json()
     test_discrepancy_matrix_contract_and_validator_modes()
-    print("ALL_REPRO_V2_TESTS_PASSED")
+    test_per_script_attribution_stochastic_variance_and_clean_success()
+    test_helper_skip_split_reconcile_per_script_seed_and_dedup()
+    print("ALL_REPRO_V3_TESTS_PASSED")
