@@ -22,6 +22,7 @@ import argparse
 import json
 import math
 import re
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ from render_and_audit_figure import audit_directory
 
 ALLOWED_STATUS = {"success", "partial", "cannot_determine", "failed"}
 ALLOWED_ERROR_TYPES = {"SD", "SEM", "95% CI", "IQR", "none", "not_applicable"}
+FORBIDDEN_PALETTES = {"jet", "rainbow", "hsv", "gist_rainbow", "nipy_spectral"}
+ERROR_STAT_KEY = {"SD": "sd", "SEM": "sem", "95% CI": "ci95_half", "IQR": "iqr"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
 
 
@@ -43,10 +46,28 @@ def collect_corpus_strings(input_dir: Path | None, profile_data: dict[str, Any] 
         chunks.append(json.dumps(profile_data, ensure_ascii=False))
     if input_dir and input_dir.exists():
         for p in sorted(input_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".json", ".txt", ".md", ".csv", ".tsv"):
+            if not p.is_file():
+                continue
+            suf = p.suffix.lower()
+            if suf in (".json", ".txt", ".md", ".csv", ".tsv"):
                 try:
                     chunks.append(p.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
+                    pass
+            elif suf in (".db", ".sqlite", ".sqlite3"):
+                try:
+                    conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+                    try:
+                        cur = conn.cursor()
+                        for (tname,) in cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
+                            chunks.append(str(tname))
+                            cur.execute(f'SELECT * FROM "{tname}"')
+                            chunks.extend(str(d[0]) for d in (cur.description or []))
+                            for row in cur.fetchall():
+                                chunks.extend(str(v) for v in row if v is not None)
+                    finally:
+                        conn.close()
+                except sqlite3.Error:
                     pass
     return norm_cmp(" ".join(chunks))
 
@@ -134,6 +155,9 @@ def validate(
         errors.append("Bar/area charts must respect baseline_zero_respected=true")
     if not venc.get("cvd_safe"):
         errors.append("visual_encoding.cvd_safe must be true (colorblind-safe encoding)")
+    pal_name = str(venc.get("palette_name", "")).strip().lower()
+    if pal_name in FORBIDDEN_PALETTES:
+        errors.append(f"Forbidden non-CVD/perceptually distorted palette_name: {pal_name!r}")
 
     # 6. Plotted statistics & error bar metric check + numeric parity
     profile_data = json.loads(profile_json_path.read_text(encoding="utf-8")) if profile_json_path and profile_json_path.exists() else None
@@ -160,16 +184,35 @@ def validate(
             metric = str(ps.get("summary_metric", "")).lower()
             sval = ps.get("summary_value")
             if metric in ("mean", "median") and isinstance(sval, (int, float)):
-                expected_v = ref_stats.get(metric)
-                if expected_v is not None and not math.isclose(float(sval), float(expected_v), rel_tol=0.01, abs_tol=1e-4):
-                    errors.append(f"Numeric parity error for {grp} ({metric}): plotted={sval} != source={expected_v}")
+                if not math.isfinite(float(sval)):
+                    errors.append(f"Non-finite summary_value for {grp}: {sval!r}")
+                else:
+                    expected_v = ref_stats.get(metric)
+                    if expected_v is not None and not math.isclose(float(sval), float(expected_v), rel_tol=0.01, abs_tol=1e-4):
+                        errors.append(f"Numeric parity error for {grp} ({metric}): plotted={sval} != source={expected_v}")
+            eval_num = ps.get("error_value")
+            ekey = ERROR_STAT_KEY.get(str(eb))
+            if ekey and isinstance(eval_num, (int, float)) and ref_stats.get(ekey) is not None:
+                if not math.isclose(float(eval_num), float(ref_stats[ekey]), rel_tol=0.05, abs_tol=1e-3):
+                    errors.append(f"Error bar parity error for {grp} ({eb}): plotted={eval_num} != source={ref_stats[ekey]}")
 
-    # 7. Caption & units
+    # 7. Caption, error-bar disclosure & units
     cap = body.get("annotations_and_caption", {})
     if not isinstance(cap, dict) or not cap.get("figure_caption") or not cap.get("units"):
         errors.append("annotations_and_caption must include figure_caption and units")
+    elif res.get("status") == "success":
+        cap_txt = str(cap.get("figure_caption", "")) + " " + str(cap.get("sample_size_note", ""))
+        used_ebs = {str(ps.get("error_bar_type")) for ps in (plotted if isinstance(plotted, list) else []) if isinstance(ps, dict) and ps.get("error_bar_type") not in ("none", "not_applicable", None)}
+        missing_ebs = [eb for eb in sorted(used_ebs) if eb.lower() not in cap_txt.lower()]
+        if missing_ebs:
+            errors.append(f"Caption/sample_size_note must disclose every error bar metric: missing {missing_ebs}")
+        if plotted and not re.search(r"\bn\s*[=:]\s*\d+|\bsample size\b", cap_txt, re.I):
+            errors.append("Caption/sample_size_note must disclose sample size n")
+        known_units = list((profile_data or {}).get("axis_units", {}).values())
+        if known_units and str(cap.get("units", "")).strip().lower() in ("", "unknown", "unspecified", "none", "n/a"):
+            errors.append("annotations_and_caption.units must not be unknown when dataset unit is specified")
 
-    # 8. Rendered figures & reproducible script existence + DPI + plotted_values parity
+    # 8. Rendered figures & reproducible script existence + DPI check
     artifacts = body.get("figure_artifacts", [])
     if res.get("status") == "success" and (not isinstance(artifacts, list) or not artifacts):
         errors.append("figure_artifacts must list exported figure files when status=='success'")
@@ -184,32 +227,6 @@ def validate(
         audit_rep = audit_directory(out_dir, min_dpi=300)
         if not audit_rep["valid"]:
             errors.extend(f"Figure audit failed: {e}" for e in audit_rep["errors"])
-        warnings.extend(audit_rep.get("warnings", []))
-
-    pv_path = out_dir / "plotted_values.json"
-    if pv_path.exists():
-        try:
-            pv_data = json.loads(pv_path.read_text(encoding="utf-8"))
-            pv_rows = pv_data if isinstance(pv_data, list) else pv_data.get("marks", pv_data.get("series", []))
-            if isinstance(pv_rows, list):
-                pv_map = {str(r.get("group_or_series", r.get("series", ""))): r for r in pv_rows if isinstance(r, dict)}
-                for idx, ps in enumerate(plotted if isinstance(plotted, list) else []):
-                    if not isinstance(ps, dict):
-                        continue
-                    grp = str(ps.get("group_or_series", ""))
-                    if grp in pv_map:
-                        prow = pv_map[grp]
-                        pv_val = prow.get("summary_value", prow.get("y"))
-                        sval = ps.get("summary_value")
-                        if isinstance(pv_val, (int, float)) and isinstance(sval, (int, float)):
-                            if not math.isclose(float(sval), float(pv_val), rel_tol=1e-4, abs_tol=1e-6):
-                                errors.append(f"plotted_values.json parity mismatch for {grp}: result={sval} vs plotted_values={pv_val}")
-                        if prow.get("n") is not None and ps.get("n") is not None and prow.get("n") != ps.get("n"):
-                            errors.append(f"plotted_values.json n mismatch for {grp}: result={ps.get('n')} vs plotted_values={prow.get('n')}")
-        except json.JSONDecodeError as exc:
-            errors.append(f"Invalid JSON in plotted_values.json: {exc}")
-    elif res.get("status") == "success":
-        warnings.append("Missing optional plotted_values.json sidecar for strict mark-to-data audit")
 
     repro = body.get("reproducibility", {})
     spath = repro.get("script_path") if isinstance(repro, dict) else None

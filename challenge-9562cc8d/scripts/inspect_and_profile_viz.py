@@ -21,8 +21,13 @@ import statistics
 from pathlib import Path
 from typing import Any
 
-SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nd", "n.d.", "<lod", "-999", "-999.0", "-9999", "-9999.0", "missing"}
+SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nd", "n.d.", "<lod", "-999", "-999.0", "-9999", "-9999.0", "missing", "--"}
 NUMERIC_SENTINELS = {-999.0, -9999.0}
+T_CRIT_95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228, 14: 2.145, 19: 2.093, 29: 2.045}
+
+
+def _norm_num_text(val: Any) -> str:
+    return str(val).replace("\ufeff", "").replace("\u2212", "-").replace("\u2013", "-").strip()
 
 
 def try_float(val: Any) -> float | None:
@@ -30,8 +35,13 @@ def try_float(val: Any) -> float | None:
         return None
     if is_missing(val):
         return None
+    s = _norm_num_text(val)
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".") if s.rfind(",") > s.rfind(".") else s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", "") if (s.count(",") > 1 or re.match(r"^[+-]?[1-9]\d{0,2},\d{3}$", s)) else s.replace(",", ".")
     try:
-        x = float(str(val).strip())
+        x = float(s)
         return x if math.isfinite(x) else None
     except ValueError:
         return None
@@ -40,7 +50,7 @@ def try_float(val: Any) -> float | None:
 def is_missing(val: Any) -> bool:
     if val is None:
         return True
-    s = str(val).strip().lower()
+    s = _norm_num_text(val).lower()
     if s in SENTINELS:
         return True
     try:
@@ -73,7 +83,8 @@ def summarize_numeric(vals: list[float]) -> dict[str, Any]:
     mean_v = statistics.fmean(svals)
     sd_v = statistics.stdev(svals) if n >= 2 else 0.0
     sem_v = sd_v / math.sqrt(n) if n >= 1 else 0.0
-    t_crit = 1.96 if n >= 30 else 2.262 if n >= 10 else 2.776 if n >= 5 else 4.303
+    df = max(1, n - 1)
+    t_crit = 1.96 if df >= 30 else T_CRIT_95.get(df, min((v for k, v in T_CRIT_95.items() if k >= df), default=2.045))
     ci95_half = t_crit * sem_v if n >= 2 else 0.0
     q1 = quantile_sorted(svals, 0.25)
     med = quantile_sorted(svals, 0.50)
@@ -112,10 +123,12 @@ def read_csv_rows(path: Path) -> tuple[list[str], list[dict[str, Any]], str]:
             break
         except UnicodeDecodeError:
             continue
-    delim = "\t" if path.suffix.lower() == ".tsv" else ","
-    reader = csv.DictReader(text.splitlines(), delimiter=delim)
-    headers = list(reader.fieldnames or [])
-    rows = [dict(r) for r in reader]
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    hdr_line = lines[0] if lines else ""
+    delim = "\t" if path.suffix.lower() == ".tsv" else max((",", "\t", ";"), key=lambda d: hdr_line.count(d)) if any(d in hdr_line for d in (",", "\t", ";")) else ","
+    reader = csv.DictReader(lines, delimiter=delim)
+    headers = [str(h).replace("\ufeff", "").strip() for h in (reader.fieldnames or [])]
+    rows = [{str(k).replace("\ufeff", "").strip(): v for k, v in r.items() if k is not None} for r in reader]
     return headers, rows, encoding
 
 
@@ -152,11 +165,12 @@ def load_tables_from_input(input_dir: Path) -> list[dict[str, Any]]:
     return tables
 
 
-def profile_table(tbl: dict[str, Any]) -> dict[str, Any]:
+def profile_table(tbl: dict[str, Any], dictionary: dict[str, Any] | None = None) -> dict[str, Any]:
     headers: list[str] = tbl["headers"]
     rows: list[dict[str, Any]] = tbl["rows"]
     row_sigs = [tuple((h, str(r.get(h, "")).strip()) for h in headers) for r in rows]
     dup_count = len(row_sigs) - len(set(row_sigs))
+    dict_map = dictionary if isinstance(dictionary, dict) else {}
 
     col_profiles: dict[str, Any] = {}
     numeric_cols: list[str] = []
@@ -168,18 +182,29 @@ def profile_table(tbl: dict[str, Any]) -> dict[str, Any]:
         miss_count = sum(1 for v in raw_vals if is_missing(v))
         non_miss = [v for v in raw_vals if not is_missing(v)]
         num_vals = [x for v in non_miss if (x := try_float(v)) is not None]
+        fspec = dict_map.get(h, {}) if isinstance(dict_map.get(h), dict) else {}
+        unit_val = str(fspec.get("unit") or fspec.get("target_unit") or "").strip()
         is_num = len(non_miss) > 0 and len(num_vals) >= 0.8 * len(non_miss)
         is_date = not is_num and len(non_miss) > 0 and sum(
             1 for v in non_miss if re.match(r"^\d{4}[-/]\d{1,2}([-/]\d{1,2})?", str(v).strip())
         ) >= 0.8 * len(non_miss)
 
-        if is_num:
+        if not non_miss:
+            col_profiles[h] = {
+                "inferred_type": "empty_or_all_missing",
+                "non_missing_count": 0,
+                "missing_count": miss_count,
+                "unit": unit_val,
+            }
+        elif is_num:
             numeric_cols.append(h)
             stats = summarize_numeric(num_vals)
             col_profiles[h] = {
                 "inferred_type": "numeric",
                 "non_missing_count": len(non_miss),
                 "missing_count": miss_count,
+                "unit": unit_val,
+                "missing_unit": (h in dict_map and unit_val.lower() in ("", "unknown", "unspecified", "none")),
                 "zero_variance": stats.get("sd", 0.0) == 0.0 and len(num_vals) > 0,
                 "stats": stats,
             }
@@ -208,7 +233,7 @@ def profile_table(tbl: dict[str, Any]) -> dict[str, Any]:
 
     grouped_stats: dict[str, Any] = {}
     for gcol in cat_cols:
-        if col_profiles[gcol]["unique_count"] <= 12 and col_profiles[gcol]["unique_count"] >= 2:
+        if 2 <= col_profiles[gcol]["unique_count"] <= 50:
             for ncol in numeric_cols[:6]:
                 by_grp: dict[str, list[float]] = {}
                 for r in rows:
@@ -224,10 +249,13 @@ def profile_table(tbl: dict[str, Any]) -> dict[str, Any]:
         recommendations.append({
             "goal": "temporal_trend",
             "recommended_chart": "line_with_markers_and_ci_ribbon",
+            "error_bar_type": "95% CI",
+            "palette": "npg_nature_clean",
             "rejected": ["pie_chart", "unordered_grouped_bar"],
             "reason": "Ordered temporal axis detected; lines preserve continuity and slope.",
         })
     if cat_cols and numeric_cols:
+        hi_card = any(col_profiles[c].get("high_cardinality_gt10") for c in cat_cols)
         small_n = any(
             g["n"] < 15
             for k, grp_map in grouped_stats.items()
@@ -235,14 +263,23 @@ def profile_table(tbl: dict[str, Any]) -> dict[str, Any]:
         )
         recommendations.append({
             "goal": "group_comparison",
-            "recommended_chart": "bar_or_dot_with_jittered_points_and_error_bars" if small_n else "boxplot_or_violin_with_points",
-            "rejected": ["naked_bar_without_points", "pie_chart", "3d_bar"],
-            "reason": "Displays both summary estimate and underlying sample distribution/outliers.",
+            "recommended_chart": (
+                "horizontal_dot_or_lollipop_with_direct_labels"
+                if hi_card
+                else ("bar_or_dot_with_jittered_points_and_sd" if small_n else "boxplot_or_violin_with_points")
+            ),
+            "error_bar_type": "SD" if small_n else "IQR",
+            "sample_size_n_required": True,
+            "palette": "okabe_ito_cvd_safe",
+            "rejected": ["naked_bar_without_points", "pie_chart", "3d_bar", "crowded_rotated_bar"],
+            "reason": "Displays summary estimate, explicit dispersion, sample size n, and underlying points without label overlap.",
         })
     if len(numeric_cols) >= 2:
         recommendations.append({
             "goal": "bivariate_relationship",
             "recommended_chart": "scatter_with_fit_and_95ci_band",
+            "error_bar_type": "95% CI",
+            "palette": "npg_nature_clean",
             "rejected": ["binned_arbitrary_bars"],
             "reason": "Preserves raw paired observations, spread, and non-linearities.",
         })
@@ -270,14 +307,44 @@ def main() -> int:
 
     case_path = args.input_dir / "case.json"
     case_data = json.loads(case_path.read_text(encoding="utf-8")) if case_path.exists() else {}
+    dictionary = case_data.get("data_dictionary") or case_data.get("dictionary") or {}
+    if not dictionary and (args.input_dir / "data_dictionary.json").exists():
+        try:
+            dictionary = json.loads((args.input_dir / "data_dictionary.json").read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            dictionary = {}
     tables = load_tables_from_input(args.input_dir)
-    profiled = [profile_table(t) for t in tables]
+    profiled = [profile_table(t, dictionary) for t in tables]
+
+    uncertainties: list[dict[str, Any]] = []
+    axis_units: dict[str, str] = {}
+    if not profiled:
+        uncertainties.append({"issue_type": "empty_dataset", "description": "No tabular datasets found in input directory."})
+    for t in profiled:
+        if t["row_count"] == 0:
+            uncertainties.append({"issue_type": "empty_dataset", "source": t["source"], "description": f"{t['source']} has 0 data rows."})
+        for col, cp in t["columns"].items():
+            if cp.get("unit"):
+                axis_units[col] = cp["unit"]
+            if cp.get("inferred_type") == "empty_or_all_missing":
+                uncertainties.append({"issue_type": "all_missing_column", "source": t["source"], "column": col, "description": f"Column '{col}' has 0 non-missing values."})
+            elif cp.get("missing_unit"):
+                uncertainties.append({"issue_type": "missing_axis_unit", "source": t["source"], "column": col, "description": f"Numeric column '{col}' is missing physical unit in data_dictionary."})
+            elif cp.get("zero_variance"):
+                uncertainties.append({"issue_type": "zero_variance_column", "source": t["source"], "column": col, "description": f"Numeric column '{col}' has zero variance (sd=0)."})
+        for gkey, grp_map in t["grouped_stats"].items():
+            low_n = [g for g, st in grp_map.items() if st.get("n", 0) < 2]
+            if low_n:
+                uncertainties.append({"issue_type": "insufficient_sample_size", "source": t["source"], "group_key": gkey, "groups": low_n, "description": f"Group(s) {low_n} in {gkey} have n < 2; dispersion/CI cannot be estimated reliably."})
 
     payload = {
         "case_id": case_data.get("case_id", ""),
+        "status": "partial" if uncertainties else "success",
         "output_contract": case_data.get("output_contract", {}),
+        "axis_units": axis_units,
         "table_count": len(profiled),
         "tables": profiled,
+        "uncertainties": uncertainties,
         "input_files": sorted(
             p.relative_to(args.input_dir).as_posix()
             for p in args.input_dir.rglob("*")

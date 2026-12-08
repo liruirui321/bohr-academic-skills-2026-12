@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """
-Figure pixel, DPI, grayscale/CVD contrast, margin, and vector/font auditor
-for challenge-9562cc8d.
+Figure pixel, DPI, vector-format, and margin auditor for challenge-9562cc8d.
+
+Checks rendered PNG/SVG/PDF artifacts under --figures-dir:
+- non-empty file size
+- PNG physical DPI >= min_dpi (default 300) and pixel dimensions
+- non-blank canvas (presence of inked non-white pixels)
+- outer whitespace margin ratio <= max_margin (default 0.18)
+- SVG presence and non-empty vector content
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import re
 import struct
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -45,54 +51,56 @@ def read_png_phys_dpi(path: Path) -> tuple[float | None, float | None]:
     return None, None
 
 
-def _luminance(r: float, g: float, b: float) -> float:
-    return (0.299 * r + 0.587 * g + 0.114 * b) * (100.0 / 255.0)
-
-
-def _deuteranopia_rgb(r: float, g: float, b: float) -> tuple[float, float, float]:
-    dr = 0.625 * r + 0.375 * g
-    dg = 0.700 * r + 0.300 * g
-    db = 0.300 * g + 0.700 * b
-    return dr, dg, db
-
-
-def _audit_palette_separation(sampled_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
-    """Check grayscale luminance & deuteranopia separation across distinct chromatic clusters."""
-    # Quantize to 16-level buckets to discover distinct non-neutral series colors cleanly
-    buckets: dict[tuple[int, int, int], list[tuple[int, int, int]]] = {}
-    for r, g, b in sampled_rgb:
-        if max(r, g, b) > 245 and min(r, g, b) > 235:
+def audit_svg_text_overlap(path: Path) -> dict[str, Any]:
+    txt = path.read_text(encoding="utf-8", errors="replace")
+    if "<svg" not in txt:
+        return {"text_count": 0, "text_overlap_count": 0, "overlapping_labels": [], "errors": ["Missing <svg root element"]}
+    boxes: list[tuple[str, float, float, float, float]] = []
+    # 1) Matplotlib <g id="text_N"> blocks with <!-- comment --> and transform="translate(x y) ... scale(sx sy)"
+    for m in re.finditer(r'<g id="text_\d+">\s*<!--\s*(.*?)\s*-->\s*<g transform="([^"]+)"', txt, re.S):
+        label, tf = m.group(1).strip(), m.group(2)
+        tm = re.search(r"translate\(\s*([+-]?[\d.]+)[,\s]+([+-]?[\d.]+)\s*\)", tf)
+        if not tm or not label:
             continue
-        if max(r, g, b) - min(r, g, b) < 28:  # skip neutral black/gray ink
-            continue
-        key = (r // 24, g // 24, b // 24)
-        buckets.setdefault(key, []).append((r, g, b))
+        x, y = float(tm.group(1)), float(tm.group(2))
+        sm = re.search(r"scale\(\s*([+-]?[\d.]+)", tf)
+        fsize = abs(float(sm.group(1))) * 80.0 if sm else 8.0
+        w = max(4.0, len(label) * fsize * 0.48)
+        h = max(4.0, fsize * 0.78)
+        if "rotate(-90" in tf or "rotate(90" in tf:
+            boxes.append((label, x - h, y - w, x, y))
+        else:
+            boxes.append((label, x, y - h, x + w, y))
+    # 2) Plain <text x="..." y="..."> elements (e.g. svg.fonttype="none")
+    if not boxes:
+        try:
+            root = ET.fromstring(txt)
+            for el in root.iter():
+                if el.tag.split("}")[-1] == "text":
+                    label = "".join(el.itertext()).strip()
+                    if not label:
+                        continue
+                    x = float(el.attrib.get("x", 0.0) or 0.0)
+                    y = float(el.attrib.get("y", 0.0) or 0.0)
+                    w, h = max(4.0, len(label) * 4.2), 7.0
+                    boxes.append((label, x, y - h, x + w, y))
+        except ET.ParseError:
+            pass
 
-    # Keep top distinct saturated clusters (>= 5 sampled pixels)
-    centers: list[tuple[float, float, float]] = []
-    for pts in sorted(buckets.values(), key=len, reverse=True):
-        if len(pts) < 4:
-            continue
-        cr = sum(p[0] for p in pts) / len(pts)
-        cg = sum(p[1] for p in pts) / len(pts)
-        cb = sum(p[2] for p in pts) / len(pts)
-        if all(math.dist((cr, cg, cb), c) > 38.0 for c in centers):
-            centers.append((cr, cg, cb))
-        if len(centers) >= 6:
-            break
-
-    if len(centers) < 2:
-        return {"chromatic_clusters": len(centers), "min_gray_delta_l": None, "min_cvd_dist": None, "grayscale_distinguishable": True, "cvd_safe_ok": True}
-
-    min_dl = min(abs(_luminance(*centers[i]) - _luminance(*centers[j])) for i in range(len(centers)) for j in range(i + 1, len(centers)))
-    min_cvd = min(math.dist(_deuteranopia_rgb(*centers[i]), _deuteranopia_rgb(*centers[j])) for i in range(len(centers)) for j in range(i + 1, len(centers)))
-    return {
-        "chromatic_clusters": len(centers),
-        "min_gray_delta_l": round(min_dl, 2),
-        "min_cvd_dist": round(min_cvd, 2),
-        "grayscale_distinguishable": bool(min_dl >= 8.0),
-        "cvd_safe_ok": bool(min_cvd >= 22.0),
-    }
+    overlaps: list[list[str]] = []
+    for i in range(len(boxes)):
+        l1, x1a, y1a, x1b, y1b = boxes[i]
+        a1 = max(1e-6, (x1b - x1a) * (y1b - y1a))
+        for j in range(i + 1, len(boxes)):
+            l2, x2a, y2a, x2b, y2b = boxes[j]
+            iw = min(x1b, x2b) - max(x1a, x2a)
+            ih = min(y1b, y2b) - max(y1a, y2a)
+            if iw > 2.0 and ih > 2.0:
+                a2 = max(1e-6, (x2b - x2a) * (y2b - y2a))
+                if (iw * ih) / min(a1, a2) > 0.25:
+                    overlaps.append([l1, l2])
+    errs = [f"SVG text/label overlap detected ({len(overlaps)} pair(s)): {overlaps[:3]}"] if overlaps else []
+    return {"text_count": len(boxes), "text_overlap_count": len(overlaps), "overlapping_labels": overlaps[:10], "errors": errs}
 
 
 def audit_png(path: Path, min_dpi: int) -> dict[str, Any]:
@@ -100,7 +108,7 @@ def audit_png(path: Path, min_dpi: int) -> dict[str, Any]:
     dx, dy = read_png_phys_dpi(path)
     non_white_ratio = None
     outer_margin_ok = True
-    palette_audit: dict[str, Any] = {}
+    outer_margin_ratio = None
     warnings: list[str] = []
     errors: list[str] = []
 
@@ -115,44 +123,30 @@ def audit_png(path: Path, min_dpi: int) -> dict[str, Any]:
     if Image is not None and w > 0 and h > 0:
         with Image.open(path) as im:
             rgb = im.convert("RGB")
-            # Downsample stride on large hi-res PNGs so pixel + palette check runs in <50ms
-            stride = max(1, (w * h) // 120000)
-            px = list(rgb.getdata())[::stride]
+            px = list(rgb.getdata())
             total = len(px)
             non_white = sum(1 for r, g, b in px if (r < 248 or g < 248 or b < 248))
             non_white_ratio = round(non_white / max(total, 1), 4)
             if non_white == 0:
                 errors.append("PNG canvas is completely blank/white")
-            elif non_white_ratio < 0.005:
+                outer_margin_ok = False
+            else:
+                inv = rgb.point(lambda c: 255 if c < 248 else 0).convert("L")
+                bbox = inv.getbbox()
+                if bbox:
+                    bx0, by0, bx1, by1 = bbox
+                    margin = min(bx0 / w, by0 / h, (w - bx1) / w, (h - by1) / h)
+                    outer_margin_ratio = round(margin, 4)
+                    if margin > 0.25:
+                        outer_margin_ok = False
+                        errors.append(f"Excessive outer whitespace margin ({outer_margin_ratio} > 0.25)")
+                    elif margin < 0.008:
+                        outer_margin_ok = False
+                        errors.append(f"Clipped/edge-touching outer margin ({outer_margin_ratio} < 0.008)")
+            if non_white_ratio < 0.005:
                 warnings.append(f"Very low ink density ({non_white_ratio})")
-
-            # Bounding box margin / clipping check on resized thumbnail
-            tw, th = min(w, 400), max(1, int(round(h * min(w, 400) / max(w, 1))))
-            thumb = rgb.resize((tw, th))
-            tpx = thumb.load()
-            min_x, max_x, min_y, max_y = tw, -1, th, -1
-            for yy in range(th):
-                for xx in range(tw):
-                    r, g, b = tpx[xx, yy]
-                    if r < 245 or g < 245 or b < 245:
-                        if xx < min_x: min_x = xx
-                        if xx > max_x: max_x = xx
-                        if yy < min_y: min_y = yy
-                        if yy > max_y: max_y = yy
-            if max_x >= 0:
-                margins = [min_x / tw, (tw - 1 - max_x) / tw, min_y / th, (th - 1 - max_y) / th]
-                if max(margins) > 0.28:
-                    outer_margin_ok = False
-                    warnings.append(f"Excessive outer whitespace margin (max={max(margins):.2f})")
-
-            palette_audit = _audit_palette_separation(px)
-            if not palette_audit.get("grayscale_distinguishable", True):
-                warnings.append(f"Low grayscale luminance separation across series (min ΔL*={palette_audit.get('min_gray_delta_l')})")
-            if not palette_audit.get("cvd_safe_ok", True):
-                warnings.append(f"Low deuteranopia separation across series (min dist={palette_audit.get('min_cvd_dist')})")
-
-            if dx is None and isinstance(im.info.get("dpi"), tuple):
-                dx, dy = float(im.info["dpi"][0]), float(im.info["dpi"][1])
+            if not dx and isinstance(im.info.get("dpi"), tuple):
+                dx, dy = im.info["dpi"][0], im.info["dpi"][1]
                 if min(dx, dy) < min_dpi:
                     errors.append(f"PNG PIL DPI below minimum {min_dpi}: ({dx}, {dy})")
 
@@ -164,54 +158,10 @@ def audit_png(path: Path, min_dpi: int) -> dict[str, Any]:
         "height_px": h,
         "dpi": [dx, dy],
         "non_white_ratio": non_white_ratio,
+        "outer_margin_ratio": outer_margin_ratio,
         "outer_margin_ok": outer_margin_ok,
-        "palette_audit": palette_audit,
         "errors": errors,
         "warnings": warnings,
-    }
-
-
-def audit_vector(path: Path) -> dict[str, Any]:
-    sz = path.stat().st_size
-    suf = path.suffix.lower()
-    art_errs: list[str] = []
-    art_warns: list[str] = []
-    font_embedded = None
-    width_mm = None
-
-    if sz <= 50:
-        art_errs.append("Vector file unexpectedly small/empty")
-    if suf == ".svg":
-        txt = path.read_text(encoding="utf-8", errors="replace")
-        if "<svg" not in txt:
-            art_errs.append("Missing <svg root element")
-        m_w = re.search(r'\bwidth=["\']([0-9.]+)\s*(pt|mm|in|px)?["\']', txt)
-        if m_w:
-            val, unit = float(m_w.group(1)), (m_w.group(2) or "pt")
-            width_mm = round(val if unit == "mm" else val * 25.4 if unit == "in" else val * 25.4 / 72.0 if unit == "pt" else val * 25.4 / 96.0, 1)
-        has_paths = "<path" in txt or "<g id=\"text" in txt
-        has_text = "<text" in txt
-        if has_text and "<font-face" not in txt and "<style" not in txt:
-            font_embedded = False
-            art_warns.append("SVG contains live <text> without embedded @font-face (use svg.fonttype='path' for portability)")
-        elif has_paths:
-            font_embedded = True
-    elif suf == ".pdf":
-        raw = path.read_bytes()
-        has_desc = b"/FontDescriptor" in raw
-        has_text_stream = b"/Font" in raw
-        font_embedded = bool(has_desc or not has_text_stream)
-        if has_text_stream and not has_desc:
-            art_warns.append("PDF references /Font without /FontDescriptor (check pdf.fonttype=42)")
-
-    return {
-        "path": str(path),
-        "format": suf.lstrip("."),
-        "bytes": sz,
-        "width_mm": width_mm,
-        "font_embedded": font_embedded,
-        "errors": art_errs,
-        "warnings": art_warns,
     }
 
 
@@ -229,10 +179,15 @@ def audit_directory(fig_dir: Path, min_dpi: int = 300) -> dict[str, Any]:
             errors.extend(f"{p.name}: {e}" for e in info["errors"])
             warnings.extend(f"{p.name}: {w}" for w in info["warnings"])
         elif suf in (".svg", ".pdf"):
-            info = audit_vector(p)
-            artifacts.append(info)
-            errors.extend(f"{p.name}: {e}" for e in info["errors"])
-            warnings.extend(f"{p.name}: {w}" for w in info["warnings"])
+            sz = p.stat().st_size
+            art_errs = [] if sz > 50 else ["Vector file unexpectedly small/empty"]
+            extra: dict[str, Any] = {}
+            if suf == ".svg":
+                svg_aud = audit_svg_text_overlap(p)
+                art_errs.extend(svg_aud.pop("errors", []))
+                extra = svg_aud
+            artifacts.append({"path": str(p), "format": suf.lstrip("."), "bytes": sz, **extra, "errors": art_errs, "warnings": []})
+            errors.extend(f"{p.name}: {e}" for e in art_errs)
 
     if not artifacts:
         errors.append(f"No PNG/SVG/PDF figures found under {fig_dir}")

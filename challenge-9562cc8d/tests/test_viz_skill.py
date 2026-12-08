@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL_DIR / "scripts"))
 PROFILER = SKILL_DIR / "scripts" / "inspect_and_profile_viz.py"
 AUDITOR = SKILL_DIR / "scripts" / "render_and_audit_figure.py"
 VALIDATOR = SKILL_DIR / "scripts" / "validate_viz_output.py"
@@ -185,8 +186,54 @@ def test_positive_and_negatives() -> None:
         expect_fail("N8_missing_repro_script", lambda d: d["result"]["reproducibility"].__setitem__("script_path", "missing_script.py"))
         expect_fail("N9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated text xyz"))
         expect_fail("N10_placeholder_text", lambda d: d.__setitem__("status_reason", "TODO finalize figure"))
+        expect_fail("N11_forbidden_jet_palette", lambda d: d["result"]["visual_encoding"].__setitem__("palette_name", "jet"))
+        expect_fail("N12_caption_missing_error_bar", lambda d: d["result"]["annotations_and_caption"].__setitem__("figure_caption", "Compressive yield across groups (n=5)."))
+        # N13: All error-bar types (when mixed, e.g. SD + 95% CI) must appear in caption
+        def mix_eb(d):
+            d["result"]["plotted_statistics"][1]["error_bar_type"] = "95% CI"
+        expect_fail("N13_mixed_error_bars_partial_caption", mix_eb)
 
-        print("ALL challenge-9562cc8d TESTS PASSED (Harbor + Positive + 10 Negative Checks)")
+        # N14: SQLite corpus grounding works even WITHOUT --profile-json
+        (out_dir / "result.json").write_text(json.dumps(valid_result, indent=2), encoding="utf-8")
+        vp_no_prof = run_py(VALIDATOR, ["--case-json", str(case_path), "--input-dir", str(in_dir), "--out-dir", str(out_dir)])
+        assert vp_no_prof.returncode == 0, f"SQLite grounding without profile_json failed: {vp_no_prof.stdout}"
+
+        # Check SVG overlap detector catches colliding text labels
+        bad_svg = out_dir / "overlap.svg"
+        bad_svg.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            '<g id="text_1"><!-- LongGroupLabelA --><g transform="translate(10 20) scale(0.1 -0.1)"></g></g>'
+            '<g id="text_2"><!-- LongGroupLabelB --><g transform="translate(12 20) scale(0.1 -0.1)"></g></g>'
+            '</svg>',
+            encoding="utf-8",
+        )
+        aud_bad = run_py(AUDITOR, ["--figures-dir", str(out_dir)])
+        assert aud_bad.returncode == 1 and "overlap" in aud_bad.stdout.lower()
+        bad_svg.unlink()
+
+        # Check outer_margin_ok detects BOTH clipped (<0.008) and excessive whitespace (>0.25) PNGs
+        from PIL import Image, ImageDraw
+        for fname, box in [("clipped.png", (0, 0, 999, 999)), ("whitespace.png", (350, 350, 650, 650))]:
+            im = Image.new("RGB", (1000, 1000), "white")
+            ImageDraw.Draw(im).rectangle(box, fill="black")
+            p_img = tmp / fname
+            im.save(p_img, dpi=(300, 300))
+            from render_and_audit_figure import audit_png
+            rep = audit_png(p_img, 300)
+            assert rep["outer_margin_ok"] is False and rep["errors"], f"{fname} should fail margin audit: {rep}"
+
+        # Check >12 categories (14 sites) still computes grouped_stats and SD recommendation
+        semi_dir = tmp / "semi_in"
+        semi_dir.mkdir()
+        rows_txt = ["site;val"] + [f"Site_{i:02d};{10 + i + j}" for i in range(1, 15) for j in range(3)]
+        (semi_dir / "sites.csv").write_text("\n".join(rows_txt), encoding="utf-8")
+        semi_prof = tmp / "semi_prof.json"
+        assert run_py(PROFILER, ["--input-dir", str(semi_dir), "--out", str(semi_prof)]).returncode == 0
+        sp_data = json.loads(semi_prof.read_text(encoding="utf-8"))
+        assert len(sp_data["tables"][0]["grouped_stats"]["val__by__site"]) == 14
+        assert sp_data["tables"][0]["chart_recommendations"][0]["error_bar_type"] == "SD"
+
+        print("ALL challenge-9562cc8d TESTS PASSED (Harbor + Positive + 13 Negative + Margin/Overlap/14-Group Checks)")
 
 
 if __name__ == "__main__":

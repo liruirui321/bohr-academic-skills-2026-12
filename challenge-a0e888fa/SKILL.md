@@ -1,17 +1,17 @@
 ---
 name: scientific-data-cleaning-auditor
-version: 3.2.0
+version: 3.0.0
 description: >-
   Workorder-driven scientific data cleaning and reconciled quality-audit skill (challenge-a0e888fa).
   Reads data dictionaries, per-field sentinel-and-unit-rules, and cleaning workorders before altering
-  data; repairs encoding, European decimals, invisible characters, and delimiters; separates
-  missingness, below-LOD, invalid faults, and true zero without unauthorized imputation;
-  disambiguates dates safely; deduplicates normalized PKs; and reconciles every output CSV 100%.
+  data; detects storage/encoding faults; distinguishes unreported missingness, below-LOD, invalid
+  faults, and true zero without unauthorized imputation; deduplicates by normalized primary keys;
+  logs reversible conversion factors in applied_rules.json; and reconciles every output CSV 100%.
 ---
 
 # Scientific Data Cleaning & Quality Audit (`challenge-a0e888fa`)
 
-Follow this 5-step protocol for `/input/case.json`, `/input/task.md`, data dictionaries, `sentinel-and-unit-rules.json`, cleaning workorders, and raw CSV/TSV/SQLite tables. Work under `/app/work`, write contract deliverables to `/app/output`, never overwrite `/input`, and never impute missing/invalid cells.
+Follow this 5-step protocol for `/input/case.json`, `/input/task.md`, data dictionaries, `sentinel-and-unit-rules.json`, cleaning workorders, and raw CSV/TSV/SQLite tables. Work under `/app/work`, write deliverables to `/app/output`, never overwrite `/input`, and never impute missing/invalid cells.
 
 ---
 
@@ -28,34 +28,34 @@ python3 -B /skills/weekly-skill/scripts/profile_and_clean.py \
   --md-out /app/work/cleaning_report.md
 ```
 Confirm from `/app/work/cleaning_audit.json`:
-- `case_id`, `output_contract`, `change_log_summary`, `cross_table_consistency`, and `tables[]`.
+- `case_id`, `output_contract`, data dictionary bounds, `sentinel-and-unit-rules.json`, and cleaning workorder steps.
 - Only cite files actually present under `/input` (never assume `quality-gold.md`).
-- Repaired storage/encoding faults: UTF-8 BOM, `gb18030`/`latin-1`, invisible/zero-width chars, unicode minus (`−`), delimiter shifts, and European decimal commas (`12,5`, `1.250,50`) vs US thousands.
+- Detected encoding/storage faults: BOM (`utf-8-sig`), `gb18030`/`latin-1`, unicode minus (`−`), comma separators, and delimiter shifts.
 
 ---
 
-## Step 2 — Classify Per-Field Missingness & Dates Without Guessing
+## Step 2 — Classify Per-Field Missingness Without Imputation
 
 Follow [cleaning-workorder-playbook.md](references/cleaning-workorder-playbook.md) and [sentinel-and-unit-rules.json](references/sentinel-and-unit-rules.json):
-- Apply **per-field sentinel & unit rules** first (respecting `preserve_negative_sentinels` and column `missing_tokens`). Strictly separate 4 states without mean/zero imputation:
+- Apply **per-field sentinel & unit rules** first (respecting `preserve_negative_sentinels` / column `missing_tokens` instead of blind global overrides). Separate 4 states strictly (never collapse into `0` or column mean):
   1. `true_zero`: Literal measured `0` / `0.0`.
   2. `below_lod`: `<LOD`, `<0.01`, `BDL`, `ND` (flagged, raw value preserved).
-  3. `missing_unreported`: Blank, `NA`, `null`, or permitted sentinel -> `""`.
-  4. `invalid_or_corrupt`: Unparseable cells cleared to `""` and logged in `change_log` (resolved cleaning step; do NOT mark `status="partial"` solely for cleared cells).
-- Normalize unambiguous dates (`YYYY-MM-DD`, `2026年5月15日`, column-verified `DD/MM` or `MM/DD`); preserve genuinely ambiguous `MM/DD` vs `DD/MM` dates raw and log `ambiguous_date_format` in `uncertainties`.
+  3. `missing_unreported`: Blank, `NA`, `null`, or permitted field sentinel -> `""` (empty CSV cell).
+  4. `invalid_or_corrupt`: Unparseable/corrupt strings cleared to `""` and logged.
+- Check QC bounds (`min`/`max`) and log `change_log` without silent outlier deletion.
 
 ---
 
 ## Step 3 — Deduplicate Primary Keys & Log Reversible Unit Conversions
 
-1. **Normalized PK Deduplication**: Remove exact duplicates first, then canonical PK duplicates (`lower().strip().replace(/[\s_\-]+/, '')` after stripping zero-width chars), logging `kept_row_index` and `dropped_row_index`.
-2. **Reversible Unit Conversions**: Convert supported units (`µg/L`/`μg/L`/`mg/dL` <-> `mg/L`, `°C` <-> `K`, `%` <-> `fraction`) with `factor` and `inverse_factor` in `/app/output/applied_rules.json`; only escalate unresolvable molar-mass conversions (`mg/dL <-> mmol/L`) without `molecular_weight` to `uncertainties`.
+1. **Normalized PK Deduplication**: Remove byte-exact duplicates first, then deduplicate on canonical key (`lower().strip().replace(/[\s_\-]+/, '')`), logging `kept_row_index`, `dropped_row_index`, and flagging conflicting non-PK values in `uncertainties`.
+2. **Reversible Conversion Rules**: Standardize unambiguous dates (`YYYY-MM-DD`) and convert units strictly via explicit factors/offsets (`factor`, `inverse_factor`) in `/app/output/applied_rules.json`; preserve ambiguous slash dates/unconvertible units in `uncertainties`.
 
 ---
 
 ## Step 4 — Assemble `/app/output/result.json` & Reconcile Counts
 
-Verify `raw_rows - duplicates_removed - excluded_invalid_rows == cleaned_rows` and exact per-column count parity across every exported CSV. Set `status="success"` whenever all workorder steps complete cleanly; use `"partial"` only when genuinely unresolvable blockers exist (`ambiguous_date_format`, `ambiguous_unit_conversion`, or missing inputs).
+Verify `raw_rows - duplicates_removed - excluded_invalid_rows == cleaned_rows` and exact per-column count parity (using `per_table_reports` for multi-table cases) across every exported CSV. Write `/app/output/result.json` (`case_id`, `status`, `status_reason`, `result`, grounded verbatim `evidence[]`, `uncertainties[]`).
 
 ---
 
@@ -68,4 +68,4 @@ python3 -B /skills/weekly-skill/scripts/validate_cleaning_output.py \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
-Validates `applied_rules.json` reversibility (`factor * inverse_factor ≈ 1`) and reconciles **every** `.csv` in `/app/output/` and `/app/output/cleaned/` against `data_quality_report` until exit `0`.
+Validates `applied_rules.json` reversibility (`factor * inverse_factor ≈ 1`) and re-reads **every** `.csv` in `/app/output/` and `/app/output/cleaned/` row-by-row against `data_quality_report` until exit `0`.

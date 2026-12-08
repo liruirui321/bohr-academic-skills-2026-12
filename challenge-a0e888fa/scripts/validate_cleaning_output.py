@@ -22,7 +22,6 @@ import argparse
 import csv
 import json
 import re
-import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -41,23 +40,10 @@ def collect_corpus(input_dir: Path | None, audit_data: dict[str, Any] | None) ->
         chunks.append(json.dumps(audit_data, ensure_ascii=False))
     if input_dir and input_dir.exists():
         for p in sorted(input_dir.rglob("*")):
-            if not p.is_file():
-                continue
-            suf = p.suffix.lower()
-            if suf in (".json", ".txt", ".md", ".csv", ".tsv"):
+            if p.is_file() and p.suffix.lower() in (".json", ".txt", ".md", ".csv", ".tsv"):
                 try:
                     chunks.append(p.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
-                    pass
-            elif suf in (".db", ".sqlite", ".sqlite3"):
-                try:
-                    conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
-                    cur = conn.cursor()
-                    for (tn,) in cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
-                        for row in cur.execute(f'SELECT * FROM "{tn}"').fetchall():
-                            chunks.append(" ".join(str(x) for x in row if x is not None))
-                    conn.close()
-                except sqlite3.Error:
                     pass
     return norm_cmp(" ".join(chunks))
 
@@ -174,13 +160,13 @@ def validate(
         checked_csvs.add(rp)
         with p.open("r", encoding="utf-8") as f:
             csv_rows = list(csv.DictReader(f))
-        t_rep = per_table.get(p.name) if isinstance(per_table, dict) else None
-        exp_rows = t_rep.get("cleaned_rows") if isinstance(t_rep, dict) else cln_rows
-        t_profiles = t_rep.get("field_profiles", {}) if isinstance(t_rep, dict) else fprofiles
+        t_rep = per_table.get(p.name) if isinstance(per_table, dict) and isinstance(per_table.get(p.name), dict) else None
+        exp_rows = t_rep.get("cleaned_rows") if t_rep else cln_rows
+        exp_profiles = t_rep.get("field_profiles") if t_rep else fprofiles
         if isinstance(exp_rows, int) and len(csv_rows) != exp_rows:
             errors.append(f"Reconciliation mismatch: {p.name} has {len(csv_rows)} rows != report cleaned_rows={exp_rows}")
-        if isinstance(t_profiles, dict):
-            for col, fp in t_profiles.items():
+        if isinstance(exp_profiles, dict):
+            for col, fp in exp_profiles.items():
                 if not isinstance(fp, dict):
                     continue
                 actual_empty = sum(1 for r in csv_rows if (r.get(col) or "").strip() == "")

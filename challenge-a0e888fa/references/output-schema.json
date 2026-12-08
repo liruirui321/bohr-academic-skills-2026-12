@@ -15,7 +15,10 @@
         "cleaning_rules_applied": {"type": "object"},
         "data_quality_report": {
           "type": "object",
-          "required": ["raw_rows", "duplicates_removed", "excluded_invalid_rows", "cleaned_rows", "field_profiles"]
+          "required": ["raw_rows", "duplicates_removed", "excluded_invalid_rows", "cleaned_rows", "field_profiles"],
+          "properties": {
+            "per_table_reports": {"type": "object", "description": "Optional per-CSV reconciliation map keyed by cleaned CSV filename."}
+          }
         },
         "cleaned_artifacts": {"type": "array"},
         "reproducibility": {"type": "object"}
