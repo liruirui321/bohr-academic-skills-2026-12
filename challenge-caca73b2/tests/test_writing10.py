@@ -41,7 +41,8 @@ def test_harbor_compliance() -> None:
     assert total <= 2 * 1024 * 1024
     sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     lines = sm.splitlines()
-    assert 100 <= len(lines) <= 200, f"SKILL.md should be 100-200 lines, got {len(lines)}"
+    assert 65 <= len(lines) <= 82, f"SKILL.md should be 65-82 lines, got {len(lines)}"
+    assert len(sm.encode("utf-8")) <= 5800, f"SKILL.md exceeds 5.8 KB: {len(sm.encode('utf-8'))} bytes"
     m = re.match(r"^---\n(.*?)\n---", sm, re.DOTALL)
     assert m and all(k in m.group(1) for k in ("name:", "version:", "description:"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
@@ -169,17 +170,48 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
 
         # Advisory diagnostics (non-deadlocking exit 0 + explicit warnings)
         expect_advisory_warning("W1_results_bleed", lambda d: d.__setitem__("results_section", d["results_section"] + " This is consistent with previous studies and we speculate that pathways activate."), "bleed")
+        expect_advisory_warning("W1b_mechanism_bleed", lambda d: d.__setitem__("results_section", d["results_section"] + " This suggests a potential mechanism likely mediated by ROS."), "bleed")
         expect_advisory_warning("W2_invented_stat", lambda d: d.__setitem__("results_section", d["results_section"] + " Efficacy was 93.7% (P = 0.0002)."), "93.7%")
+        expect_advisory_warning("W2b_discussion_fabricated_pm", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " Prior cohorts achieved 18.5 ± 3.2 mg/L (AUC = 0.99)."), "18.5 ± 3.2")
         expect_advisory_warning("W3_hidden_null", lambda d: d.__setitem__("results_section", "In the high-dose group (n = 24), mean concentration reached 15.0 mg/L (P = 0.008; Fig. 1A)."), "null")
         expect_advisory_warning("W4_nonsig_flipped", lambda d: d.__setitem__("results_section", "High-dose reached 15.0 mg/L (P = 0.008). Low-dose significantly increased concentration (P = 0.21)."), "0.21")
-        expect_advisory_warning("W5_causal_overclaim", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " This definitively proves causation."), "causal")
+        expect_advisory_warning("W5_causal_overclaim", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " This establishes causality between dose and outcome."), "causal")
+        expect_advisory_warning("W5b_direct_causal_verb", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " Our treatment caused this improvement."), "causal")
+        expect_advisory_warning("W1c_variant_limitation_bleed", lambda d: d.__setitem__("results_section", d["results_section"] + " A key limitation of the study was short follow-up."), "bleed")
         expect_advisory_warning("W6_missing_limitations", lambda d: d.__setitem__("discussion_section", "The high-dose elevation aligns with prior reports (10.1000/syn.rd)."), "limitation")
         expect_advisory_warning("W7_unverified_doi", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " See 10.9999/fake.doi."), "10.9999/fake.doi")
+        expect_advisory_warning("W8_unverified_citation", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " Compare with (GhostAuthor et al., 2025)."), "GhostAuthor et al., 2025")
+        expect_advisory_warning("W9_meta_label", lambda d: d.__setitem__("discussion_section", d["discussion_section"] + " Draft Note: check wording."), "Meta-scaffolding")
 
-        print("ALL challenge-caca73b2 V2 TESTS PASSED (Harbor + Auto-Discovery + Dynamic Contract + 4 Critical + 7 Advisory)")
+        # Negated causal guard: must NOT false-positive when stating "cannot establish causality"
+        hedged_res = json.loads(json.dumps(valid_res))
+        hedged_res["discussion_section"] += " Because this is observational, our data cannot establish causality, and future studies are warranted."
+        (out_dir / "result.json").write_text(json.dumps(hedged_res, ensure_ascii=False, indent=2), encoding="utf-8")
+        v_hedged = run_py(VALIDATOR, ["--case-json", str(case_json), "--extracted", str(ext_path), "--out-dir", str(out_dir)])
+        assert v_hedged.returncode == 0
+        assert json.loads(v_hedged.stdout)["warnings"] == []
+
+        print("ALL challenge-caca73b2 V2.1 TESTS PASSED")
+
+
+def test_unreadable_pdf_and_cohort_detection() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        in_dir.mkdir()
+        (in_dir / "cohort.md").write_text("Retrospective cohort study (n = 60, mean ± SD) with citation (Lee et al., 2023) and P = 0.24.", encoding="utf-8")
+        (in_dir / "empty_scan.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        ext_p = tmp / "ext.json"
+        assert run_py(EXTRACTOR, ["--input-dir", str(in_dir), "--out", str(ext_p)]).returncode == 0
+        ext = json.loads(ext_p.read_text(encoding="utf-8"))
+        assert ext["observational_or_correlational"] is True
+        assert ext["status"] == "partial"
+        assert any("unreadable_or_empty: empty_scan.pdf" in g for g in ext["data_gaps"])
+        assert "Lee et al., 2023" in ext["stat_anchors"]["citations"]
 
 
 if __name__ == "__main__":
     test_harbor_compliance()
     test_auto_discovery_and_missing_case_json()
     test_positive_dynamic_contract_and_diagnostics()
+    test_unreadable_pdf_and_cohort_detection()

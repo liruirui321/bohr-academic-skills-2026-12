@@ -41,7 +41,8 @@ def test_harbor_compliance() -> None:
     assert total <= 2 * 1024 * 1024
     sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     lines = sm.splitlines()
-    assert 100 <= len(lines) <= 200, f"SKILL.md should be 100-200 lines, got {len(lines)}"
+    assert 65 <= len(lines) <= 82, f"SKILL.md should be 65-82 lines, got {len(lines)}"
+    assert len(sm.encode("utf-8")) <= 5800, f"SKILL.md too large: {len(sm.encode('utf-8'))} bytes"
     m = re.match(r"^---\n(.*?)\n---", sm, re.DOTALL)
     assert m and all(k in m.group(1) for k in ("name:", "version:", "description:"))
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
@@ -181,7 +182,104 @@ def test_positive_dynamic_contract_and_diagnostics() -> None:
         print("ALL product-arena-02-7051d92d V2 TESTS PASSED (Harbor + Auto-Discovery + Dynamic Contract + 3 Critical + 8 Advisory)")
 
 
+def test_surgical_noop_causal_overclaim_and_glossary_conflicts() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        work_dir = tmp / "work"
+        out_dir = tmp / "output"
+        in_dir.mkdir()
+        work_dir.mkdir()
+        out_dir.mkdir()
+
+        (in_dir / "case.json").write_text(json.dumps({"case_id": "PA02-UNIT-ADV"}), encoding="utf-8")
+        (in_dir / "draft.md").write_text(
+            "In order to evaluate efficacy, this study demonstrate a effective protocol between 20 to 40 mg/dL (P = 0.015). "
+            "In preliminary subgroup analysis, the treatment was associated with higher survival (HR = 0.68, 95% CI 0.51-0.90), "
+            "while overall mortality difference was not statistically significant and showed no benefit in controls.",
+            encoding="utf-8",
+        )
+
+        audit_p = work_dir / "audit.json"
+        assert run_py(AUDITOR, ["--input-dir", str(in_dir), "--out", str(audit_p)]).returncode == 0
+        audit = json.loads(audit_p.read_text(encoding="utf-8"))
+        assert audit["status"] == "success"
+        assert audit["sentences"][0]["clean_no_op"] is False
+        assert audit["sentences"][1]["clean_no_op"] is True
+
+        # Omit --polished/--meta to test deterministic surgical fallback + no-op protection on S002
+        assert run_py(BUILDER, ["--case-json", str(in_dir / "case.json"), "--audit", str(audit_p), "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        polished = res["deliverable"]["text"]
+        assert "To evaluate efficacy, this study demonstrates an effective protocol between 20 and 40 mg/dL (P = 0.015)." in polished
+        assert res["change_log"][1]["edit_type"] == "keep_as_is"
+        assert res["conservation_diff"]["all_invariants_conserved"] is True
+
+        # Adversarial: causal overclaim on moderate sentence + dropping 'not statistically significant' + cosmetic churn on clean S002
+        adv = json.loads(json.dumps(res))
+        adv["change_log"][1]["revised"] = "In subgroup analysis, the treatment definitively causes higher survival, while overall mortality difference was statistically significant."
+        (out_dir / "result.json").write_text(json.dumps(adv, ensure_ascii=False), encoding="utf-8")
+        v_adv = run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--audit", str(audit_p), "--out-dir", str(out_dir)])
+        assert v_adv.returncode == 0
+        w_blob = " | ".join(json.loads(v_adv.stdout)["warnings"]).lower()
+        assert "escalation" in w_blob
+        assert "negation" in w_blob
+        assert "cosmetic rewrite" in w_blob
+
+        # Glossary conflict triggers partial + uncertainties
+        (in_dir / "glossary_a.md").write_text("RNAseq -> RNA-seq\n", encoding="utf-8")
+        (in_dir / "glossary_b.md").write_text("RNAseq -> RNA-Seq\n", encoding="utf-8")
+        assert run_py(AUDITOR, ["--input-dir", str(in_dir), "--out", str(audit_p)]).returncode == 0
+        audit_c = json.loads(audit_p.read_text(encoding="utf-8"))
+        assert audit_c["status"] == "partial"
+        assert len(audit_c["glossary_conflicts"]) == 1
+
+
+def test_w8_regressions_unit_pm_sentence_cap_and_exploratory_escalation() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir = tmp / "input"
+        work_dir = tmp / "work"
+        out_dir = tmp / "output"
+        in_dir.mkdir()
+        work_dir.mkdir()
+        out_dir.mkdir()
+
+        (in_dir / "case.json").write_text(json.dumps({"case_id": "PA02-W8-REG"}), encoding="utf-8")
+        (in_dir / "draft.md").write_text(
+            "High-throughput screening identified two candidates (n = 48).\n"
+            "In addition, high-throughput validation was performed across three cohorts.\n"
+            "This exploratory study showed a correlation between lactate (1.8 ± 0.5 mmol/L) and outcome (95% CI: 0.72-1.23).\n",
+            encoding="utf-8",
+        )
+        audit_p = work_dir / "audit.json"
+        assert run_py(AUDITOR, ["--input-dir", str(in_dir), "--out", str(audit_p)]).returncode == 0
+        audit = json.loads(audit_p.read_text(encoding="utf-8"))
+        assert audit["term_variants_detected"] == []
+        assert all(s["clean_no_op"] is True for s in audit["sentences"])
+        assert "95% CI: 0.72-1.23" in audit["protected_invariants"]["numbers_and_units"]
+
+        assert run_py(BUILDER, ["--case-json", str(in_dir / "case.json"), "--audit", str(audit_p), "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        assert "In addition, high-throughput validation" in res["deliverable"]["text"]
+
+        # Mutate ± -> to, mmol/L -> mg/L, 95% -> 95, exploratory correlation -> definitively proves causes
+        mut = json.loads(json.dumps(res))
+        mut["deliverable"]["text"] = mut["deliverable"]["text"].replace("1.8 ± 0.5 mmol/L", "1.8 to 0.5 mg/L").replace("95% CI: 0.72-1.23", "95 CI: 0.72-1.23")
+        mut["change_log"][2]["revised"] = "This study definitively proves that lactate (1.8 to 0.5 mg/L) causes outcome (95 CI: 0.72-1.23)."
+        (out_dir / "result.json").write_text(json.dumps(mut, ensure_ascii=False), encoding="utf-8")
+        vp = run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--audit", str(audit_p), "--out-dir", str(out_dir)])
+        assert vp.returncode == 0
+        warnings = json.loads(vp.stdout)["warnings"]
+        w_blob = " | ".join(warnings).lower()
+        assert "1.8 ± 0.5 mmol/l" in w_blob
+        assert "95% ci: 0.72-1.23" in w_blob
+        assert "escalation" in w_blob
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_auto_discovery_and_missing_case_json()
     test_positive_dynamic_contract_and_diagnostics()
+    test_surgical_noop_causal_overclaim_and_glossary_conflicts()
+    test_w8_regressions_unit_pm_sentence_cap_and_exploratory_escalation()

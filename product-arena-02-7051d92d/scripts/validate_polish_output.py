@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-V2.0.0 Non-deadlocking semantic, strength-conservation & consistency diagnostic validator
+V2.1.0 Non-deadlocking semantic, strength-conservation & consistency diagnostic validator
 for product-arena-02-7051d92d (Writing 02).
 - Auto-discovers --case-json, --audit, and --out-dir (/app/output or ./output)
 - Tolerates missing case.json or polish_audit.json cleanly
 - Separates critical_errors (missing/invalid result.json, empty deliverable, case_id mismatch,
   unreplaced placeholders, missing required contract path files) from advisory warnings
-  (dropped invariants, epistemic escalation, negation loss, glossary drift, AI/hype tells).
+  (dropped invariants, epistemic/causal escalation, negation-phrase loss, scope-qualifier drop,
+  cosmetic churn on clean sentences, glossary drift, AI/hype tells).
 - Exits 0 whenever critical_errors is empty so agents never deadlock on heuristic checks.
 """
 
@@ -23,11 +24,32 @@ VALID_STATUS = {"success", "partial", "unable_to_determine", "cannot_determine",
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.IGNORECASE)
 CONSTRUCTION_PREFIX_RE = re.compile(r"^(?:润色后如下[:：]|修改建议[:：]|```)", re.IGNORECASE)
 
-TENTATIVE_RE = re.compile(r"\b(?:may|might|could|suggests?|appears?\s+to|preliminary|potentially)\b|可能|提示|初步", re.IGNORECASE)
-DEFINITIVE_ESCALATION_RE = re.compile(r"\b(?:proves?|demonstrates?|confirms?|establishes?|undeniably\s+causes?)\b|证明|证实|确证|必然导致", re.IGNORECASE)
-NEG_CUE_RE = re.compile(r"\b(?:not|no|never|neither|nor|only|unless|except)\b|仅|除非|并非|未|无", re.IGNORECASE)
+TENTATIVE_RE = re.compile(r"\b(?:may|might|could|suggests?|appears?\s+to|preliminary|exploratory|pilot|potentially|possibly)\b|可能|提示|初步|探索性|预实验", re.IGNORECASE)
+MODERATE_RE = re.compile(r"\b(?:indicates?|associated\s+with|supports?|correlat(?:es?|ed|ion|ional)?(?:\s+with)?|observational|points?\s+to)\b|表明|相关|支持", re.IGNORECASE)
+DEFINITIVE_ESCALATION_RE = re.compile(r"\b(?:proves?|demonstrates?|confirms?|establishes?|causes?|causally|undeniably|definitively)\b|证明|证实|确证|必然导致", re.IGNORECASE)
+UNIT_CHECK_RE = re.compile(
+    r"(?:‰|mg/dL|mg/kg|mg/mL|mmol/L|µg/mL|μg/mL|mg|g|kg|µg|μg|mL|L|mm|cm|nm|µm|μm|"
+    r"kDa|kPa|MPa|GPa|eV|kHz|MHz|GHz|Hz|mV|mA|°C|days?|weeks?|months?|years?|"
+    r"patients|subjects|participants|cases|samples|例|\b(?:h|min|ms|s|K)\b)",
+    re.IGNORECASE,
+)
+NEG_CUE_RE = re.compile(
+    r"\b(?:not\s+statistically\s+significant|not\s+significant(?:ly)?|no\s+significant\s+difference|"
+    r"no\s+(?:clear\s+|clinical\s+|overall\s+|survival\s+)?benefit|not\s+all|did\s+not|does\s+not|failed\s+to|"
+    r"not|no|never|neither|nor|only|unless|except|without)\b|无显著差异|未见明显|并非|仅|除非|未|无",
+    re.IGNORECASE,
+)
+CRITICAL_NEG_PHRASES = (
+    "not statistically significant",
+    "not significant",
+    "no significant difference",
+    "no benefit",
+    "not all",
+    "无显著差异",
+    "未见明显",
+)
 RESIDUAL_HYPE_AI_RE = re.compile(
-    r"(?:\b(?:groundbreaking|revolutionary|perfectly\s+solves?|in\s+a\s+word)\b|首次完美解决|颠覆性突破)",
+    r"(?:\b(?:groundbreaking|revolutionary|perfectly\s+solves?|in\s+a\s+word|unprecedented)\b|首次完美解决|颠覆性突破)",
     re.IGNORECASE,
 )
 
@@ -139,16 +161,30 @@ def validate(case_data: dict[str, Any], audit_data: dict[str, Any], out_dir: Pat
             warnings.append(f"deliverable.text shorter than expected ({len(text)} vs original {len(orig_text)} chars)")
 
         norm_out = norm_ws(text)
+        sent_by_id = {s.get("sentence_id"): s for s in (audit_data.get("sentences") or []) if isinstance(s, dict)}
 
         for idx, span in enumerate(audit_data.get("locked_spans") or [], start=1):
             if norm_ws(span) not in norm_out:
                 warnings.append(f"Locked span #{idx} modified or dropped")
 
         inv = audit_data.get("protected_invariants") or {}
+        norm_text_micro = text.replace("µ", "μ")
         for tok in inv.get("numbers_and_units") or []:
-            m = re.search(r"-?\d+(?:\.\d+)?", tok)
-            if m and m.group(0) not in text:
-                warnings.append(f"Protected numeric/unit invariant dropped: {tok!r}")
+            nums_in_tok = re.findall(r"-?\d+(?:\.\d+)?", tok)
+            dropped = any(num not in text for num in nums_in_tok)
+            if not dropped and "±" in tok and len(nums_in_tok) >= 2:
+                if not re.search(rf"{re.escape(nums_in_tok[0])}\s*%?\s*±\s*{re.escape(nums_in_tok[1])}", text):
+                    dropped = True
+            if not dropped and "%" in tok and nums_in_tok:
+                if not re.search(rf"{re.escape(nums_in_tok[0])}\s*%", text):
+                    dropped = True
+            if not dropped:
+                for unit in UNIT_CHECK_RE.findall(tok):
+                    if unit.replace("µ", "μ").lower() not in norm_text_micro.lower():
+                        dropped = True
+                        break
+            if dropped:
+                warnings.append(f"Protected numeric/unit/symbol invariant dropped or altered: {tok!r}")
         for cite in inv.get("citations") or []:
             if norm_ws(cite) not in norm_out:
                 warnings.append(f"Protected citation dropped or altered: {cite!r}")
@@ -158,6 +194,9 @@ def validate(case_data: dict[str, Any], audit_data: dict[str, Any], out_dir: Pat
         for mac in inv.get("latex_macros") or []:
             if norm_ws(mac) not in norm_out:
                 warnings.append(f"Protected LaTeX macro/math dropped or altered: {mac!r}")
+        for sc in inv.get("scope_qualifiers") or []:
+            if sc.lower() not in text.lower():
+                warnings.append(f"Protected scope qualifier dropped: {sc!r}")
 
         ch_log = res.get("change_log")
         if not isinstance(ch_log, list):
@@ -175,10 +214,18 @@ def validate(case_data: dict[str, Any], audit_data: dict[str, Any], out_dir: Pat
                     warnings.append(f"change_log[{idx}] strength_preserved is not true")
                 orig_s = str(ch.get("original") or "")
                 rev_s = str(ch.get("revised") or "")
-                if TENTATIVE_RE.search(orig_s) and not DEFINITIVE_ESCALATION_RE.search(orig_s) and DEFINITIVE_ESCALATION_RE.search(rev_s):
-                    warnings.append(f"change_log[{idx}] epistemic escalation from tentative to definitive")
-                if NEG_CUE_RE.search(orig_s) and not NEG_CUE_RE.search(rev_s):
+                sid = str(ch.get("sentence_id") or "")
+                orig_is_tent = bool(TENTATIVE_RE.search(orig_s))
+                orig_is_mod = bool(MODERATE_RE.search(orig_s))
+                orig_is_def = bool(DEFINITIVE_ESCALATION_RE.search(orig_s))
+                if (orig_is_tent or orig_is_mod) and not orig_is_def and DEFINITIVE_ESCALATION_RE.search(rev_s):
+                    warnings.append(f"change_log[{idx}] epistemic/causal escalation from hedged claim to definitive")
+                phrase_lost = any(ph in orig_s.lower() and ph not in rev_s.lower() for ph in CRITICAL_NEG_PHRASES)
+                if (NEG_CUE_RE.search(orig_s) and not NEG_CUE_RE.search(rev_s)) or phrase_lost:
                     warnings.append(f"change_log[{idx}] dropped negation/scope cue from original sentence")
+                s_meta = sent_by_id.get(sid)
+                if s_meta and s_meta.get("clean_no_op") and norm_ws(orig_s) != norm_ws(rev_s) and ch.get("edit_type") != "terminology":
+                    warnings.append(f"change_log[{idx}] cosmetic rewrite on already-clean sentence {sid}")
 
         glossary = res.get("glossary")
         if isinstance(glossary, list):

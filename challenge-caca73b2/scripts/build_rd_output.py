@@ -18,19 +18,37 @@ from pathlib import Path
 from typing import Any
 
 STAT_CLAIM_RE = re.compile(
-    r"(?:(?:P|p|n|N|r|R2|R²|OR|HR)\s*[=<>≤≥:]\s*(-?\d+(?:\.\d+)?)|"
-    r"(-?\d+(?:\.\d+)?)\s*(?:%|mg|g|kg|µg|mL|L|mm|cm|µm|°C|h|min|patients|cases|samples|例))",
+    r"(?:(?:P|p|n|N|r|R2|R²|OR|HR|F|t|z|AUC|β|χ²)\s*[=<>≤≥:]\s*(-?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+-]?\d+)?)|"
+    r"(-?\d+(?:\.\d+)?)\s*±\s*(\d+(?:\.\d+)?)|"
+    r"(-?\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:%|mg/L|mmol/L|ng/mL|pg/mL|U/L|mg/kg|mg|g|kg|[µμ]g|[µμ]M|mM|mL|L|mm|cm|[µμ]m|nm|°C|℃|h|min|days?|weeks?|months?|years?|patients|cases|samples|fold|times|例|天|周|月|年|倍))",
     re.IGNORECASE,
 )
-PVAL_RE = re.compile(r"\b[Pp]\s*([=<>≤≥])\s*(0?\.\d+)\b")
+PVAL_RE = re.compile(r"\b[Pp]\s*([=<>≤≥])\s*(0?\.\d+(?:[eE][+-]?\d+)?)\b")
 RESULTS_BLEED_RE = re.compile(
-    r"(?:consistent\s+with\s+previous\s+stud|in\s+line\s+with\s+prior\s+reports|"
-    r"we\s+speculate\s+that|underlying\s+mechanism\s+may|"
-    r"与既往研究一致|与前人报道相符|推测其潜在机制可能)",
+    r"(?:consistent\s+with\s+(?:previous|prior|earlier)|in\s+line\s+with\s+(?:prior|previous|earlier)|"
+    r"aligns?\s+with\s+(?:prior|previous|earlier)|contrasts?\s+with\s+(?:prior|previous|earlier)|"
+    r"previous\s+stud(?:y|ies)|prior\s+reports?|earlier\s+findings|"
+    r"we\s+speculate\s+that|underlying\s+mechanism|suggests?\s+a\s+potential\s+mechanism|"
+    r"likely\s+(?:mediated|driven|explained)\s+by|may\s+be\s+(?:mediated|explained|attributed)|"
+    r"could\s+be\s+attributed\s+to|we\s+hypothesize|"
+    r"(?:a\s+key|one|another|main|primary|major)\s+limitation(?:\s+of\s+(?:the|this|our)\s+(?:study|cohort|analysis|work|trial))?\s+(?:is|was)|"
+    r"limitations?\s+of\s+(?:this|our)\s+(?:study|cohort|analysis|work)|future\s+studies|"
+    r"与既往研究一致|与前人报道相符|与先前研究|既往报道|推测其?潜在?机制|可能由[^。；\n]{0,16}介导|可能归因于|提示其机制|本研究的局限|未来研究)",
     re.IGNORECASE,
 )
 CAUSAL_OVERCLAIM_RE = re.compile(
-    r"(?:证明了[^。；\n]{0,20}因果|直接导致了|definitively\s+proves?\s+causation|proves?\s+that\s+.{1,30}\s+causes)",
+    r"(?:establish(?:es|ed)?\s+causality|establish(?:es|ed)?\s+a\s+causal|demonstrate(?:s|d)?\s+a\s+causal|"
+    r"definitively\s+prove(?:s|d)?\s+causation|prove(?:s|d)?\s+causation|prove(?:s|d)?\s+that\s+.{1,40}\s+(?:causes?|drives?|induces?)|"
+    r"(?:our|this)\s+(?:treatment|intervention|method|approach|study|therapy|drug|exposure)\s+(?:caused|drives|produces)|"
+    r"\b(?:caused|causes)\s+(?:this|the|a)\s+(?:improvement|increase|reduction|effect|response|elevation|change)|"
+    r"is\s+the\s+direct\s+cause\s+of|directly\s+caused\b|"
+    r"证明了[^。；\n]{0,20}因果|证实了[^。；\n]{0,20}因果|直接导致了|确证[^。；\n]{0,20}引起)",
+    re.IGNORECASE,
+)
+CAUSAL_NEG_GUARD_RE = re.compile(
+    r"(?:cannot\s+establish|does\s+not\s+prove|do\s+not\s+prove|did\s+not\s+prove|unable\s+to\s+prove|"
+    r"did\s+not\s+cause|does\s+not\s+cause|not\s+establish\s+caus|cannot\s+infer\s+caus|"
+    r"无法证明|不能证明|不能确立因果|不能推断因果)",
     re.IGNORECASE,
 )
 NULL_ACK_RE = re.compile(
@@ -39,6 +57,17 @@ NULL_ACK_RE = re.compile(
     re.IGNORECASE,
 )
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b")
+CITATION_RE = re.compile(
+    r"\\cite(?:p|t|author)?\{([^}]+)\}"
+    r"|\[(\d+(?:\s*[-–,]\s*\d+)*)\]"
+    r"|([A-Z][A-Za-z-]+(?:\s+(?:et\s+al\.|&\s+[A-Z][A-Za-z-]+|and\s+[A-Z][A-Za-z-]+))?,\s*\d{4}[a-z]?)"
+    r"|([A-Z][A-Za-z-]+\s+et\s+al\.\s*\(\d{4}[a-z]?\))"
+)
+META_LABEL_RE = re.compile(r"(?:\[\s*(?:Results|Discussion|Draft|Note|Author\s*Note)\s*[:\]]|Draft\s+Note:|Note\s+to\s+author:|【(?:结果|讨论|备注|待补充)】)", re.IGNORECASE)
+LIMITATION_CUE_RE = re.compile(r"(?:limitation|局限性|局限|不足|caveat)", re.IGNORECASE)
+FUTURE_SCOPE_RE = re.compile(r"(?:future\s+(?:stud|work|research|trial|validation)|warrant|后续|未来研究|进一步验证)", re.IGNORECASE)
+HEDGED_MECH_RE = re.compile(r"(?:may\s+(?:reflect|indicate|involve|stem|explain)|might|could\s+(?:reflect|explain)|possibly|hypothetically|可能|推测|提示可能)", re.IGNORECASE)
+LIT_COMP_RE = re.compile(r"(?:aligns?\s+with|consistent\s+with|contrasts?\s+with|in\s+line\s+with|prior\s+report|previous\s+stud|earlier|与.*一致|既往研究|前人|报道|10\.\d{4,9}/)", re.IGNORECASE)
 
 
 def resolve_existing(candidates: list[Path]) -> Path | None:
@@ -64,43 +93,83 @@ def has_null_ack(text: str) -> bool:
     return False
 
 
+def _collect_stat_claims(text: str, allowed_nums: set[str]) -> tuple[list[str], list[str]]:
+    grounded: list[str] = []
+    ungrounded: list[str] = []
+    if not allowed_nums:
+        return grounded, ungrounded
+    for m in STAT_CLAIM_RE.finditer(text):
+        tok = m.group(0).strip()
+        vals = [g.replace(",", "") for g in m.groups() if g is not None]
+        if vals and all(v in allowed_nums for v in vals):
+            grounded.append(tok)
+        else:
+            ungrounded.append(tok)
+    return grounded, ungrounded
+
+
+def _find_causal_overclaims(text: str) -> list[str]:
+    hits: list[str] = []
+    for sent in re.split(r"(?<=[。！？.!?])\s+", text):
+        m = CAUSAL_OVERCLAIM_RE.search(sent)
+        if m and not CAUSAL_NEG_GUARD_RE.search(sent):
+            hits.append(m.group(0).strip())
+    return hits
+
+
 def compute_conservation_diff(
     extracted_data: dict[str, Any], results_text: str, discussion_text: str
 ) -> dict[str, Any]:
     anchors = extracted_data.get("stat_anchors") or {}
-    allowed_nums = set(anchors.get("raw_numbers") or [])
+    allowed_nums = {str(n).replace(",", "") for n in (anchors.get("raw_numbers") or [])}
     combined = f"{results_text}\n\n{discussion_text}"
 
-    grounded_claims: list[str] = []
-    ungrounded_claims: list[str] = []
-    if allowed_nums:
-        for m in STAT_CLAIM_RE.finditer(combined):
-            val = m.group(1) or m.group(2)
-            tok = m.group(0).strip()
-            if val in allowed_nums:
-                grounded_claims.append(tok)
-            else:
-                ungrounded_claims.append(tok)
+    res_g, res_u = _collect_stat_claims(results_text, allowed_nums)
+    disc_g, disc_u = _collect_stat_claims(discussion_text, allowed_nums)
+    grounded_claims = res_g + disc_g
+    ungrounded_claims = res_u + disc_u
 
     allowed_dois = {d.lower() for d in (anchors.get("dois") or [])}
     found_dois = DOI_RE.findall(combined)
     unverified_dois = [d for d in found_dois if allowed_dois and d.lower() not in allowed_dois]
+    if found_dois and not allowed_dois and extracted_data.get("materials"):
+        unverified_dois = list(found_dois)
+
+    allowed_cits = {re.sub(r"\s+", " ", c).lower() for c in (anchors.get("citations") or [])}
+    unverified_cits: list[str] = []
+    if extracted_data.get("materials"):
+        for cm in CITATION_RE.finditer(combined):
+            ctok = next((g for g in cm.groups() if g), "")
+            ctok_norm = re.sub(r"\s+", " ", ctok.strip())
+            if ctok_norm and ctok_norm.lower() not in allowed_cits:
+                unverified_cits.append(ctok_norm)
 
     has_null_input = bool(extracted_data.get("has_null_or_nonsig_outcomes"))
     null_preserved = (not has_null_input) or has_null_ack(results_text)
-    bleed_match = RESULTS_BLEED_RE.search(results_text)
-    causal_overclaim = bool(
-        extracted_data.get("observational_or_correlational") and CAUSAL_OVERCLAIM_RE.search(combined)
-    )
+    bleed_hits = [m.group(0).strip() for m in RESULTS_BLEED_RE.finditer(results_text)]
+    causal_hits = _find_causal_overclaims(combined) if extracted_data.get("observational_or_correlational") else []
+    meta_labels = [m.group(0).strip() for m in META_LABEL_RE.finditer(combined)]
 
     return {
         "grounded_stat_claims_count": len(grounded_claims),
         "ungrounded_stat_claims": sorted(set(ungrounded_claims)),
+        "results_ungrounded_stats": sorted(set(res_u)),
+        "discussion_ungrounded_stats": sorted(set(disc_u)),
         "null_outcomes_required": has_null_input,
         "null_outcomes_preserved": null_preserved,
-        "results_discussion_bleed": bleed_match.group(0) if bleed_match else None,
-        "causal_overclaim_detected": causal_overclaim,
+        "results_discussion_bleed": bleed_hits[0] if bleed_hits else None,
+        "results_discussion_bleed_items": sorted(set(bleed_hits)),
+        "causal_overclaim_detected": bool(causal_hits),
+        "causal_overclaim_cues": sorted(set(causal_hits)),
         "unverified_dois": sorted(set(unverified_dois)),
+        "unverified_citations": sorted(set(unverified_cits)),
+        "meta_labels_detected": sorted(set(meta_labels)),
+        "discussion_quality": {
+            "has_literature_comparison": bool(LIT_COMP_RE.search(discussion_text)),
+            "has_hedged_mechanism": bool(HEDGED_MECH_RE.search(discussion_text)),
+            "has_concrete_limitations": bool(LIMITATION_CUE_RE.search(discussion_text)),
+            "has_future_scope": bool(FUTURE_SCOPE_RE.search(discussion_text)),
+        },
     }
 
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-V2.0.0 Zero-dependency output assembler & conservation diff engine for product-arena-02-7051d92d (Writing 02).
+V2.1.0 Zero-dependency output assembler & conservation diff engine for product-arena-02-7051d92d (Writing 02).
 - Auto-discovers --case-json, --audit, --polished, --meta, and --out-dir (/app/output or ./output)
-- Computes fast deterministic numeric, citation, LaTeX, locked-span, negation, and hedge conservation diff
-- Auto-fills sentence-level change_log if omitted
+- Falls back cleanly to auditor's surgical suggested polish when --polished/--meta are omitted
+- Computes deterministic numeric/unit, citation, LaTeX, locked-span, negation-phrase,
+  scope-qualifier, causal/hedge-escalation, and clean-sentence no-op churn diffs
 - Dynamically honors EVERY field and path in case.json output_contract
 """
 
@@ -16,9 +17,30 @@ import sys
 from pathlib import Path
 from typing import Any
 
-TENTATIVE_RE = re.compile(r"\b(?:may|might|could|suggests?|appears?\s+to|preliminary|potentially)\b|可能|提示|初步", re.IGNORECASE)
-DEFINITIVE_RE = re.compile(r"\b(?:proves?|demonstrates?|confirms?|establishes?|undeniably\s+causes?)\b|证明|证实|确证|必然导致", re.IGNORECASE)
-NEG_CUE_RE = re.compile(r"\b(?:not|no|never|neither|nor|only|unless|except)\b|仅|除非|并非|未|无", re.IGNORECASE)
+TENTATIVE_RE = re.compile(r"\b(?:may|might|could|suggests?|appears?\s+to|preliminary|exploratory|pilot|potentially|possibly)\b|可能|提示|初步|探索性|预实验", re.IGNORECASE)
+MODERATE_RE = re.compile(r"\b(?:indicates?|associated\s+with|supports?|correlat(?:es?|ed|ion|ional)?(?:\s+with)?|observational|points?\s+to)\b|表明|相关|支持", re.IGNORECASE)
+DEFINITIVE_RE = re.compile(r"\b(?:proves?|demonstrates?|confirms?|establishes?|causes?|causally|undeniably|definitively)\b|证明|证实|确证|必然导致", re.IGNORECASE)
+UNIT_CHECK_RE = re.compile(
+    r"(?:‰|mg/dL|mg/kg|mg/mL|mmol/L|µg/mL|μg/mL|mg|g|kg|µg|μg|mL|L|mm|cm|nm|µm|μm|"
+    r"kDa|kPa|MPa|GPa|eV|kHz|MHz|GHz|Hz|mV|mA|°C|days?|weeks?|months?|years?|"
+    r"patients|subjects|participants|cases|samples|例|\b(?:h|min|ms|s|K)\b)",
+    re.IGNORECASE,
+)
+NEG_CUE_RE = re.compile(
+    r"\b(?:not\s+statistically\s+significant|not\s+significant(?:ly)?|no\s+significant\s+difference|"
+    r"no\s+(?:clear\s+|clinical\s+|overall\s+|survival\s+)?benefit|not\s+all|did\s+not|does\s+not|failed\s+to|"
+    r"not|no|never|neither|nor|only|unless|except|without)\b|无显著差异|未见明显|并非|仅|除非|未|无",
+    re.IGNORECASE,
+)
+CRITICAL_NEG_PHRASES = (
+    "not statistically significant",
+    "not significant",
+    "no significant difference",
+    "no benefit",
+    "not all",
+    "无显著差异",
+    "未见明显",
+)
 
 
 def norm_ws(s: str) -> str:
@@ -45,30 +67,58 @@ def compute_polish_conservation_diff(
 ) -> dict[str, Any]:
     inv = audit_data.get("protected_invariants") or {}
     norm_out = norm_ws(polished_text)
+    sent_by_id = {s.get("sentence_id"): s for s in (audit_data.get("sentences") or []) if isinstance(s, dict)}
 
     nums_dropped: list[str] = []
+    norm_text_micro = polished_text.replace("µ", "μ")
     for tok in inv.get("numbers_and_units") or []:
-        m = re.search(r"-?\d+(?:\.\d+)?", tok)
-        if m and m.group(0) not in polished_text:
+        nums_in_tok = re.findall(r"-?\d+(?:\.\d+)?", tok)
+        dropped = any(num not in polished_text for num in nums_in_tok)
+        if not dropped and "±" in tok and len(nums_in_tok) >= 2:
+            if not re.search(rf"{re.escape(nums_in_tok[0])}\s*%?\s*±\s*{re.escape(nums_in_tok[1])}", polished_text):
+                dropped = True
+        if not dropped and "%" in tok and nums_in_tok:
+            if not re.search(rf"{re.escape(nums_in_tok[0])}\s*%", polished_text):
+                dropped = True
+        if not dropped:
+            for unit in UNIT_CHECK_RE.findall(tok):
+                u_norm = unit.replace("µ", "μ").lower()
+                if u_norm not in norm_text_micro.lower():
+                    dropped = True
+                    break
+        if dropped:
             nums_dropped.append(tok)
 
     cites_dropped = [c for c in (inv.get("citations") or []) if norm_ws(c) not in norm_out]
     figs_dropped = [f for f in (inv.get("figure_table_refs") or []) if norm_ws(f.lower()) not in norm_out.lower()]
     macros_dropped = [mac for mac in (inv.get("latex_macros") or []) if norm_ws(mac) not in norm_out]
     locked_modified = [sp for sp in (audit_data.get("locked_spans") or []) if norm_ws(sp) not in norm_out]
+    scope_dropped = [sc for sc in (inv.get("scope_qualifiers") or []) if sc.lower() not in polished_text.lower()]
 
     hedge_escalations: list[dict[str, str]] = []
     negation_diffs: list[dict[str, str]] = []
+    cosmetic_churn: list[dict[str, str]] = []
     for ch in change_log:
         if not isinstance(ch, dict):
             continue
         orig_s = str(ch.get("original") or "")
         rev_s = str(ch.get("revised") or "")
         sid = str(ch.get("sentence_id") or "")
-        if TENTATIVE_RE.search(orig_s) and not DEFINITIVE_RE.search(orig_s) and DEFINITIVE_RE.search(rev_s):
+        orig_is_tent = bool(TENTATIVE_RE.search(orig_s))
+        orig_is_mod = bool(MODERATE_RE.search(orig_s))
+        orig_is_def = bool(DEFINITIVE_RE.search(orig_s))
+        if (orig_is_tent or orig_is_mod) and not orig_is_def and DEFINITIVE_RE.search(rev_s):
             hedge_escalations.append({"sentence_id": sid, "original": orig_s[:120], "revised": rev_s[:120]})
-        if NEG_CUE_RE.search(orig_s) and not NEG_CUE_RE.search(rev_s):
+
+        orig_low = orig_s.lower()
+        rev_low = rev_s.lower()
+        phrase_lost = any(ph in orig_low and ph not in rev_low for ph in CRITICAL_NEG_PHRASES)
+        if (NEG_CUE_RE.search(orig_s) and not NEG_CUE_RE.search(rev_s)) or phrase_lost:
             negation_diffs.append({"sentence_id": sid, "original": orig_s[:120], "revised": rev_s[:120]})
+
+        s_meta = sent_by_id.get(sid)
+        if s_meta and s_meta.get("clean_no_op") and norm_ws(orig_s) != norm_ws(rev_s) and ch.get("edit_type") != "terminology":
+            cosmetic_churn.append({"sentence_id": sid, "original": orig_s[:120], "revised": rev_s[:120]})
 
     return {
         "numbers_units_total": len(inv.get("numbers_and_units") or []),
@@ -78,9 +128,19 @@ def compute_polish_conservation_diff(
         "figure_refs_dropped": figs_dropped,
         "latex_macros_dropped": macros_dropped,
         "locked_spans_modified": locked_modified,
+        "scope_qualifiers_dropped": scope_dropped,
         "hedge_escalations": hedge_escalations,
         "negation_scope_diffs": negation_diffs,
-        "all_invariants_conserved": not (nums_dropped or cites_dropped or figs_dropped or macros_dropped or locked_modified or hedge_escalations),
+        "cosmetic_churn_on_clean_sentences": cosmetic_churn,
+        "all_invariants_conserved": not (
+            nums_dropped
+            or cites_dropped
+            or figs_dropped
+            or macros_dropped
+            or locked_modified
+            or hedge_escalations
+            or negation_diffs
+        ),
     }
 
 
@@ -145,6 +205,9 @@ def build_polish(
     case_id = str(case_data.get("case_id") or audit_data.get("case_id") or "")
     contract = case_data.get("output_contract") or {}
 
+    if not polished_text.strip() and audit_data:
+        polished_text = str(audit_data.get("suggested_polished_text") or audit_data.get("original_text") or "")
+
     out_rel = "polished_manuscript.md"
     if isinstance(contract, dict):
         for spec in contract.values():
@@ -161,6 +224,7 @@ def build_polish(
         "citations": inv.get("citations", []),
         "figure_table_refs": inv.get("figure_table_refs", []),
         "latex_macros": inv.get("latex_macros", []),
+        "scope_qualifiers": inv.get("scope_qualifiers", []),
     }
 
     change_log = list(meta_data.get("change_log") or [])
@@ -173,21 +237,35 @@ def build_polish(
                     "original": s["text"],
                     "revised": s["text"],
                     "edit_type": "keep_as_is",
-                    "reason": "Sentence already clear and invariant-compliant.",
+                    "reason": "Sentence already accurate and invariant-compliant (no-op protection).",
                     "strength_preserved": True,
                 }
-                for s in audit_data["sentences"][:10]
+                for s in audit_data["sentences"]
             ]
+        elif audit_data.get("suggested_change_log"):
+            change_log = list(audit_data["suggested_change_log"])
 
+    glossary = list(meta_data.get("glossary") or audit_data.get("suggested_glossary") or [])
     uncertainties = list(meta_data.get("uncertainties") or [])
+    for gc in audit_data.get("glossary_conflicts") or []:
+        uncertainties.append(f"Glossary conflict ({gc.get('stem')}): {gc.get('reason')}")
+    for amb in audit_data.get("ambiguous_items") or []:
+        uncertainties.append(f"Ambiguous source ({amb.get('sentence_id')}): {amb.get('reason')}")
+
     status_obj = meta_data.get("status")
     if isinstance(status_obj, str):
         status_obj = {"code": status_obj, "reason": str(meta_data.get("status_reason") or "Status provided by draft metadata.")}
     if not isinstance(status_obj, dict):
-        status_obj = {
-            "code": "success",
-            "reason": "Manuscript polished with invariant conservation, glossary consistency, and sentence-level change log.",
-        }
+        audit_status = audit_data.get("status")
+        if audit_status in ("unable_to_determine", "failed"):
+            status_obj = {"code": audit_status, "reason": str(audit_data.get("error") or "Unable to polish without source manuscript.")}
+        elif audit_status == "partial" or uncertainties:
+            status_obj = {"code": "partial", "reason": "Polished unambiguous text; flagged glossary conflicts or source ambiguities in uncertainties."}
+        else:
+            status_obj = {
+                "code": "success",
+                "reason": "Manuscript polished with invariant conservation, no-op protection on clean sentences, glossary consistency, and sentence-level change log.",
+            }
 
     conservation_diff = compute_polish_conservation_diff(audit_data, polished_text, change_log)
     result_obj: dict[str, Any] = {
@@ -197,7 +275,7 @@ def build_polish(
             "file_path": out_rel,
             "text": polished_text,
         },
-        "glossary": list(meta_data.get("glossary") or []),
+        "glossary": glossary,
         "preserved_facts": preserved_facts,
         "evidence_map": list(
             meta_data.get("evidence_map")

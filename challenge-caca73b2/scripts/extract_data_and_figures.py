@@ -29,12 +29,18 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-EXTRACTOR_VERSION = "2.0.0"
+EXTRACTOR_VERSION = "2.1.0"
 
 PVAL_RE = re.compile(r"\b[Pp]\s*([=<>≤≥])\s*(0?\.\d+(?:[eE][+-]?\d+)?|[1](?:\.0+)?)\b")
-NUM_RE = re.compile(r"(?<![A-Za-z0-9_.])(-?\d+(?:\.\d+)?)(?![A-Za-z0-9_.])")
+NUM_RE = re.compile(r"(?<![A-Za-z0-9_.])(-?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![A-Za-z0-9_.])")
 FIG_TABLE_RE = re.compile(r"(?:(?:Fig(?:ure)?|Table|Tab\.|图|表)\s*\.?\s*S?\d+[A-Za-z]?)", re.IGNORECASE)
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b")
+CITATION_RE = re.compile(
+    r"\\cite(?:p|t|author)?\{([^}]+)\}"
+    r"|\[(\d+(?:\s*[-–,]\s*\d+)*)\]"
+    r"|([A-Z][A-Za-z-]+(?:\s+(?:et\s+al\.|&\s+[A-Z][A-Za-z-]+|and\s+[A-Z][A-Za-z-]+))?,\s*\d{4}[a-z]?)"
+    r"|([A-Z][A-Za-z-]+\s+et\s+al\.\s*\(\d{4}[a-z]?\))"
+)
 ERROR_BAR_RE = re.compile(r"(?:\b(?:SD|SEM|IQR|95%\s*CI|CI)\b|标准差|标准误|置信区间)", re.IGNORECASE)
 ERROR_BAR_MENTION_RE = re.compile(r"(?:error\s*bars?|误差棒|误差线)", re.IGNORECASE)
 NULL_CUE_RE = re.compile(
@@ -42,6 +48,13 @@ NULL_CUE_RE = re.compile(
     r"no\s+difference|无显著差异|未达显著|无统计学意义|无明显差异|n\.s\.|P\s*[>≥]\s*0\.05)",
     re.IGNORECASE,
 )
+OBS_DESIGN_RE = re.compile(
+    r"(?:observational|correlational|correlation\s+study|cross[- ]sectional|retrospective|case[- ]control|"
+    r"(?:retrospective|prospective|observational)\s+cohort|cohort\s+study|"
+    r"观察性|相关性|横断面|回顾性|队列研究|病例对照)",
+    re.IGNORECASE,
+)
+RCT_DESIGN_RE = re.compile(r"(?:randomized\s+controlled\s+trial|randomised\s+controlled\s+trial|\bRCT\b|随机对照试验)", re.IGNORECASE)
 
 
 def resolve_input_dir(explicit: str | None) -> Path:
@@ -239,6 +252,8 @@ def extract_all(input_dir: Path) -> dict[str, Any]:
     materials: list[dict[str, Any]] = []
     csv_summaries: list[dict[str, Any]] = []
     image_files: list[str] = []
+    unreadable_files: list[str] = []
+    readable_count = 0
     text_parts: list[str] = []
 
     if case_data:
@@ -254,6 +269,8 @@ def extract_all(input_dir: Path) -> dict[str, Any]:
                 svg_txt = p.read_text(encoding="utf-8", errors="replace")
                 clean_svg = re.sub(r"<[^>]+>", " ", svg_txt)
                 text_parts.append(clean_svg)
+                if len(re.sub(r"\s+", "", clean_svg)) >= 20:
+                    readable_count += 1
                 materials.append({"material_id": rel, "sha256": sha256_file(p), "bytes": p.stat().st_size, "text": clean_svg[:4000]})
             else:
                 materials.append({"material_id": rel, "sha256": sha256_file(p), "bytes": p.stat().st_size, "text": ""})
@@ -261,11 +278,23 @@ def extract_all(input_dir: Path) -> dict[str, Any]:
         txt, csum = read_text_file(p, rel)
         if csum:
             csv_summaries.append(csum)
+            if csum.get("row_count", 0) > 0:
+                readable_count += 1
+            else:
+                unreadable_files.append(rel)
+        elif p.suffix.lower() in (".pdf", ".docx", ".md", ".txt", ".json"):
+            if len(re.sub(r"\s+", "", txt)) >= 20:
+                readable_count += 1
+            else:
+                unreadable_files.append(rel)
         text_parts.append(txt)
         materials.append({"material_id": rel, "sha256": sha256_file(p), "bytes": p.stat().st_size, "text": txt[:8000]})
 
     corpus = "\n\n".join(text_parts + [task_md])
-    nums_set: set[str] = set(NUM_RE.findall(corpus))
+    nums_set: set[str] = set()
+    for raw_n in NUM_RE.findall(corpus):
+        nums_set.add(raw_n)
+        nums_set.add(raw_n.replace(",", ""))
     for cs in csv_summaries:
         _add_number_variants(nums_set, cs.get("row_count"))
         for nc in cs.get("numeric_columns", []):
@@ -295,6 +324,12 @@ def extract_all(input_dir: Path) -> dict[str, Any]:
     err_mentioned = bool(ERROR_BAR_MENTION_RE.search(corpus))
     fig_labels = sorted(set(re.sub(r"\s+", " ", m.group(0).strip()) for m in FIG_TABLE_RE.finditer(corpus)))
     dois = sorted(set(DOI_RE.findall(corpus)))
+    citations: list[str] = []
+    for cm in CITATION_RE.finditer(corpus):
+        ctok = next((g for g in cm.groups() if g), "")
+        if ctok:
+            citations.append(re.sub(r"\s+", " ", ctok.strip()))
+    citations = sorted(set(citations))
     has_null_cues = bool(non_sig_p) or bool(NULL_CUE_RE.search(corpus))
 
     data_gaps: list[str] = []
@@ -302,16 +337,26 @@ def extract_all(input_dir: Path) -> dict[str, Any]:
         data_gaps.append("missing_case_json: operated via flexible file auto-discovery without case.json")
     if err_mentioned and not err_types:
         data_gaps.append("unspecified_error_bar: error bars mentioned without SD/SEM/CI definition")
+    for uf in unreadable_files:
+        data_gaps.append(f"unreadable_or_empty: {uf} yielded insufficient readable text/rows")
     for img in image_files:
         if not csv_summaries:
             data_gaps.append(f"image_only_figure: {img} (verify values visually; do not guess unread points)")
 
-    observational = any(
-        kw in corpus.lower()
-        for kw in ("observational", "correlational", "correlation", "cross-sectional", "retrospective", "观察性", "相关性", "横断面", "回顾性")
+    materials_corpus = "\n\n".join(text_parts)
+    observational = bool(OBS_DESIGN_RE.search(materials_corpus)) and not (
+        RCT_DESIGN_RE.search(materials_corpus)
+        and "observational study" not in materials_corpus.lower()
+        and "observational cohort" not in materials_corpus.lower()
+        and "retrospective" not in materials_corpus.lower()
     )
 
-    status = "success" if materials else ("partial" if task_md or case_data else "unable_to_determine")
+    if not materials:
+        status = "partial" if (task_md or case_data) else "unable_to_determine"
+    elif readable_count == 0 or unreadable_files:
+        status = "partial"
+    else:
+        status = "success"
     return {
         "extractor_version": EXTRACTOR_VERSION,
         "input_dir": str(input_dir),
@@ -331,6 +376,7 @@ def extract_all(input_dir: Path) -> dict[str, Any]:
             "error_bar_types": err_types,
             "figure_table_labels": fig_labels,
             "dois": dois,
+            "citations": citations,
         },
         "data_gaps": data_gaps,
     }
