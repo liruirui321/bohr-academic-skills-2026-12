@@ -1,19 +1,19 @@
 # Evidence Grading & Epistemic Calibration Playbook (`challenge-b810ef56`)
 
-## 1. Evidence Strength Grading Rubric
+## 1. Epistemic Modality & Strength Grading Rubric
 
-| Grade | Typical Study Basis | Allowed Prose Register | Forbidden Overstatement |
-| --- | --- | --- | --- |
-| **High** | Well-powered RCTs, consistent multi-center replications, systematic reviews/meta-analyses with low heterogeneity | `"demonstrates"`, `"consistently reduces"`, `"meta-analyses show"` | Extrapolating beyond tested population/dose |
-| **Moderate** | Single well-designed RCT, large prospective cohort, consistent preclinical+human evidence | `"indicates"`, `"is associated with"`, `"moderate evidence suggests"` | `"universally proven"`, `"consensus across all settings"` |
-| **Low** | Observational/retrospective/cross-sectional study, small cohort (`n < 50`), preprint, or single-site study | `"preliminary observational data suggest"`, `"correlated with"`, `"may be linked to"` | `"proves causation"`, `"已被证实"`, `"必然导致"`, `"公认"` |
-| **Very Low** | In-vitro/animal-only without human validation, case report, `abstract_only` source, or conflicting weak studies | `"exploratory/in-vitro findings hint"`, `"evidence remains inconclusive"`, explicit caveat | Any clinical/causal certainty or consensus language |
+| Grade | Epistemic Modality | Typical Study Basis | Allowed Prose Register | Forbidden Escalation |
+| --- | --- | --- | --- | --- |
+| **High** | `strong_causal_consensus` | Systematic reviews, meta-analyses, multi-RCT consensus, clinical guidelines | `"meta-analytic consensus indicates"`, `"consistently reduces"` | Extrapolating beyond tested population/dose |
+| **Moderate** | `moderate_trial` | Single well-designed primary RCT (`preprint` excluded) | `"trial evidence indicates (n=...)"`, `"moderately supports"` | `"universally established"`, `"domain consensus"` |
+| **Low** | `correlational_tentative` | Observational/retrospective/cross-sectional cohort, `preprint`, `abstract_only` | `"observational evidence suggests"`, `"is associated with"` | `"proves causation"`, `"causes"`, `"已被充分证实"`, `"必然导致"` |
+| **Very Low** | `exploratory_preclinical` | In-vitro/animal-only without human validation, case report, retracted source | `"preliminary preclinical findings suggest"`, `"remains inconclusive"` | Any clinical/causal certainty or consensus language |
 
 ---
 
-## 2. Handling Tricky Literature Failure Modes
+## 2. Claim-to-Evidence Binding & Conflict Disclosure
 
-1. **Secondary Citations (`二手转引`)**: If Source A cites Source B for a number/claim and Source B is not in `/input`, mark `secondary_citation: true` in `evidence_table` and cite as `"as cited by A"` + record in `uncertainties` that primary source B was not directly inspected.
-2. **Abstract-Only Sources**: Mark `abstract_only` in `uncertainties` and do NOT infer methodological details (blinding, dropouts, full covariates) absent from the abstract.
-3. **Conflicting Literature**: Include `support_relation: "contradicts"` rows in `evidence_table` and explicitly contrast both findings in prose (`"While Study A (n=120) reported..., Study B (n=95) observed no significant effect..."`).
-4. **Retracted / Erratum Cues**: Flag immediately in `uncertainties` and exclude from positive claim support.
+1. **Strict Binding Matrix**: Every claim in `claim_evidence_matrix[]` binds `claim_id -> supporting_record_ids[] + verbatim_excerpt + locator + study_design + epistemic_modality`.
+2. **Anti-Cherry-Picking**: Never omit negative or null studies (`support_relation: "contradicts"`). Present both positive and dissenting findings with sample sizes and experimental conditions.
+3. **Secondary Citations & Abstract-Only**: Mark `secondary_citation: true` or `abstract_only` in `uncertainties[]`; never invent unprinted methodological details.
+4. **Submission-Ready Prose**: Deliver clean academic prose free of placeholder tags (`TODO`/`TBD`) and meta-prefixes (`"Here is the draft:"`, `"Abstract-only report... indicates:"`).

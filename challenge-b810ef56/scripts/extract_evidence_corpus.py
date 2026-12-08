@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Fast 1-call source fact/excerpt/DOI/study-design indexer & epistemic hedge recommender
-for challenge-b810ef56 (Evidence-Driven Academic Writing, Writing 05).
+Fast 1-call source fact/excerpt/DOI/study-design indexer, epistemic modality mapper,
+and conflict cue extractor for challenge-b810ef56 (Evidence-Driven Academic Writing).
 
 Zero third-party Python dependencies (Python 3.9+ stdlib).
 """
@@ -23,35 +23,77 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-EXTRACTOR_VERSION = "2.0.0"
+EXTRACTOR_VERSION = "2.1.0"
 
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b")
-SAMPLE_RE = re.compile(r"(?:\b[nN]\s*=\s*(\d+)|\b(\d+)\s*(?:patients|cases|participants|subjects|mice|samples|例|名))")
+SAMPLE_RE = re.compile(r"(?:\b[nN]\s*=\s*(\d+)|\b(\d+)\s*(?:patients|cases|participants|subjects|mice|samples|trials|studies|例|名|项))")
 NUM_RE = re.compile(r"(?<![A-Za-z0-9_.])(-?\d+(?:\.\d+)?)(?![A-Za-z0-9_.])")
 SKIP_DIRS = {"__pycache__", ".git", ".venv", "venv", "node_modules"}
 
+PREPRINT_RE = re.compile(r"(?:\bpreprint\b|\bbiorxiv\b|\bmedrxiv\b|\barxiv\b|尚未同行评审|预印本)", re.I)
+NEGATED_CONTEXT_RE = re.compile(
+    r"(?:unlike|in contrast to|compared (?:with|to)|prior|previous)\s+[^.;。\n]{0,40}"
+    r"(?:meta-analys[ei]s|systematic reviews?|randomized controlled trials?|observational stud(?:y|ies))",
+    re.I,
+)
+NEG_FINDING_RE = re.compile(
+    r"\b(?:no\s+(?:statistically\s+)?significant(?:\s+\w+){0,3}\s+(?:benefit|difference|effect|gain|improvement|reduction)|"
+    r"no\s+difference|failed\s+to|did\s+not\s+(?:improve|reduce|show)|"
+    r"null\s+result|no\s+benefit|non-?significant|adverse\s+events?\s+increased)\b"
+    r"|无显著差异|未见显著|未改善|阴性结果|无效|不良反应增加",
+    re.I,
+)
+POS_FINDING_RE = re.compile(
+    r"(?:\+\d+(?:\.\d+)?\s*%|\b(?:significant(?:ly)?\s+(?:reduced|improved|increased|lower|higher)|"
+    r"improv(?:ed|ement)|response\s+rate|efficacy|protective\s+effect|hazard\s+ratio|odds\s+ratio)\b)"
+    r"|显著降低|显著改善|有效率|改善",
+    re.I,
+)
+
 DESIGN_RULES = [
-    ("systematic_review", ("systematic review", "meta-analysis", "系统综述", "荟萃分析", "meta 分析"), "High"),
+    ("systematic_review", ("systematic review", "meta-analysis", "meta analysis", "系统综述", "荟萃分析", "meta 分析"), "High"),
     ("guideline", ("clinical guideline", "practice guideline", "consensus statement", "临床指南", "专家共识"), "High"),
-    ("primary_rct", ("randomized controlled trial", "double-blind", "placebo-controlled", "随机对照试验", "双盲"), "Moderate"),
-    ("observational_cohort", ("observational", "retrospective", "cross-sectional", "cohort study", "观察性", "回顾性", "横断面", "队列研究"), "Low"),
-    ("in_vitro_preclinical", ("in vitro", "cell line", "xenograft", "mouse model", "体外实验", "细胞系", "小鼠模型"), "Very Low"),
-    ("preprint", ("preprint", "biorxiv", "medrxiv", "arxiv", "尚未同行评审", "预印本"), "Low"),
+    ("primary_rct", ("randomized controlled trial", "randomised controlled trial", "double-blind", "placebo-controlled", "随机对照试验", "双盲"), "Moderate"),
+    ("observational_cohort", ("observational", "retrospective", "cross-sectional", "cohort study", "case-control", "观察性", "回顾性", "横断面", "队列研究"), "Low"),
+    ("in_vitro_preclinical", ("in vitro", "cell line", "xenograft", "mouse model", "animal model", "体外实验", "细胞系", "小鼠模型"), "Very Low"),
 ]
 
-HEDGE_GUIDE = {
-    "High": {"allowed": ["demonstrates", "consistent evidence indicates", "多项研究一致表明"], "forbidden": []},
-    "Moderate": {"allowed": ["trial evidence indicates", "observed in RCT (n=...)", "试验提示"], "forbidden": ["universally established", "学界公认"]},
-    "Low": {"allowed": ["observational evidence suggests", "associated with", "观察性队列提示", "相关性"], "forbidden": ["definitively proves causation", "必然导致", "直接证明了因果", "已被充分证实"]},
-    "Very Low": {"allowed": ["preliminary preclinical data suggest", "hypothesis-generating", "初步体外/动物实验提示"], "forbidden": ["definitively proves", "clinically established", "临床公认", "必然导致"]},
+GRADE_TO_MODALITY = {
+    "High": "strong_causal_consensus",
+    "Moderate": "moderate_trial",
+    "Low": "correlational_tentative",
+    "Very Low": "exploratory_preclinical",
 }
 
-RETRACTION_RE = re.compile(r"(?:retracted|retraction notice|erratum|expression of concern|撤稿|勘误)", re.IGNORECASE)
-ABSTRACT_ONLY_RE = re.compile(r"(?:abstract only|only abstract available|full text unavailable|仅有摘要|全文不可得)", re.IGNORECASE)
+HEDGE_GUIDE = {
+    "High": {
+        "epistemic_modality": "strong_causal_consensus",
+        "allowed": ["meta-analytic consensus indicates", "consistent multi-trial evidence demonstrates", "系统综述/荟萃分析一致表明"],
+        "forbidden": ["universal clinical certainty beyond tested scope"],
+    },
+    "Moderate": {
+        "epistemic_modality": "moderate_trial",
+        "allowed": ["trial evidence indicates (n=...)", "randomized trial results suggest", "随机对照试验提示"],
+        "forbidden": ["universally established", "domain consensus", "学界公认"],
+    },
+    "Low": {
+        "epistemic_modality": "correlational_tentative",
+        "allowed": ["observational evidence suggests", "is associated with", "preliminary preprint data suggest", "观察性/初步证据提示相关性"],
+        "forbidden": ["definitively proves causation", "proves causation", "causes", "establishes causality", "必然导致", "证明了因果", "已被充分证实"],
+    },
+    "Very Low": {
+        "epistemic_modality": "exploratory_preclinical",
+        "allowed": ["preliminary preclinical data suggest", "hypothesis-generating", "初步体外/动物实验提示"],
+        "forbidden": ["definitively proves", "clinically established", "causes", "临床公认", "必然导致"],
+    },
+}
+
+RETRACTION_RE = re.compile(r"(?:retracted|retraction notice|erratum|expression of concern|撤稿|勘误)", re.I)
+ABSTRACT_ONLY_RE = re.compile(r"(?:abstract only|only abstract available|full text unavailable|仅有摘要|全文不可得)", re.I)
+SECONDARY_CITE_RE = re.compile(r"(?:as cited in|cited by|secondary citation|转引自|据[^，。]{1,30}报道)", re.I)
 
 
 def discover_input_dir(explicit: str = "", case_json: str = "") -> tuple[Path, bool]:
-    """Return (input_dir, allow_recursive). Never rglob('.') over an arbitrary cwd."""
     if explicit:
         return Path(explicit), True
     if case_json and Path(case_json).exists():
@@ -122,7 +164,15 @@ def read_pdf_pages(path: Path) -> list[tuple[int, str]]:
 
 
 def infer_study_design(text: str) -> tuple[str, str]:
-    tl = text.lower()
+    # Preprints are always unreviewed -> capped at Low ('correlational_tentative')
+    if PREPRINT_RE.search(text):
+        return "preprint", "Low"
+    cleaned = NEGATED_CONTEXT_RE.sub(" ", text)
+    head = cleaned[:320].lower()
+    for label, kws, default_grade in DESIGN_RULES:
+        if any(k in head for k in kws):
+            return label, default_grade
+    tl = cleaned.lower()
     for label, kws, default_grade in DESIGN_RULES:
         if any(k in tl for k in kws):
             return label, default_grade
@@ -164,13 +214,30 @@ def build_source_record(rel_id: str, blocks: list[dict[str, Any]], full_text: st
     samples = sorted({m.group(1) or m.group(2) for m in SAMPLE_RE.finditer(full_text) if (m.group(1) or m.group(2))})
     design, default_grade = infer_study_design(full_text)
     is_abstract_only = bool(ABSTRACT_ONLY_RE.search(full_text)) or (
-        len(full_text.strip()) < 1600 and "abstract" in full_text.lower() and "methods" not in full_text.lower() and "results" not in full_text.lower()
+        0 < len(full_text.strip()) < 1600
+        and "abstract" in full_text.lower()
+        and "methods" not in full_text.lower()
+        and "results" not in full_text.lower()
     )
     has_retraction = bool(RETRACTION_RE.search(full_text))
+    has_secondary = bool(SECONDARY_CITE_RE.search(full_text))
     if is_abstract_only and default_grade in ("High", "Moderate"):
         default_grade = "Low"
     if has_retraction:
         default_grade = "Very Low"
+
+    modality = GRADE_TO_MODALITY.get(default_grade, "correlational_tentative")
+    neg_hits = [m.group(0) for m in NEG_FINDING_RE.finditer(full_text)]
+    cleaned_for_pos = NEG_FINDING_RE.sub(" ", full_text)
+    pos_hits = [m.group(0) for m in POS_FINDING_RE.finditer(cleaned_for_pos)]
+    if neg_hits and not pos_hits:
+        polarity = "negative_or_null"
+    elif neg_hits and pos_hits:
+        polarity = "mixed_or_null"
+    elif pos_hits:
+        polarity = "positive"
+    else:
+        polarity = "neutral_unclear"
 
     alerts: list[str] = []
     if is_abstract_only:
@@ -179,6 +246,8 @@ def build_source_record(rel_id: str, blocks: list[dict[str, Any]], full_text: st
         alerts.append(f"retraction_or_erratum_cue: {rel_id}")
     if design == "preprint":
         alerts.append(f"preprint_unreviewed: {rel_id}")
+    if has_secondary:
+        alerts.append(f"secondary_citation_cue: {rel_id}")
     if not blocks:
         alerts.append(f"unreadable_or_empty: {rel_id}")
 
@@ -188,9 +257,13 @@ def build_source_record(rel_id: str, blocks: list[dict[str, Any]], full_text: st
         "bytes": nbytes,
         "study_design": design,
         "recommended_strength_grade": default_grade,
+        "epistemic_modality": modality,
         "epistemic_hedge_guide": HEDGE_GUIDE.get(default_grade, HEDGE_GUIDE["Low"]),
+        "finding_polarity": polarity,
+        "conflict_cues": neg_hits[:5],
         "abstract_only": is_abstract_only,
         "retraction_or_erratum_cue": has_retraction,
+        "secondary_citation_cue": has_secondary,
         "sample_sizes": samples,
         "dois": dois,
         "block_count": len(blocks),
@@ -231,7 +304,6 @@ def extract_corpus(input_dir: Path, case_json_path: Path | None = None, allow_re
         all_dois.update(rec["dois"])
         all_nums.update(NUM_RE.findall(full_text))
 
-    # Also index inline sources embedded inside case.json if present
     for key in ("sources", "references", "literature", "materials"):
         inline_list = case_data.get(key)
         if isinstance(inline_list, list):
@@ -246,21 +318,69 @@ def extract_corpus(input_dir: Path, case_json_path: Path | None = None, allow_re
                     all_dois.update(rec["dois"])
                     all_nums.update(NUM_RE.findall(txt))
 
+    pos_sources = [s["source_id"] for s in sources if s["finding_polarity"] == "positive"]
+    neg_sources = [s["source_id"] for s in sources if s["finding_polarity"] in ("negative_or_null", "mixed_or_null")]
+    conflict_summary = {
+        "positive_sources": pos_sources,
+        "negative_or_null_sources": neg_sources,
+        "has_conflicting_evidence": bool(pos_sources and neg_sources) or bool(neg_sources),
+    }
+
+    epistemic_modality_map = {
+        s["source_id"]: {
+            "study_design": s["study_design"],
+            "strength_grade": s["recommended_strength_grade"],
+            "epistemic_modality": s["epistemic_modality"],
+            "finding_polarity": s["finding_polarity"],
+        }
+        for s in sources
+    }
+
+    matrix_seed: list[dict[str, Any]] = []
+    for s in sources:
+        if not s["blocks"]:
+            continue
+        best_b = max(s["blocks"], key=lambda b: len(b["text"]))
+        matrix_seed.append({
+            "claim_id": f"C{len(matrix_seed)+1:02d}",
+            "supporting_record_ids": [s["source_id"]],
+            "locator": best_b["block_id"],
+            "verbatim_excerpt": best_b["text"][:320],
+            "study_design": s["study_design"],
+            "strength_grade": s["recommended_strength_grade"],
+            "epistemic_modality": s["epistemic_modality"],
+            "finding_polarity": s["finding_polarity"],
+        })
+
+    readable_count = sum(1 for s in sources if s["block_count"] > 0)
+    has_major_alert = any(a.startswith(("abstract_only:", "retraction_or_erratum_cue:", "unreadable_or_empty:")) for a in alerts)
+    if readable_count == 0:
+        status = "unable_to_determine"
+    elif has_major_alert:
+        status = "partial"
+    else:
+        status = "success"
+
     return {
         "extractor_version": EXTRACTOR_VERSION,
         "case_id": case_data.get("case_id", ""),
         "input_dir_resolved": str(input_dir),
         "task_instruction": case_data.get("task_instruction") or case_data.get("task") or task_md[:500],
         "output_contract": case_data.get("output_contract", {}),
-        "status": "success" if sources else "partial",
+        "status": status,
         "sources": sources,
+        "epistemic_modality_map": epistemic_modality_map,
+        "corpus_conflict_summary": conflict_summary,
+        "claim_evidence_matrix_seed": matrix_seed,
         "corpus_alerts": alerts,
         "global_dois": sorted(all_dois),
         "global_numbers": sorted(all_nums),
         "stats": {
             "source_count": len(sources),
+            "readable_count": readable_count,
             "alert_count": len(alerts),
             "doi_count": len(all_dois),
+            "negative_or_null_count": len(neg_sources),
         },
     }
 
@@ -272,7 +392,8 @@ def to_markdown(c: dict[str, Any]) -> str:
     lines.append("")
     for s in c.get("sources", []):
         lines.append(
-            f"## `{s['source_id']}` (design={s['study_design']}, grade={s['recommended_strength_grade']}, abstract_only={s['abstract_only']})"
+            f"## `{s['source_id']}` (design={s['study_design']}, grade={s['recommended_strength_grade']}, "
+            f"modality={s['epistemic_modality']}, polarity={s['finding_polarity']}, abstract_only={s['abstract_only']})"
         )
         for b in s.get("blocks", [])[:8]:
             lines.append(f"- `{b['block_id']}`: {b['text'][:220]}")
@@ -300,7 +421,7 @@ def main() -> int:
         md_p = Path(args.md_out)
         md_p.parent.mkdir(parents=True, exist_ok=True)
         md_p.write_text(to_markdown(res), encoding="utf-8")
-    print(json.dumps({"case_id": res["case_id"], **res.get("stats", {})}, ensure_ascii=False))
+    print(json.dumps({"case_id": res["case_id"], "status": res["status"], **res.get("stats", {})}, ensure_ascii=False))
     return 0
 
 

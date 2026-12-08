@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Evidence-Driven Academic Writing Output Contract (challenge-b810ef56)",
   "type": "object",
-  "required": ["case_id", "deliverable", "claim_list", "evidence_table", "preserved_facts", "evidence_map", "change_log", "status", "uncertainties"],
+  "required": ["case_id", "deliverable", "claim_list", "claim_evidence_matrix", "evidence_table", "conflict_audit", "preserved_facts", "evidence_map", "epistemic_calibration_log", "change_log", "status", "status_reason", "uncertainties"],
   "properties": {
     "case_id": {"type": "string", "minLength": 1},
     "deliverable": {
@@ -19,38 +19,37 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["claim_id", "claim_text", "strength_grade"],
+        "required": ["claim_id", "claim_text", "strength_grade", "epistemic_modality", "supporting_record_ids"],
         "properties": {
           "claim_id": {"type": "string"},
           "claim_text": {"type": "string"},
           "strength_grade": {"type": "string", "enum": ["High", "Moderate", "Low", "Very Low"]},
-          "uncertainty_note": {"type": "string"}
+          "epistemic_modality": {"type": "string", "enum": ["strong_causal_consensus", "moderate_trial", "correlational_tentative", "exploratory_preclinical"]},
+          "supporting_record_ids": {"type": "array", "items": {"type": "string"}},
+          "verbatim_excerpt": {"type": "string"},
+          "locator": {"type": "string"}
         },
         "additionalProperties": true
+      }
+    },
+    "claim_evidence_matrix": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claim_id", "supporting_record_ids", "verbatim_excerpt", "locator", "epistemic_modality"]
       }
     },
     "evidence_table": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["claim_id", "source_id", "locator", "verbatim_excerpt", "study_design", "support_relation", "strength_grade", "rationale"],
-        "properties": {
-          "claim_id": {"type": "string"},
-          "source_id": {"type": "string"},
-          "locator": {"type": "string"},
-          "verbatim_excerpt": {"type": "string"},
-          "study_design": {"type": "string"},
-          "sample_size": {"type": "string"},
-          "support_relation": {"type": "string", "enum": ["supports", "partial", "contradicts", "indirect"]},
-          "strength_grade": {"type": "string", "enum": ["High", "Moderate", "Low", "Very Low"]},
-          "secondary_citation": {"type": "boolean"},
-          "rationale": {"type": "string"}
-        },
-        "additionalProperties": true
+        "required": ["claim_id", "source_id", "locator", "verbatim_excerpt", "study_design", "support_relation", "strength_grade", "rationale"]
       }
     },
+    "conflict_audit": {"type": "object"},
     "preserved_facts": {"type": "object"},
     "evidence_map": {"type": "array"},
+    "epistemic_calibration_log": {"type": "array"},
     "change_log": {"type": "array"},
     "status": {
       "type": "object",
@@ -60,6 +59,7 @@
         "reason": {"type": "string"}
       }
     },
+    "status_reason": {"type": "string", "minLength": 1},
     "uncertainties": {"type": "array", "items": {"type": "string"}}
   },
   "additionalProperties": true
