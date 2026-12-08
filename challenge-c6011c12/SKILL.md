@@ -1,76 +1,70 @@
 ---
 name: scientific-series-style-unifier
-version: 1.0.0
+version: 2.0.0
 description: >-
   Scientific figure series asset reuse and visual style unification skill
-  (challenge-c6011c12, G01). Extracts reusable style tokens and asset mappings,
-  unifies SVG/raster figure series across colors, fonts, strokes, and embedded
-  vector icons while preserving 100% of original nodes, connectors, orientation,
-  and scientific terminology, and emits verified deliverables plus result.json.
+  (challenge-c6011c12, G01). Auto-discovers input directories, freezes reusable
+  style tokens and asset mappings, unifies SVG/raster figure series across colors,
+  fonts, strokes, corner radii, embedded vector icons, and terms.csv while preserving
+  100% of original nodes, connectors, and orientation, and emits symmetric result.json.
 ---
 
-# Scientific Series Asset Reuse & Style Unification (G01)
+# Scientific Series Asset Reuse & Style Unification (`challenge-c6011c12`)
 
-Follow this 4-step workflow for every case (`/input/case.json` or manifest + `/input/` assets -> `/app/output/`). Always deliver real generated files (`SVG`, `PNG` when supported/required, reusable `unified_style_config.json`, and `/app/output/result.json`), never advice alone.
+Auto-discovers inputs across `[explicit, case_json.parent, /input, /app/input, ./input, ./materials, .]`, skipping empty or hidden-only implicit directories (e.g. `.DS_Store`). Keep inputs 100% read-only, work under `/app/work`, emit only contract deliverables plus `/app/output/result.json` (zero unrequested sidecars), and never fabricate missing renders or drop scientific content.
 
 ---
 
-## Step 1 — Inspect Case Contract, Figures, Style Tokens, Assets Map, and Terms
+## Step 1 — Inspect Contract, Figures, Style Tokens, Assets & Terms
 
-Run the zero-dependency inspector first into `/app/work/inspection.json`:
+Run the zero-dependency inspector (omit `--input-dir` / `--case-json` to auto-discover):
 ```bash
-python3 /skills/weekly-skill/scripts/inspect_series_case.py \
-  --case-json /input/case.json \
+python3 -B /skills/weekly-skill/scripts/inspect_series_case.py \
   --out /app/work/inspection.json
 ```
-Verify:
-- `case_id` and all required fields/paths in `output_contract` (e.g., `series_a`, `series_b`, `series_c`, `style_config`, `assets_map`, `result.json`);
-- Input mode (`svg_series` vs `raster_only`);
-- Original node/shape/text/connector counts and canvas orientation (`landscape` vs `portrait`) per figure;
-- Presence of `style.json`, `assets_map.json` + component icon `.svg`s, and `terms.csv`.
+Verify in `/app/work/inspection.json`:
+- `case_id`, `output_contract` required artifact paths, and `input_mode` (`svg_series` vs `raster_only`);
+- Per-figure baseline shape/connector/text counts, canvas `orientation` (`landscape` vs `portrait`), colors, and fonts;
+- Presence of `style.json`, `assets_map.json` + component `.svg` icons, `terms.csv`, and available PNG renderers.
 
 ---
 
-## Step 2 — Unify Series Figures & Build Reusable Style Configuration
+## Step 2 — Unify Series Figures & Freeze Reusable Style Config
 
 ### Path A — Editable Vector Series (`svg_series`, Primary)
-Run the deterministic SVG series unifier to process all series figures cleanly at XML/DOM level without losing a single node or arrow:
 ```bash
-python3 /skills/weekly-skill/scripts/unify_svg_series.py \
-  --case-json /input/case.json \
-  --out-dir /app/output
+python3 -B /skills/weekly-skill/scripts/unify_svg_series.py \
+  --out-dir /app/output \
+  --work-dir /app/work
 ```
-This script:
-1. Extracts canonical Style Tokens from `style.json` (palette hexes, `font_family`, font sizes, `stroke_width`, corner radius, background) into a reusable `/app/output/unified_style_config.json`;
-2. Applies uniform `font-family`, normalized font scale, harmonized palette fills/strokes (mapping domain categories consistently across `series_a`, `series_b`, `series_c`, ...), and uniform stroke widths across every figure in the series;
-3. Embeds component icons (`sample_tube.svg`, `incubator.svg`, `plate_reader.svg`, etc.) from `assets_map.json` cleanly into matching target stage containers (`<g>` wrappers inheriting unified palette/stroke tokens) while preserving all parent scientific nodes;
-4. Applies `terms.csv` terminology standardizations across `<text>` and `<tspan>` labels consistently across all figures;
-5. Preserves original canvas aspect/orientation, node topology, and arrows 1:1;
-6. Renders `.png` previews alongside each `.svg` via `rsvg-convert` / `cairosvg` / `inkscape` when installed, and writes `/app/output/result.json` satisfying every key in `output_contract`.
+This deterministic pipeline:
+1. Extracts `style.json` tokens (or Okabe-Ito colorblind-safe fallback) into reusable `/app/output/unified_style_config.json`;
+2. Harmonizes `font-family`, `stroke-width`, `corner_radius` (excluding background rects), and `#hex`/`rgb()`/named/CSS colors consistently across all figures (`series_a`, `series_b`, `series_c`, ...);
+3. Embeds `assets_map.json` icons scaled cleanly to target stage boxes inside `viewBox` bounds with harmonized palette strokes/fills;
+4. Applies `terms.csv` terminology standardizations longest-first across `<text>` and `<tspan>` without altering unmapped values;
+5. Preserves 100% of base nodes, connectors, and orientation, renders PNG previews when `rsvg-convert`/`cairosvg`/`inkscape` is available, and writes symmetric `/app/output/result.json`.
 
-### Path B — Raster-Only Inputs (`raster_only`, When No SVG Inputs Exist)
-If a case supplies only raster images (`.png`/`.jpg`) and an image-generation/editing tool is configured in the environment:
-1. Extract and freeze `unified_style_config.json` + `asset_mapping.json` first;
-2. Invoke the image editor per figure with explicit instructions locking all existing nodes, counts, arrows, layout orientation, and terminology while matching the unified palette/font/icon tokens;
-3. Write generated image paths and metadata honestly to `/app/output/result.json`. If neither SVG inputs nor an image-gen tool exists, report that runtime limitation transparently in `result.json`.
+### Path B — Raster-Only Inputs (`raster_only`, When No SVGs Exist)
+When only `.png`/`.jpg` inputs exist, freeze `unified_style_config.json` first. If an authorized image editor is available, edit each figure locking node counts, connectors, orientation, and terminology; otherwise preserve honest `status: "partial"` with `uncertainties[]` explaining the missing raster editor—never fabricate image edits.
 
 ---
 
-## Step 3 — Run 10-Point Deterministic QA Audit
+## Step 3 — Run Non-Deadlocking 10-Point Geometric & Contract QA
 
-Before finishing, audit every generated figure, reusable config, and `result.json` contract field:
 ```bash
-python3 /skills/weekly-skill/scripts/audit_series_output.py \
-  --case-json /input/case.json \
+python3 -B /skills/weekly-skill/scripts/audit_series_output.py \
   --out-dir /app/output \
   --out /app/work/audit_report.json
 ```
-Fix any non-zero exit (missing `output_contract` fields, XML syntax errors, dropped base nodes/connectors, orientation flip, cross-figure font/color mismatch, missing `assets_map.json` icons, unapplied `terms.csv` labels, missing `unified_style_config.json`, or corrupt PNGs) until `audit_series_output.py` exits `0`.
+- **Status Discipline**: Clean solvable `svg_series` runs MUST emit `status: "success"` and `uncertainties: []`; reserve `status: "partial"` for `raster_only` without edits or corrupt/unreadable inputs (`"failed"` if zero usable figures).
+- **Symmetric `result.json`**: Top-level keys MUST stay strictly `case_id`, `status`, `status_reason`, `result`, `evidence`, `uncertainties` (never copy `output_contract` path specs as top-level keys or write unrequested sidecars in `/app/output/`).
+- Resolve any validation failure (XML validity, dropped nodes/connectors, orientation flip, off-palette color, out-of-bounds icon, unapplied `terms.csv`, corrupt/blank PNG, ungrounded `evidence`) until exit `0`.
 
 ---
 
-## Step 4 — Verify Deliverables & Summarize Concisely
+## Failure & Edge-Case Guardrails
 
-- Confirm every path referenced in `/app/output/result.json` exists inside `/app/output/` and is non-empty.
-- Never fabricate check outcomes, external web lookups, or missing renderer runs; record actual tools used cleanly in `/app/output/result.json`.
-- For full token tables and edge-case rules, consult [series-unification-playbook.md](references/series-unification-playbook.md).
+- **Percent Lengths & Hidden Dotfiles**: Handle `width="100%"` safely and ignore `.DS_Store`/hidden dotfiles during discovery.
+- **Zero Fabrication**: Ground every `evidence[].verbatim_excerpt` in local input files and record only renderers actually executed.
+
+References: [series-unification-playbook.md](references/series-unification-playbook.md) · [config-schema.json](references/config-schema.json) · [output-schema.json](references/output-schema.json).

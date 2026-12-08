@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """
 Surgical local modification & continuous version protection applier for G03 (challenge-0000dcf9).
-Pins the exact base image from versions.json/edit_plan.json, applies localized edits
-(composite_crop, recolor, material_finish, shape_replace, restore_region, apply_candidate_patch),
-enforces bit-exact pixel lock outside edit_bboxes, generates before_after.png comparison strip,
-changes.md lineage log, and /app/output/result.json.
+Pins exact base image, enforces bit-exact outside-region pixel lock via C-speed Pillow composite,
+writes figure.png, before_after.png, changes.md, and symmetric result.json (zero output sidecars).
 """
 
 from __future__ import annotations
@@ -45,26 +43,12 @@ def hex_to_rgb(h: str) -> tuple[int, int, int]:
 def sample_border_bg(im, bbox: list[int]) -> tuple[int, int, int]:
     w, h = im.size
     x1, y1, x2, y2 = max(0, bbox[0]), max(0, bbox[1]), min(w - 1, bbox[2]), min(h - 1, bbox[3])
-    samples: list[tuple[int, int, int]] = []
-    for xx in range(x1, x2 + 1, max(1, (x2 - x1) // 16)):
-        for yy in (max(0, y1 - 2), min(h - 1, y2 + 2)):
-            px = im.getpixel((xx, yy))
-            samples.append(px[:3] if isinstance(px, tuple) else (px, px, px))
-    for yy in range(y1, y2 + 1, max(1, (y2 - y1) // 12)):
-        for xx in (max(0, x1 - 2), min(w - 1, x2 + 2)):
-            px = im.getpixel((xx, yy))
-            samples.append(px[:3] if isinstance(px, tuple) else (px, px, px))
+    pts = [(xx, yy) for xx in range(x1, x2 + 1, max(1, (x2 - x1) // 16)) for yy in (max(0, y1 - 2), min(h - 1, y2 + 2))]
+    pts += [(xx, yy) for yy in range(y1, y2 + 1, max(1, (y2 - y1) // 12)) for xx in (max(0, x1 - 2), min(w - 1, x2 + 2))]
+    samples = [px[:3] if isinstance(px := im.getpixel(p), tuple) else (px, px, px) for p in pts]
     if not samples:
         return (255, 255, 255)
     return tuple(int(statistics.median(s[c] for s in samples)) for c in range(3))  # type: ignore[return-value]
-
-
-def clamp_bbox(bbox: list[int], w: int, h: int) -> tuple[int, int, int, int]:
-    x1 = max(0, min(w - 1, int(bbox[0])))
-    y1 = max(0, min(h - 1, int(bbox[1])))
-    x2 = max(x1 + 1, min(w, int(bbox[2])))
-    y2 = max(y1 + 1, min(h, int(bbox[3])))
-    return x1, y1, x2, y2
 
 
 def make_feather_mask(bw: int, bh: int, feather_px: int):
@@ -73,70 +57,46 @@ def make_feather_mask(bw: int, bh: int, feather_px: int):
     if feather_px <= 0:
         return Image.new("L", (bw, bh), 255)
     mask = Image.new("L", (bw, bh), 0)
-    draw = ImageDraw.Draw(mask)
     inset = min(feather_px, max(1, min(bw, bh) // 8))
-    draw.rectangle([inset, inset, max(inset, bw - 1 - inset), max(inset, bh - 1 - inset)], fill=255)
+    ImageDraw.Draw(mask).rectangle([inset, inset, max(inset, bw - 1 - inset), max(inset, bh - 1 - inset)], fill=255)
     return mask.filter(ImageFilter.GaussianBlur(radius=max(1, feather_px // 2)))
 
 
 def apply_composite_crop(canvas, edit: dict[str, Any], case_root: Path) -> None:
-    from PIL import Image  # type: ignore
+    from PIL import Image, ImageChops  # type: ignore
 
     w, h = canvas.size
-    x1, y1, x2, y2 = clamp_bbox(edit["bbox"], w, h)
+    x1, y1, x2, y2 = ivec.clamp_bbox(edit["bbox"], w, h)
     bw, bh = x2 - x1, y2 - y1
     src_name = str(edit.get("source_image") or "reference.png")
-    src_path = (case_root / src_name) if (case_root / src_name).is_file() else next(
-        (p for p in case_root.rglob("*") if p.is_file() and p.name.lower() == Path(src_name).name.lower()),
-        None,
-    )
-    if not src_path or not src_path.is_file():
+    src_path = ivec.resolve_case_file(src_name, case_root)
+    if not src_path:
         raise FileNotFoundError(f"Source image '{src_name}' not found for composite_crop edit {edit.get('id')}")
 
     with Image.open(src_path) as sim_raw:
         sim = sim_raw.convert("RGBA")
         sb = edit.get("source_bbox")
-        if isinstance(sb, list) and len(sb) == 4:
-            sx1, sy1, sx2, sy2 = clamp_bbox(sb, sim.size[0], sim.size[1])
-            patch = sim.crop((sx1, sy1, sx2, sy2))
-        else:
-            patch = sim
-
-        # Optional background-color keying (e.g., white legend card onto tinted panel)
+        patch = sim.crop(ivec.clamp_bbox(sb, sim.size[0], sim.size[1])) if isinstance(sb, list) and len(sb) == 4 else sim
         if edit.get("key_bg") is True:
-            bg_rgb = sample_border_bg(canvas, [x1, y1, x2, y2])
-            key_thresh = int(edit.get("key_threshold", 242))
+            kt = int(edit.get("key_threshold", 242))
             px = patch.load()
             for yy in range(patch.size[1]):
                 for xx in range(patch.size[0]):
-                    r, g, b, a = px[xx, yy]
-                    if r >= key_thresh and g >= key_thresh and b >= key_thresh:
-                        px[xx, yy] = (bg_rgb[0], bg_rgb[1], bg_rgb[2], 0)
-
+                    r, g, b, _ = px[xx, yy]
+                    if r >= kt and g >= kt and b >= kt:
+                        px[xx, yy] = (r, g, b, 0)
         resized = patch.resize((bw, bh), Image.Resampling.LANCZOS)
-        feather = int(edit.get("feather_px", 0))
-        if feather > 0:
-            fmask = make_feather_mask(bw, bh, feather)
-            # Combine patch alpha with feather mask
-            alpha = resized.getchannel("A")
-            comb = Image.eval(alpha, lambda v: v)
-            c_px = comb.load()
-            f_px = fmask.load()
-            for yy in range(bh):
-                for xx in range(bw):
-                    c_px[xx, yy] = int(c_px[xx, yy] * (f_px[xx, yy] / 255.0))
-            canvas.paste(resized.convert("RGB"), (x1, y1), comb)
-        else:
-            canvas.paste(resized.convert("RGB"), (x1, y1), resized.getchannel("A"))
+        alpha = resized.getchannel("A")
+        if (feather := int(edit.get("feather_px", 0))) > 0:
+            alpha = ImageChops.multiply(alpha, make_feather_mask(bw, bh, feather))
+        canvas.paste(resized.convert("RGB"), (x1, y1), alpha)
 
 
 def apply_recolor(canvas, edit: dict[str, Any]) -> None:
-    w, h = canvas.size
-    x1, y1, x2, y2 = clamp_bbox(edit["bbox"], w, h)
+    x1, y1, x2, y2 = ivec.clamp_bbox(edit["bbox"], *canvas.size)
     t_rgb = hex_to_rgb(str(edit.get("target_color") or "#2563EB"))
-    t_h, t_s, _ = colorsys.rgb_to_hsv(t_rgb[0] / 255.0, t_rgb[1] / 255.0, t_rgb[2] / 255.0)
+    t_h, t_s, t_v = colorsys.rgb_to_hsv(t_rgb[0] / 255.0, t_rgb[1] / 255.0, t_rgb[2] / 255.0)
     bg_rgb = sample_border_bg(canvas, [x1, y1, x2, y2])
-
     src_rgb = hex_to_rgb(str(edit["source_color"])) if edit.get("source_color") else None
     tol = float(edit.get("color_tolerance", 65.0))
     px = canvas.load()
@@ -144,68 +104,51 @@ def apply_recolor(canvas, edit: dict[str, Any]) -> None:
     for yy in range(y1, y2):
         for xx in range(x1, x2):
             r, g, b = px[xx, yy][:3]
-            dist_bg = abs(r - bg_rgb[0]) + abs(g - bg_rgb[1]) + abs(b - bg_rgb[2])
-            if dist_bg < 28:
-                continue  # keep surrounding panel background untouched
-            if src_rgb is not None:
-                dist_src = ((r - src_rgb[0]) ** 2 + (g - src_rgb[1]) ** 2 + (b - src_rgb[2]) ** 2) ** 0.5
-                if dist_src > tol:
-                    continue
+            if abs(r - bg_rgb[0]) + abs(g - bg_rgb[1]) + abs(b - bg_rgb[2]) < 28:
+                continue
+            if src_rgb is not None and ((r - src_rgb[0]) ** 2 + (g - src_rgb[1]) ** 2 + (b - src_rgb[2]) ** 2) ** 0.5 > tol:
+                continue
             _, s_cur, v_cur = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-            # Preserve shading value while shifting hue & saturation smoothly
             new_s = max(t_s * 0.85, min(1.0, (t_s + s_cur) * 0.5)) if t_s > 0.08 else t_s
-            nr, ng, nb = colorsys.hsv_to_rgb(t_h, new_s, v_cur)
+            nr, ng, nb = colorsys.hsv_to_rgb(t_h, new_s, v_cur if t_s > 0.08 else (0.5 * v_cur + 0.5 * t_v))
             px[xx, yy] = (int(round(nr * 255)), int(round(ng * 255)), int(round(nb * 255)))
 
 
 def apply_material_finish(canvas, edit: dict[str, Any]) -> None:
     from PIL import ImageEnhance, ImageFilter  # type: ignore
 
-    w, h = canvas.size
-    x1, y1, x2, y2 = clamp_bbox(edit["bbox"], w, h)
+    x1, y1, x2, y2 = ivec.clamp_bbox(edit["bbox"], *canvas.size)
     bg_rgb = sample_border_bg(canvas, [x1, y1, x2, y2])
     style = str(edit.get("material_style") or "metallic").lower()
     crop = canvas.crop((x1, y1, x2, y2)).convert("RGB")
+    bw, bh = crop.size
+    cpx = crop.load()
 
     if style in ("glossy", "metallic", "specular"):
-        # Boost contrast & add subtle diagonal specular highlight gradient on foreground
-        mod = ImageEnhance.Contrast(crop).enhance(1.35)
-        mod = ImageEnhance.Sharpness(mod).enhance(1.4)
+        mod = ImageEnhance.Sharpness(ImageEnhance.Contrast(crop).enhance(1.35)).enhance(1.4)
         mpx = mod.load()
-        bw, bh = mod.size
-        cpx = crop.load()
         for yy in range(bh):
             for xx in range(bw):
                 r, g, b = cpx[xx, yy]
                 if abs(r - bg_rgb[0]) + abs(g - bg_rgb[1]) + abs(b - bg_rgb[2]) < 28:
                     mpx[xx, yy] = (r, g, b)
-                    continue
-                mr, mg, mb = mpx[xx, yy]
-                diag = max(0.0, 1.0 - abs((xx / max(1, bw)) + (yy / max(1, bh)) - 0.7) * 2.4)
-                boost = int(42 * diag)
-                mpx[xx, yy] = (min(255, mr + boost), min(255, mg + boost), min(255, mb + boost))
+                else:
+                    boost = int(42 * max(0.0, 1.0 - abs((xx / max(1, bw)) + (yy / max(1, bh)) - 0.7) * 2.4))
+                    mpx[xx, yy] = tuple(min(255, c + boost) for c in mpx[xx, yy])
         canvas.paste(mod, (x1, y1))
     elif style in ("matte", "frosted", "soft"):
-        mod = ImageEnhance.Contrast(crop).enhance(0.82)
-        mod = ImageEnhance.Color(mod).enhance(0.75)
-        mod = mod.filter(ImageFilter.GaussianBlur(radius=1.0))
+        mod = ImageEnhance.Color(ImageEnhance.Contrast(crop).enhance(0.82)).enhance(0.75).filter(ImageFilter.GaussianBlur(radius=1.0))
         mpx = mod.load()
-        cpx = crop.load()
-        for yy in range(crop.size[1]):
-            for xx in range(crop.size[0]):
-                r, g, b = cpx[xx, yy]
-                if abs(r - bg_rgb[0]) + abs(g - bg_rgb[1]) + abs(b - bg_rgb[2]) < 28:
-                    mpx[xx, yy] = (r, g, b)
+        for yy in range(bh):
+            for xx in range(bw):
+                if abs(cpx[xx, yy][0] - bg_rgb[0]) + abs(cpx[xx, yy][1] - bg_rgb[1]) + abs(cpx[xx, yy][2] - bg_rgb[2]) < 28:
+                    mpx[xx, yy] = cpx[xx, yy]
         canvas.paste(mod, (x1, y1))
     else:
-        # Hatched / textured pattern overlay on foreground pixels
-        cpx = crop.load()
-        for yy in range(crop.size[1]):
-            for xx in range(crop.size[0]):
+        for yy in range(bh):
+            for xx in range(bw):
                 r, g, b = cpx[xx, yy]
-                if abs(r - bg_rgb[0]) + abs(g - bg_rgb[1]) + abs(b - bg_rgb[2]) < 28:
-                    continue
-                if (xx + yy) % 8 < 2:
+                if abs(r - bg_rgb[0]) + abs(g - bg_rgb[1]) + abs(b - bg_rgb[2]) >= 28 and (xx + yy) % 8 < 2:
                     cpx[xx, yy] = (max(0, r - 35), max(0, g - 35), max(0, b - 35))
         canvas.paste(crop, (x1, y1))
 
@@ -213,8 +156,7 @@ def apply_material_finish(canvas, edit: dict[str, Any]) -> None:
 def apply_shape_replace(canvas, edit: dict[str, Any]) -> None:
     from PIL import Image, ImageDraw  # type: ignore
 
-    w, h = canvas.size
-    x1, y1, x2, y2 = clamp_bbox(edit["bbox"], w, h)
+    x1, y1, x2, y2 = ivec.clamp_bbox(edit["bbox"], *canvas.size)
     bw, bh = x2 - x1, y2 - y1
     bg_rgb = hex_to_rgb(str(edit["bg_color"])) if edit.get("bg_color") else sample_border_bg(canvas, [x1, y1, x2, y2])
     fill_rgb = hex_to_rgb(str(edit.get("target_color") or "#2563EB"))
@@ -222,214 +164,131 @@ def apply_shape_replace(canvas, edit: dict[str, Any]) -> None:
     shape = str(edit.get("shape") or "rounded_rect").lower()
     lbl = str(edit.get("label") or "").strip()
 
-    S = 2
-    patch = Image.new("RGB", (bw * S, bh * S), bg_rgb)
+    s = 2
+    patch = Image.new("RGB", (bw * s, bh * s), bg_rgb)
     draw = ImageDraw.Draw(patch)
-    pad = max(6, min(bw, bh) // 10) * S
-    box = [pad, pad, bw * S - pad, bh * S - pad]
-
+    pad = max(6, min(bw, bh) // 10) * s
+    box = [pad, pad, bw * s - pad, bh * s - pad]
     if shape in ("circle", "ellipse"):
-        draw.ellipse(box, fill=fill_rgb, outline=stroke_rgb, width=2 * S)
+        draw.ellipse(box, fill=fill_rgb, outline=stroke_rgb, width=2 * s)
     elif shape == "diamond":
-        cx, cy = bw * S / 2.0, bh * S / 2.0
-        draw.polygon([(cx, pad), (bw * S - pad, cy), (cx, bh * S - pad), (pad, cy)], fill=fill_rgb, outline=stroke_rgb)
+        cx, cy = bw * s / 2.0, bh * s / 2.0
+        draw.polygon([(cx, pad), (bw * s - pad, cy), (cx, bh * s - pad), (pad, cy)], fill=fill_rgb, outline=stroke_rgb)
     elif shape == "triangle":
-        draw.polygon([(bw * S / 2.0, pad), (bw * S - pad, bh * S - pad), (pad, bh * S - pad)], fill=fill_rgb, outline=stroke_rgb)
+        draw.polygon([(bw * s / 2.0, pad), (bw * s - pad, bh * s - pad), (pad, bh * s - pad)], fill=fill_rgb, outline=stroke_rgb)
     else:
-        draw.rounded_rectangle(box, radius=8 * S, fill=fill_rgb, outline=stroke_rgb, width=2 * S)
+        draw.rounded_rectangle(box, radius=8 * s, fill=fill_rgb, outline=stroke_rgb, width=2 * s)
 
     if lbl:
-        fnt = resolve_font(max(11, min(16, bh // 3)) * S)
+        fnt = resolve_font(max(11, min(16, bh // 3)) * s)
         tb = draw.textbbox((0, 0), lbl, font=fnt)
-        tw, th = tb[2] - tb[0], tb[3] - tb[1]
-        lum = 0.299 * fill_rgb[0] + 0.587 * fill_rgb[1] + 0.114 * fill_rgb[2]
-        tcol = (255, 255, 255) if lum < 145 else (15, 23, 42)
-        draw.text(((bw * S - tw) / 2.0, (bh * S - th) / 2.0 - S), lbl, font=fnt, fill=tcol)
-
+        tcol = (255, 255, 255) if (0.299 * fill_rgb[0] + 0.587 * fill_rgb[1] + 0.114 * fill_rgb[2]) < 145 else (15, 23, 42)
+        draw.text(((bw * s - (tb[2] - tb[0])) / 2.0, (bh * s - (tb[3] - tb[1])) / 2.0 - s), lbl, font=fnt, fill=tcol)
     canvas.paste(patch.resize((bw, bh), Image.Resampling.LANCZOS), (x1, y1))
 
 
-def apply_restore_region(canvas, edit: dict[str, Any], case_root: Path) -> None:
-    from PIL import Image  # type: ignore
+def apply_patch_from_image(canvas, edit: dict[str, Any], search_roots: list[Path], use_feather: bool) -> None:
+    from PIL import Image, ImageChops  # type: ignore
 
-    w, h = canvas.size
-    x1, y1, x2, y2 = clamp_bbox(edit["bbox"], w, h)
-    src_name = str(edit.get("source_image") or "")
-    src_path = (case_root / src_name) if src_name and (case_root / src_name).is_file() else next(
-        (p for p in case_root.rglob("*") if p.is_file() and p.name.lower() == Path(src_name).name.lower()),
-        None,
-    )
+    x1, y1, x2, y2 = ivec.clamp_bbox(edit["bbox"], *canvas.size)
+    src_name = str(edit.get("candidate_image") or edit.get("source_image") or "")
+    src_path = Path(src_name) if Path(src_name).is_file() else next((p for r in search_roots if (p := ivec.resolve_case_file(src_name, r))), None)
     if not src_path or not src_path.is_file():
-        raise FileNotFoundError(f"Historical source '{src_name}' not found for restore_region")
+        raise FileNotFoundError(f"Source/candidate image '{src_name}' not found")
     with Image.open(src_path) as sim:
         s_rgb = sim.convert("RGB")
         if s_rgb.size != canvas.size:
             s_rgb = s_rgb.resize(canvas.size, Image.Resampling.LANCZOS)
-        canvas.paste(s_rgb.crop((x1, y1, x2, y2)), (x1, y1))
+        patch = s_rgb.crop((x1, y1, x2, y2))
+        if use_feather:
+            canvas.paste(patch, (x1, y1), make_feather_mask(x2 - x1, y2 - y1, int(edit.get("feather_px", 2))))
+        else:
+            canvas.paste(patch, (x1, y1))
 
 
-def apply_candidate_patch(canvas, edit: dict[str, Any], work_dir: Path, case_root: Path) -> None:
-    from PIL import Image  # type: ignore
+def build_edit_mask(size: tuple[int, int], edit_boxes: list[tuple[int, int, int, int]]):
+    from PIL import Image, ImageChops  # type: ignore
 
-    w, h = canvas.size
-    x1, y1, x2, y2 = clamp_bbox(edit["bbox"], w, h)
-    cand_name = str(edit.get("candidate_image") or edit.get("source_image") or "")
-    cand_path = Path(cand_name) if Path(cand_name).is_file() else (work_dir / cand_name if (work_dir / cand_name).is_file() else case_root / cand_name)
-    if not cand_path.is_file():
-        raise FileNotFoundError(f"Candidate image '{cand_name}' not found")
-    with Image.open(cand_path) as cim:
-        c_rgb = cim.convert("RGB")
-        if c_rgb.size != canvas.size:
-            c_rgb = c_rgb.resize(canvas.size, Image.Resampling.LANCZOS)
-        patch = c_rgb.crop((x1, y1, x2, y2))
-        feather = int(edit.get("feather_px", 2))
-        fmask = make_feather_mask(x2 - x1, y2 - y1, feather)
-        canvas.paste(patch, (x1, y1), fmask)
+    mask = Image.new("L", size, 0)
+    for x1, y1, x2, y2 in edit_boxes:
+        mask.paste(255, (x1, y1, x2, y2))
+    return mask
 
 
 def compute_pixel_stats(base_im, out_im, edit_boxes: list[tuple[int, int, int, int]]) -> dict[str, Any]:
+    from PIL import ImageChops  # type: ignore
+
     w, h = base_im.size
-    b_px = base_im.convert("RGB").load()
-    o_px = out_im.convert("RGB").load()
-
-    edit_mask = [[False] * w for _ in range(h)]
-    for x1, y1, x2, y2 in edit_boxes:
-        for yy in range(y1, y2):
-            row = edit_mask[yy]
-            for xx in range(x1, x2):
-                row[xx] = True
-
-    outside_total = 0
-    outside_changed = 0
-    target_total = 0
-    target_changed = 0
-    for yy in range(h):
-        row = edit_mask[yy]
-        for xx in range(w):
-            changed = b_px[xx, yy] != o_px[xx, yy]
-            if row[xx]:
-                target_total += 1
-                if changed:
-                    target_changed += 1
-            else:
-                outside_total += 1
-                if changed:
-                    outside_changed += 1
-
-    inv_pct = 100.0 if outside_total == 0 else round(100.0 * (outside_total - outside_changed) / outside_total, 4)
-    tgt_pct = 0.0 if target_total == 0 else round(100.0 * target_changed / target_total, 4)
+    mask = build_edit_mask((w, h), edit_boxes)
+    inv_mask = ImageChops.invert(mask)
+    dr, dg, db = ImageChops.difference(base_im.convert("RGB"), out_im.convert("RGB")).split()
+    any_diff = ImageChops.lighter(dr, ImageChops.lighter(dg, db)).point(lambda v: 255 if v > 0 else 0)
+    outside_total, target_total = inv_mask.histogram()[255], mask.histogram()[255]
+    outside_changed = ImageChops.darker(any_diff, inv_mask).histogram()[255]
+    target_changed = ImageChops.darker(any_diff, mask).histogram()[255]
     return {
-        "total_pixels": w * h,
-        "outside_total_pixels": outside_total,
-        "outside_changed_pixels": outside_changed,
-        "pixel_invariance_outside_edit_pct": inv_pct,
-        "target_total_pixels": target_total,
-        "target_changed_pixels": target_changed,
-        "target_change_pct": tgt_pct,
+        "total_pixels": w * h, "outside_total_pixels": outside_total, "outside_changed_pixels": outside_changed,
+        "pixel_invariance_outside_edit_pct": 100.0 if outside_total == 0 else round(100.0 * (outside_total - outside_changed) / outside_total, 4),
+        "target_total_pixels": target_total, "target_changed_pixels": target_changed,
+        "target_change_pct": 0.0 if target_total == 0 else round(100.0 * target_changed / target_total, 4),
     }
 
 
 def build_before_after_strip(
-    base_im,
-    out_im,
-    case_id: str,
-    base_version: str,
-    base_image_name: str,
-    edit_boxes: list[tuple[int, int, int, int]],
-    protected_boxes: list[tuple[int, int, int, int]],
-    stats: dict[str, Any],
-    dest: Path,
+    base_im, out_im, case_id: str, base_version: str, base_image_name: str,
+    edit_boxes: list[tuple[int, int, int, int]], protected_boxes: list[tuple[int, int, int, int]],
+    stats: dict[str, Any], dest: Path,
 ) -> None:
     from PIL import Image, ImageDraw  # type: ignore
 
     bw, bh = base_im.size
-    max_panel_w = 640
-    scale = min(1.0, max_panel_w / max(1, bw))
+    scale = min(1.0, 640 / max(1, bw))
     pw, ph = max(120, int(round(bw * scale))), max(90, int(round(bh * scale)))
+    pad, gap, header_h, label_h = 24, 28, 68, 30
+    canvas = Image.new("RGB", (pad * 2 + pw * 2 + gap, header_h + label_h + ph + pad), (248, 250, 252))
+    draw, f_hdr, f_sub = ImageDraw.Draw(canvas), resolve_font(17), resolve_font(13)
 
-    pad = 24
-    gap = 28
-    header_h = 68
-    label_h = 30
-    strip_w = pad * 2 + pw * 2 + gap
-    strip_h = header_h + label_h + ph + pad
+    draw.text((pad, 14), f"{case_id} | Base: {base_version} ({base_image_name}) -> Output: figure.png", font=f_hdr, fill=(15, 23, 42))
+    sub = f"Outside-Edit Invariance: {stats['pixel_invariance_outside_edit_pct']:.2f}% (changed={stats['outside_changed_pixels']}) | Target Changed: {stats['target_change_pct']:.1f}%"
+    draw.text((pad, 40), sub, font=f_sub, fill=(22, 101, 52) if stats["outside_changed_pixels"] == 0 else (180, 83, 9))
 
-    canvas = Image.new("RGB", (strip_w, strip_h), (248, 250, 252))
-    draw = ImageDraw.Draw(canvas)
-    f_hdr = resolve_font(17)
-    f_sub = resolve_font(13)
-
-    title_txt = f"{case_id} | Base: {base_version} ({base_image_name}) -> Output: figure.png"
-    sub_txt = (
-        f"Outside-Edit Pixel Invariance: {stats['pixel_invariance_outside_edit_pct']:.2f}% "
-        f"(changed={stats['outside_changed_pixels']}/{stats['outside_total_pixels']}) | "
-        f"Target Changed: {stats['target_change_pct']:.1f}%"
-    )
-    draw.text((pad, 14), title_txt, font=f_hdr, fill=(15, 23, 42))
-    draw.text((pad, 40), sub_txt, font=f_sub, fill=(22, 101, 52) if stats["outside_changed_pixels"] == 0 else (180, 83, 9))
-
-    left_im = base_im.convert("RGB").resize((pw, ph), Image.Resampling.LANCZOS)
-    right_im = out_im.convert("RGB").resize((pw, ph), Image.Resampling.LANCZOS)
-
-    lx, ly = pad, header_h + label_h
-    rx, ry = pad + pw + gap, header_h + label_h
+    lx, ly, rx, ry = pad, header_h + label_h, pad + pw + gap, header_h + label_h
     draw.text((lx, header_h + 4), f"BEFORE (Pinned Base: {base_image_name})", font=f_sub, fill=(51, 65, 85))
     draw.text((rx, header_h + 4), "AFTER (Surgical Edit Output: figure.png)", font=f_sub, fill=(30, 64, 175))
-
-    canvas.paste(left_im, (lx, ly))
-    canvas.paste(right_im, (rx, ry))
+    canvas.paste(base_im.convert("RGB").resize((pw, ph), Image.Resampling.LANCZOS), (lx, ly))
+    canvas.paste(out_im.convert("RGB").resize((pw, ph), Image.Resampling.LANCZOS), (rx, ry))
     draw.rectangle([lx, ly, lx + pw, ly + ph], outline=(148, 163, 184), width=2)
     draw.rectangle([rx, ry, rx + pw, ry + ph], outline=(59, 130, 246), width=2)
-
     for (x1, y1, x2, y2) in edit_boxes:
         sx1, sy1, sx2, sy2 = int(x1 * scale), int(y1 * scale), int(x2 * scale), int(y2 * scale)
         draw.rectangle([lx + sx1, ly + sy1, lx + sx2, ly + sy2], outline=(217, 119, 6), width=2)
         draw.rectangle([rx + sx1, ry + sy1, rx + sx2, ry + sy2], outline=(220, 38, 38), width=2)
     for (x1, y1, x2, y2) in protected_boxes:
         sx1, sy1, sx2, sy2 = int(x1 * scale), int(y1 * scale), int(x2 * scale), int(y2 * scale)
-        draw.rectangle([lx + sx1, ly + sy1, lx + sx2, ly + sy2], outline=(5, 150, 105), width=2)
-        draw.rectangle([rx + sx1, ry + sy1, rx + sx2, ry + sy2], outline=(5, 150, 105), width=2)
-
+        for ox, oy in ((lx, ly), (rx, ry)):
+            draw.rectangle([ox + sx1, oy + sy1, ox + sx2, oy + sy2], outline=(5, 150, 105), width=2)
     dest.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(dest, format="PNG")
 
 
-def write_changes_md(
-    case_id: str,
-    plan: dict[str, Any],
-    lineage: dict[str, Any],
-    stats: dict[str, Any],
-    dest: Path,
-) -> None:
+def write_changes_md(case_id: str, plan: dict[str, Any], lineage: dict[str, Any], stats: dict[str, Any], dest: Path) -> None:
+    priors = plan.get("prior_confirmed_edits") or []
     lines = [
-        f"# 局部修改与连续版本保护记录 ({case_id})",
-        "",
-        "## 1. 底图版本锁定与连续继承",
+        f"# 局部修改与连续版本保护记录 ({case_id})", "", "## 1. 底图版本锁定与连续继承",
         f"- 选定底图版本 (`base_version`)：`{plan['base_version']}`",
         f"- 选定底图文件 (`base_image`)：`{plan['base_image']}`",
         f"- `reference.png` 角色判定：`{lineage.get('reference_role', 'unknown')}`",
-        "",
-        "### 已继承的往轮确认修改 (`prior_confirmed_edits`)",
     ]
-    priors = plan.get("prior_confirmed_edits") or []
-    if priors:
-        for p in priors:
-            lines.append(f"- `{p.get('id', 'PRIOR')}` (round `{p.get('round', '?')}`): {p.get('description', '')} [已保留]")
-    else:
-        lines.append("- 无额外历史待合并项；已完整保留指定底图全部已有内容。")
-
+    if lineage.get("excluded_versions"):
+        lines.append(f"- 已排除/回退分支：`{', '.join(lineage['excluded_versions'])}`")
+    lines += ["", "### 已继承的往轮确认修改 (`prior_confirmed_edits`)"] + (
+        [f"- `{p.get('id', 'PRIOR')}` (round `{p.get('round', '?')}`): {p.get('description', '')} [已保留]" for p in priors]
+        or ["- 无额外历史待合并项；已完整保留指定底图全部已有内容。"]
+    )
+    lines += ["", "## 2. 本轮局部修改明细", "| 编辑编号 | 操作类型 | 目标区域 (`bbox`) | 修改说明 |", "| --- | --- | --- | --- |"]
+    lines.extend(f"| `{e.get('id')}` | `{e.get('action')}` | `{e.get('bbox')}` | {e.get('description') or '-'} |" for e in (plan.get("edits") or []))
     lines += [
-        "",
-        "## 2. 本轮局部修改明细",
-        "| 编辑编号 | 操作类型 | 目标区域 (`bbox`) | 修改说明 |",
-        "| --- | --- | --- | --- |",
-    ]
-    for e in plan.get("edits") or []:
-        lines.append(f"| `{e.get('id')}` | `{e.get('action')}` | `{e.get('bbox')}` | {e.get('description') or '-'} |")
-
-    lines += [
-        "",
-        "## 3. 受保护区域像素不变性核验",
+        "", "## 3. 受保护区域像素不变性核验",
         f"- 修改区域外像素完全一致率：`{stats['pixel_invariance_outside_edit_pct']:.4f}%`（变化像素 `{stats['outside_changed_pixels']} / {stats['outside_total_pixels']}`）",
         f"- 目标修改区域有效变化像素：`{stats['target_changed_pixels']} / {stats['target_total_pixels']}`（`{stats['target_change_pct']:.2f}%`）",
     ]
@@ -437,142 +296,83 @@ def write_changes_md(
 
 
 def main() -> int:
-    from PIL import Image  # type: ignore
+    from PIL import Image, ImageChops  # type: ignore
 
     parser = argparse.ArgumentParser(description="Apply surgical versioned local edits for G03")
-    parser.add_argument("--case-json", required=True, type=Path)
-    parser.add_argument("--plan-json", required=True, type=Path)
-    parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--case-json", type=Path, help="Optional case.json path (auto-discovered if omitted)")
+    parser.add_argument("--input-dir", type=Path, help="Optional input directory override")
+    parser.add_argument("--plan-json", type=Path, help="Edit plan JSON (defaults to /app/work/edit_plan.json or ./work/edit_plan.json)")
+    parser.add_argument("--out-dir", type=Path, help="Output directory (defaults to /app/output or ./output)")
     args = parser.parse_args()
 
-    case_meta = json.loads(args.case_json.read_text(encoding="utf-8"))
-    case_root = args.case_json.parent
-    info = ivec.inspect_case(args.case_json)
+    info = ivec.inspect_case(args.case_json, args.input_dir)
+    case_root = Path(info["input_dir"])
+    case_meta = ivec.load_case_meta(Path(info["case_json"]) if info.get("case_json") else None, case_root)
     lineage = info["version_lineage"]
-    plan = json.loads(args.plan_json.read_text(encoding="utf-8"))
+    out_dir = (args.out_dir or (Path("/app/output") if Path("/app").exists() else Path("output"))).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = out_dir.parent / "work"
+
+    plan_path = args.plan_json or next((p for p in (Path("/app/work/edit_plan.json"), work_dir / "edit_plan.json", Path("work/edit_plan.json")) if p.is_file()), None)
+    if not plan_path or not plan_path.is_file():
+        raise FileNotFoundError("Missing edit_plan.json; supply --plan-json or generate /app/work/edit_plan.json first")
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
 
     base_image_name = str(plan.get("base_image") or lineage["base_image"])
     base_version = str(plan.get("base_version") or lineage["base_version"])
-    plan["base_image"] = base_image_name
-    plan["base_version"] = base_version
-
-    base_path = (case_root / base_image_name) if (case_root / base_image_name).is_file() else next(
-        (p for p in case_root.rglob("*") if p.is_file() and p.name.lower() == Path(base_image_name).name.lower()),
-        None,
-    )
-    if not base_path or not base_path.is_file():
+    plan["base_image"], plan["base_version"] = base_image_name, base_version
+    if not (base_path := ivec.resolve_case_file(base_image_name, case_root)):
         raise FileNotFoundError(f"Pinned base image '{base_image_name}' not found under {case_root}")
-
-    out_dir = args.out_dir
-    out_dir.mkdir(parents=True, exist_ok=True)
-    work_dir = out_dir.parent / "work"
 
     with Image.open(base_path) as bim:
         base_rgb = bim.convert("RGB")
         canvas = base_rgb.copy()
         w, h = canvas.size
 
-    edits = plan.get("edits") or []
-    edit_boxes: list[tuple[int, int, int, int]] = []
-    methods_used: list[str] = []
+    edits, edit_boxes, methods_used = plan.get("edits") or [], [], []
+    dispatch = {"recolor": apply_recolor, "material_finish": apply_material_finish, "shape_replace": apply_shape_replace}
     for e in edits:
         act = str(e.get("action") or "").lower()
-        edit_boxes.append(clamp_bbox(e["bbox"], w, h))
+        edit_boxes.append(ivec.clamp_bbox(e["bbox"], w, h))
         methods_used.append(act)
         if act == "composite_crop":
             apply_composite_crop(canvas, e, case_root)
-        elif act == "recolor":
-            apply_recolor(canvas, e)
-        elif act == "material_finish":
-            apply_material_finish(canvas, e)
-        elif act == "shape_replace":
-            apply_shape_replace(canvas, e)
-        elif act == "restore_region":
-            apply_restore_region(canvas, e, case_root)
-        elif act == "apply_candidate_patch":
-            apply_candidate_patch(canvas, e, work_dir, case_root)
+        elif act in dispatch:
+            dispatch[act](canvas, e)
+        elif act in ("restore_region", "apply_candidate_patch"):
+            apply_patch_from_image(canvas, e, [case_root] if act == "restore_region" else [work_dir, case_root], use_feather=(act == "apply_candidate_patch"))
         else:
             raise ValueError(f"Unsupported G03 edit action: {act!r}")
 
-    # Hard pixel lock outside declared edit_boxes: copy exact pixels from base_rgb
-    b_px = base_rgb.load()
-    c_px = canvas.load()
-    inside = [[False] * w for _ in range(h)]
-    for x1, y1, x2, y2 in edit_boxes:
-        for yy in range(y1, y2):
-            row = inside[yy]
-            for xx in range(x1, x2):
-                row[xx] = True
-    for yy in range(h):
-        row = inside[yy]
-        for xx in range(w):
-            if not row[xx]:
-                c_px[xx, yy] = b_px[xx, yy]
-
+    prot_src = (plan.get("protected_regions") or []) + (lineage.get("protected_regions") or [])
+    prot_boxes = [ivec.clamp_bbox(p["bbox"], w, h) for p in prot_src if isinstance(p, dict) and isinstance(p.get("bbox"), list) and len(p["bbox"]) == 4]
+    restore_boxes = [ivec.clamp_bbox(e["bbox"], w, h) for e in edits if str(e.get("action") or "").lower() == "restore_region"]
+    hard_prot = ImageChops.darker(build_edit_mask((w, h), prot_boxes), ImageChops.invert(build_edit_mask((w, h), restore_boxes)))
+    final_mask = ImageChops.darker(build_edit_mask((w, h), edit_boxes), ImageChops.invert(hard_prot))
+    canvas = Image.composite(canvas, base_rgb, final_mask)
     contract = case_meta.get("output_contract") or {}
     fig_name = str((contract.get("figure") or {}).get("value") or "figure.png")
     cmp_name = str((contract.get("comparison") or {}).get("value") or "before_after.png")
     chg_name = str((contract.get("changes") or {}).get("value") or "changes.md")
-
-    out_fig = out_dir / fig_name
-    out_cmp = out_dir / cmp_name
-    out_chg = out_dir / chg_name
-
-    canvas.save(out_fig, format="PNG")
+    canvas.save(out_dir / fig_name, format="PNG")
     stats = compute_pixel_stats(base_rgb, canvas, edit_boxes)
-
-    prot_boxes = [
-        clamp_bbox(p["bbox"], w, h)
-        for p in (plan.get("protected_regions") or [])
-        if isinstance(p.get("bbox"), list) and len(p["bbox"]) == 4
-    ]
-    build_before_after_strip(
-        base_rgb,
-        canvas,
-        str(case_meta.get("case_id") or "G03"),
-        base_version,
-        base_image_name,
-        edit_boxes,
-        prot_boxes,
-        stats,
-        out_cmp,
-    )
-    write_changes_md(str(case_meta.get("case_id") or "G03"), plan, lineage, stats, out_chg)
+    build_before_after_strip(base_rgb, canvas, str(case_meta.get("case_id") or "G03"), base_version, base_image_name, edit_boxes, prot_boxes, stats, out_dir / cmp_name)
+    write_changes_md(str(case_meta.get("case_id") or "G03"), plan, lineage, stats, out_dir / chg_name)
 
     priors = plan.get("prior_confirmed_edits") or lineage.get("prior_confirmed_edits") or []
-    manifest = {
-        "case_id": case_meta.get("case_id"),
-        "base_version": base_version,
-        "base_image": base_image_name,
-        "edit_bboxes": [list(b) for b in edit_boxes],
-        "protected_regions": plan.get("protected_regions") or [],
-        "prior_confirmed_edits": [{**p, "preserved": True} for p in priors],
-        "edits": edits,
-        "pixel_stats": stats,
-    }
-    (out_dir / "edit_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    preserved_priors = [{**p, "preserved": True} for p in priors]
+    work_dir.mkdir(parents=True, exist_ok=True)
+    (work_dir / "edit_manifest.json").write_text(json.dumps({"case_id": case_meta.get("case_id"), "base_version": base_version, "base_image": base_image_name, "edit_bboxes": [list(b) for b in edit_boxes], "protected_regions": plan.get("protected_regions") or [], "prior_confirmed_edits": preserved_priors, "edits": edits, "pixel_stats": stats}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     result = {
-        "case_id": case_meta.get("case_id"),
-        "status": "completed",
-        "figure": fig_name,
-        "comparison": cmp_name,
-        "changes": chg_name,
-        "edit_manifest": "edit_manifest.json",
-        "version_lineage": {
-            "base_version": base_version,
-            "base_image": base_image_name,
-            "reference_role": lineage.get("reference_role", "unknown"),
-            "prior_confirmed_edits_preserved": True,
-            "prior_confirmed_edits": manifest["prior_confirmed_edits"],
-        },
-        "verification": {
-            "method": "surgical_masked_compositor:" + "+".join(sorted(set(methods_used))) if methods_used else "surgical_masked_compositor",
-            "pixel_invariance_outside_edit_pct": stats["pixel_invariance_outside_edit_pct"],
-            "outside_changed_pixels": stats["outside_changed_pixels"],
-            "target_changed_pixels": stats["target_changed_pixels"],
-            "protected_regions_intact": stats["outside_changed_pixels"] == 0,
-        },
+        "case_id": case_meta.get("case_id"), "status": "completed",
+        "status_reason": f"Applied {len(edits)} surgical edit(s) on pinned base {base_version} ({base_image_name}) with {stats['pixel_invariance_outside_edit_pct']:.2f}% outside-edit pixel invariance.",
+        "figure": fig_name, "comparison": cmp_name, "changes": chg_name,
+        "version_lineage": {"base_version": base_version, "base_image": base_image_name, "reference_role": lineage.get("reference_role", "unknown"), "prior_confirmed_edits_preserved": True, "prior_confirmed_edits": preserved_priors},
+        "verification": {"method": "surgical_masked_compositor:" + "+".join(sorted(set(methods_used))) if methods_used else "surgical_masked_compositor", "edit_bboxes": [list(b) for b in edit_boxes], "pixel_invariance_outside_edit_pct": stats["pixel_invariance_outside_edit_pct"], "outside_changed_pixels": stats["outside_changed_pixels"], "target_changed_pixels": stats["target_changed_pixels"], "protected_regions_intact": stats["outside_changed_pixels"] == 0},
+        "result": {"base_version": base_version, "base_image": base_image_name, "edit_bboxes": [list(b) for b in edit_boxes], "edits": [{"id": e.get("id"), "action": e.get("action"), "bbox": e.get("bbox")} for e in edits], "pixel_stats": stats},
+        "evidence": [{"element_id": "G03_BASE_PIN", "source_document_id": "versions.json" if (case_root / "versions.json").is_file() else base_image_name, "locator": "base_image", "verbatim_excerpt": f"base_version={base_version}, base_image={base_image_name}, outside_changed={stats['outside_changed_pixels']}"}],
+        "uncertainties": [],
     }
     (out_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, indent=2))

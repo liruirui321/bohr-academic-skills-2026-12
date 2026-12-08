@@ -1,16 +1,11 @@
 #!/usr/bin/env python3
-"""
-10-point deterministic QA auditor for G03 (challenge-0000dcf9).
-Validates result.json, all output_contract files (figure.png, before_after.png, changes.md),
-exact base version pinning (against versions.json), pixel-exact invariance outside target
-edit bboxes and inside protected_regions, effective target-region change, prior confirmed
-edits continuity, comparison strip dimensions, and honest provenance reporting.
-"""
+"""10-point deterministic QA auditor for G03 (challenge-0000dcf9)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -18,102 +13,94 @@ from typing import Any
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+import apply_local_versioned_edit as alve  # noqa: E402
 import inspect_versioned_edit_case as ivec  # noqa: E402
 
-
-def _clamp(bbox: list[int], w: int, h: int) -> tuple[int, int, int, int]:
-    x1 = max(0, min(w - 1, int(bbox[0])))
-    y1 = max(0, min(h - 1, int(bbox[1])))
-    x2 = max(x1 + 1, min(w, int(bbox[2])))
-    y2 = max(y1 + 1, min(h, int(bbox[3])))
-    return x1, y1, x2, y2
+PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
+ALLOWED_STATUS = {"completed", "success", "partial", "blocked", "cannot_determine", "failed"}
+REQUIRED_TOP_KEYS = {"case_id", "status", "status_reason", "figure", "comparison", "changes", "version_lineage", "verification", "result", "evidence", "uncertainties"}
 
 
 def audit_output(
-    case_json_path: Path,
-    out_dir: Path,
-    plan_json_path: Path | None = None,
-    max_outside_drift_pixels: int = 0,
+    case_json_path: Path | None = None, out_dir: Path | None = None,
+    plan_json_path: Path | None = None, max_outside_drift_pixels: int = 0,
+    input_dir: Path | None = None,
 ) -> dict[str, Any]:
-    from PIL import Image  # type: ignore
+    from PIL import Image, ImageChops  # type: ignore
 
-    errors: list[str] = []
-    warnings: list[str] = []
-
-    case_meta = json.loads(case_json_path.read_text(encoding="utf-8"))
-    case_root = case_json_path.parent
-    info = ivec.inspect_case(case_json_path)
+    errors, warnings = [], []
+    info = ivec.inspect_case(case_json_path, input_dir)
+    case_root = Path(info["input_dir"])
+    case_meta = ivec.load_case_meta(Path(info["case_json"]) if info.get("case_json") else None, case_root)
     lineage = info["version_lineage"]
-    plan = json.loads(plan_json_path.read_text(encoding="utf-8")) if plan_json_path and plan_json_path.is_file() else {}
+    resolved_out = (out_dir or (Path("/app/output") if Path("/app").exists() else Path("output"))).resolve()
+    plan_p = plan_json_path or next((p for p in (resolved_out.parent / "work" / "edit_plan.json", Path("/app/work/edit_plan.json")) if p.is_file()), None)
+    plan = json.loads(plan_p.read_text(encoding="utf-8")) if plan_p and plan_p.is_file() else {}
 
-    # 1. result.json existence & case_id match
-    res_path = out_dir / "result.json"
+    res_path = resolved_out / "result.json"
     if not res_path.is_file():
-        return {"valid": False, "checks_run": 1, "errors": ["Missing /app/output/result.json"], "warnings": []}
+        return {"valid": False, "checks_run": 1, "errors": [f"Missing {res_path}"], "warnings": []}
     try:
         res = json.loads(res_path.read_text(encoding="utf-8"))
     except Exception as exc:
         return {"valid": False, "checks_run": 2, "errors": [f"Invalid result.json: {exc}"], "warnings": []}
+    if not isinstance(res, dict):
+        return {"valid": False, "checks_run": 2, "errors": ["result.json must be a JSON object"], "warnings": []}
 
-    cid = case_meta.get("case_id")
-    if cid and res.get("case_id") != cid:
+    if (cid := case_meta.get("case_id")) and res.get("case_id") != cid:
         errors.append(f"case_id mismatch in result.json: {res.get('case_id')!r} != {cid!r}")
+    if res.get("status") not in ALLOWED_STATUS:
+        errors.append(f"Invalid status in result.json: {res.get('status')!r}")
+    if not isinstance(res.get("status_reason"), str) or not res.get("status_reason", "").strip():
+        errors.append("result.json status_reason must be a non-empty string")
+    if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)):
+        errors.append("result.json contains forbidden placeholder text")
+    for bad_key in ("result.json", "result_json"):
+        if bad_key in res:
+            errors.append(f"Forbidden path-spec key '{bad_key}' copied into result.json")
+    if missing_top := sorted(REQUIRED_TOP_KEYS - set(res.keys())):
+        errors.append(f"Asymmetric result.json missing top-level keys: {missing_top}")
 
-    # 2. output_contract keys & non-empty files
     contract = case_meta.get("output_contract") or {}
-    fig_rel = "figure.png"
-    cmp_rel = "before_after.png"
-    chg_rel = "changes.md"
+    fig_rel, cmp_rel, chg_rel = "figure.png", "before_after.png", "changes.md"
+    allowed_files = {"result.json", fig_rel, cmp_rel, chg_rel}
     if isinstance(contract, dict):
         for k, spec in contract.items():
             req = spec.get("required", True) if isinstance(spec, dict) else True
             val = spec.get("value") if isinstance(spec, dict) else spec
+            if isinstance(spec, dict) and isinstance(res.get(k), dict):
+                errors.append(f"output_contract spec dict '{k}' copied verbatim into result.json")
             if req and k not in res:
                 errors.append(f"Missing contract key '{k}' in result.json")
-            rel = res.get(k) or val
-            if isinstance(rel, str):
-                fpath = out_dir / rel
-                if not fpath.is_file() or fpath.stat().st_size == 0:
+            if isinstance(rel := (res.get(k) if isinstance(res.get(k), str) else val), str):
+                allowed_files.add(rel)
+                if not (fp := resolved_out / rel).is_file() or fp.stat().st_size == 0:
                     errors.append(f"Missing or empty contract output file '{rel}' for key '{k}'")
-        if isinstance(contract.get("figure"), dict) and contract["figure"].get("value"):
-            fig_rel = str(res.get("figure") or contract["figure"]["value"])
-        if isinstance(contract.get("comparison"), dict) and contract["comparison"].get("value"):
-            cmp_rel = str(res.get("comparison") or contract["comparison"]["value"])
-        if isinstance(contract.get("changes"), dict) and contract["changes"].get("value"):
-            chg_rel = str(res.get("changes") or contract["changes"]["value"])
+        fig_rel = str(res.get("figure") or (contract.get("figure") or {}).get("value") or fig_rel)
+        cmp_rel = str(res.get("comparison") or (contract.get("comparison") or {}).get("value") or cmp_rel)
+        chg_rel = str(res.get("changes") or (contract.get("changes") or {}).get("value") or chg_rel)
 
-    # 3. Base version pinning verification
-    expected_base_image = str(lineage.get("base_image") or "")
-    expected_base_version = str(lineage.get("base_version") or "")
+    if sidecars := sorted(p.name for p in resolved_out.iterdir() if p.is_file() and not p.name.startswith(".") and p.name not in allowed_files):
+        errors.append(f"Unrequested sidecar file(s) in {resolved_out.name}: {sidecars}")
+
+    exp_img, exp_ver = str(lineage.get("base_image") or ""), str(lineage.get("base_version") or "")
     vl = res.get("version_lineage") or {}
-    actual_base_image = str(vl.get("base_image") or "")
-    actual_base_version = str(vl.get("base_version") or "")
-    if expected_base_image and actual_base_image != expected_base_image:
-        errors.append(f"Wrong base image pinned: got {actual_base_image!r}, expected {expected_base_image!r}")
-    if expected_base_version and actual_base_version and actual_base_version != expected_base_version:
-        errors.append(f"Wrong base version pinned: got {actual_base_version!r}, expected {expected_base_version!r}")
+    if exp_img and str(vl.get("base_image") or "") != exp_img:
+        errors.append(f"Wrong base image pinned: got {vl.get('base_image')!r}, expected {exp_img!r}")
+    if exp_ver and vl.get("base_version") and str(vl.get("base_version")) != exp_ver:
+        errors.append(f"Wrong base version pinned: got {vl.get('base_version')!r}, expected {exp_ver!r}")
+    base_disk = ivec.resolve_case_file(exp_img, case_root) if exp_img else None
 
-    # Locate actual pinned base image on disk for direct pixel verification
-    base_disk = None
-    if expected_base_image:
-        base_disk = (case_root / expected_base_image) if (case_root / expected_base_image).is_file() else next(
-            (p for p in case_root.rglob("*") if p.is_file() and p.name.lower() == Path(expected_base_image).name.lower()),
-            None,
-        )
-
-    # 4. figure.png validity & dimension match against pinned base
-    fig_path = out_dir / fig_rel
-    base_w, base_h = 0, 0
+    fig_path, base_w, base_h = resolved_out / fig_rel, 0, 0
     if not fig_path.is_file() or fig_path.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
         errors.append(f"Missing or invalid PNG header in {fig_rel}")
     elif base_disk and base_disk.is_file():
         with Image.open(base_disk) as bim, Image.open(fig_path) as fim:
             base_w, base_h = bim.size
             if fim.size != bim.size:
-                errors.append(f"Output figure.png dimensions {fim.size} != pinned base {bim.size}")
+                errors.append(f"Output {fig_rel} dimensions {fim.size} != pinned base {bim.size}")
 
-    # 5. before_after.png validity & side-by-side layout check
-    cmp_path = out_dir / cmp_rel
+    cmp_path = resolved_out / cmp_rel
     if not cmp_path.is_file() or cmp_path.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
         errors.append(f"Missing or invalid PNG header in {cmp_rel}")
     else:
@@ -121,116 +108,81 @@ def audit_output(
             with Image.open(cmp_path) as cim:
                 cw, ch = cim.size
                 if cw <= ch and base_w > 0 and base_w >= base_h:
-                    warnings.append(f"before_after.png is not wider than tall ({cw}x{ch})")
+                    warnings.append(f"{cmp_rel} is not wider than tall ({cw}x{ch})")
                 if cw < 200 or ch < 100:
-                    errors.append(f"before_after.png unexpectedly tiny ({cw}x{ch})")
+                    errors.append(f"{cmp_rel} unexpectedly tiny ({cw}x{ch})")
         except Exception as exc:
             errors.append(f"Unreadable {cmp_rel}: {exc}")
 
-    # 6. changes.md check
-    chg_path = out_dir / chg_rel
-    if not chg_path.is_file():
-        errors.append(f"Missing {chg_rel}")
-    else:
-        chg_txt = chg_path.read_text(encoding="utf-8", errors="replace").strip()
-        if not chg_txt:
-            errors.append(f"Empty {chg_rel}")
-        elif expected_base_image and expected_base_image not in chg_txt and expected_base_version not in chg_txt:
-            errors.append(f"{chg_rel} does not record pinned base version '{expected_base_version}' / '{expected_base_image}'")
+    chg_path = resolved_out / chg_rel
+    if not chg_path.is_file() or not (chg_txt := chg_path.read_text(encoding="utf-8", errors="replace").strip()):
+        errors.append(f"Missing or empty {chg_rel}")
+    elif exp_img and exp_img not in chg_txt and exp_ver not in chg_txt:
+        errors.append(f"{chg_rel} does not record pinned base '{exp_ver}' / '{exp_img}'")
 
-    # 7-8. Direct pixel invariance outside edit_bboxes & effective target modification
-    man_rel = str(res.get("edit_manifest") or "edit_manifest.json")
-    man_path = out_dir / man_rel
-    man = json.loads(man_path.read_text(encoding="utf-8")) if man_path.is_file() else {}
+    verif, res_body = res.get("verification") or {}, res.get("result") or {}
+    man_p = next((p for p in (resolved_out / "edit_manifest.json", resolved_out.parent / "work" / "edit_manifest.json") if p.is_file()), None)
+    man = json.loads(man_p.read_text(encoding="utf-8")) if man_p else {}
     raw_boxes = (
-        [e.get("bbox") for e in (plan.get("edits") or []) if isinstance(e.get("bbox"), list)]
-        or man.get("edit_bboxes")
-        or []
+        [e.get("bbox") for e in (plan.get("edits") or []) if isinstance(e, dict) and isinstance(e.get("bbox"), list)]
+        or verif.get("edit_bboxes") or res_body.get("edit_bboxes") or man.get("edit_bboxes") or []
     )
 
     if base_disk and base_disk.is_file() and fig_path.is_file() and fig_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n":
         with Image.open(base_disk) as bim, Image.open(fig_path) as fim:
             if bim.size == fim.size:
                 w, h = bim.size
-                edit_boxes = [_clamp(b, w, h) for b in raw_boxes if isinstance(b, list) and len(b) == 4]
+                edit_boxes = [ivec.clamp_bbox(b, w, h) for b in raw_boxes if isinstance(b, list) and len(b) == 4]
                 if not edit_boxes:
                     errors.append("No target edit_bboxes declared; cannot verify surgical scope isolation")
                 else:
-                    b_px = bim.convert("RGB").load()
-                    f_px = fim.convert("RGB").load()
-                    inside = [[False] * w for _ in range(h)]
-                    for x1, y1, x2, y2 in edit_boxes:
-                        for yy in range(y1, y2):
-                            row = inside[yy]
-                            for xx in range(x1, x2):
-                                row[xx] = True
-                    out_changed = 0
-                    tgt_changed = 0
-                    for yy in range(h):
-                        row = inside[yy]
-                        for xx in range(w):
-                            differs = b_px[xx, yy] != f_px[xx, yy]
-                            if row[xx]:
-                                if differs:
-                                    tgt_changed += 1
-                            elif differs:
-                                out_changed += 1
-                    if out_changed > max_outside_drift_pixels:
-                        errors.append(
-                            f"Protected/outside-edit region modified: {out_changed} pixels drifted (limit={max_outside_drift_pixels})"
-                        )
-                    if tgt_changed == 0:
+                    stats = alve.compute_pixel_stats(bim, fim, edit_boxes)
+                    if stats["outside_changed_pixels"] > max_outside_drift_pixels:
+                        errors.append(f"Protected/outside-edit region modified: {stats['outside_changed_pixels']} pixels drifted (limit={max_outside_drift_pixels})")
+                    if stats["target_changed_pixels"] == 0:
                         errors.append("No-op edit detected: 0 pixels changed inside target edit_bboxes")
-
-                    # Check explicit protected_regions if defined
-                    prot_list = (plan.get("protected_regions") or []) + (lineage.get("protected_regions") or [])
-                    for p in prot_list:
-                        pb = p.get("bbox") if isinstance(p, dict) else None
-                        if isinstance(pb, list) and len(pb) == 4:
-                            px1, py1, px2, py2 = _clamp(pb, w, h)
-                            p_drift = sum(
-                                1
-                                for yy in range(py1, py2)
-                                for xx in range(px1, px2)
-                                if not inside[yy][xx] and b_px[xx, yy] != f_px[xx, yy]
-                            )
-                            if p_drift > 0:
+                    non_restore_boxes = [
+                        ivec.clamp_bbox(e["bbox"], w, h)
+                        for e in (plan.get("edits") or [])
+                        if isinstance(e, dict) and isinstance(e.get("bbox"), list) and len(e["bbox"]) == 4
+                        and str(e.get("action") or "").lower() != "restore_region"
+                    ] or (edit_boxes if not (plan.get("edits") or []) else [])
+                    non_restore_mask = alve.build_edit_mask((w, h), non_restore_boxes)
+                    dr, dg, db = ImageChops.difference(bim.convert("RGB"), fim.convert("RGB")).split()
+                    any_diff = ImageChops.lighter(dr, ImageChops.lighter(dg, db)).point(lambda v: 255 if v > 0 else 0)
+                    for p in (plan.get("protected_regions") or []) + (lineage.get("protected_regions") or []):
+                        if isinstance(p, dict) and isinstance(pb := p.get("bbox"), list) and len(pb) == 4:
+                            pmask = Image.new("L", (w, h), 0)
+                            pmask.paste(255, ivec.clamp_bbox(pb, w, h))
+                            if p_drift := ImageChops.darker(any_diff, pmask).histogram()[255]:
                                 errors.append(f"Protected region '{p.get('id', '?')}' altered ({p_drift} pixels)")
+                            if overlap_px := ImageChops.darker(pmask, non_restore_mask).histogram()[255]:
+                                errors.append(f"Edit bbox overlaps protected region '{p.get('id', '?')}' ({overlap_px} pixels)")
 
-    # 9. Prior confirmed edits continuity
-    exp_priors = lineage.get("prior_confirmed_edits") or []
-    if exp_priors:
+    if exp_priors := (lineage.get("prior_confirmed_edits") or []):
         if vl.get("prior_confirmed_edits_preserved") is not True:
             errors.append("result.json does not confirm prior_confirmed_edits_preserved=true")
         act_priors = {str(p.get("id")): p for p in (vl.get("prior_confirmed_edits") or []) if isinstance(p, dict)}
         for ep in exp_priors:
-            pid = str(ep.get("id"))
-            if pid not in act_priors or act_priors[pid].get("preserved") is not True:
+            if (pid := str(ep.get("id"))) not in act_priors or act_priors[pid].get("preserved") is not True:
                 errors.append(f"Prior confirmed edit '{pid}' missing or not marked preserved=true")
-
-    # 10. Verification metadata sanity
-    verif = res.get("verification") or {}
     if verif.get("protected_regions_intact") is False:
         errors.append("result.json reports protected_regions_intact=false")
 
-    return {
-        "valid": len(errors) == 0,
-        "checks_run": 10,
-        "errors": errors,
-        "warnings": warnings,
-    }
+    return {"valid": len(errors) == 0, "checks_run": 10, "errors": errors, "warnings": warnings}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="10-point deterministic QA auditor for G03")
-    parser.add_argument("--case-json", required=True, type=Path)
-    parser.add_argument("--plan-json", type=Path)
-    parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--case-json", type=Path, help="Optional case.json path (auto-discovered if omitted)")
+    parser.add_argument("--input-dir", type=Path, help="Optional input directory override")
+    parser.add_argument("--plan-json", type=Path, help="Optional edit_plan.json path")
+    parser.add_argument("--out-dir", type=Path, help="Output directory (defaults to /app/output or ./output)")
     parser.add_argument("--out", type=Path, help="Optional JSON report path")
     parser.add_argument("--max-outside-drift", type=int, default=0)
     args = parser.parse_args()
 
-    report = audit_output(args.case_json, args.out_dir, args.plan_json, args.max_outside_drift)
+    report = audit_output(args.case_json, args.out_dir, args.plan_json, args.max_outside_drift, args.input_dir)
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -4,17 +4,17 @@ Reusable Harbor/DSH skill for localized scientific figure editing (color, materi
 
 ## Structure
 - `SKILL.md`: 4-step Harbor agent workflow (`inspect` -> `edit_plan` -> `apply & lock` -> `10-point audit`).
-- `scripts/inspect_versioned_edit_case.py`: Resolves pinned `base_version` and `base_image` from `versions.json`/`task.md`, identifies `reference.png` role (`historical_base` vs `replacement_asset`), and extracts `prior_confirmed_edits` & `protected_regions`.
-- `scripts/apply_local_versioned_edit.py`: Applies localized edits (`composite_crop`, `recolor`, `material_finish`, `shape_replace`, `restore_region`, `apply_candidate_patch`) with hard bit-exact pixel lock outside `edit_bboxes`, builds `before_after.png`, `changes.md`, `edit_manifest.json`, and `result.json`.
-- `scripts/audit_versioned_edit_output.py`: 10-point deterministic auditor checking contract files, base-version fidelity, zero outside-edit pixel drift, effective target modification, and prior edit continuity.
+- `scripts/inspect_versioned_edit_case.py`: Auto-discovers input directories (skipping empty/hidden-only dirs), resolves pinned `base_version` and `base_image`, identifies `reference.png` role, and extracts `prior_confirmed_edits` & `protected_regions`.
+- `scripts/apply_local_versioned_edit.py`: Applies localized edits (`composite_crop`, `recolor`, `material_finish`, `shape_replace`, `restore_region`, `apply_candidate_patch`) with C-speed bit-exact pixel lock outside `edit_bboxes`, builds `before_after.png`, `changes.md`, and symmetric `result.json` (with `edit_manifest.json` written to `work/`, zero output sidecars).
+- `scripts/audit_versioned_edit_output.py`: 10-point deterministic auditor checking contract files, zero sidecars, base-version fidelity, zero outside-edit pixel drift, effective target modification, and prior edit continuity.
 - `references/`: `versioned-edit-playbook.md`, `edit-plan-schema.json`, `output-schema.json`.
-- `examples/`: Sample plan JSON and walkthrough.
+- `examples/` & `tests/`: Synthetic walkthrough, sample plan JSON, and `pytest` verification suite.
 
 ## Quick Usage
 ```bash
-python3 -B scripts/inspect_versioned_edit_case.py --case-json /input/case.json --out /app/work/inspection.json --write-plan /app/work/edit_plan.json
-python3 -B scripts/apply_local_versioned_edit.py --case-json /input/case.json --plan-json /app/work/edit_plan.json --out-dir /app/output
-python3 -B scripts/audit_versioned_edit_output.py --case-json /input/case.json --plan-json /app/work/edit_plan.json --out-dir /app/output
+python3 -B scripts/inspect_versioned_edit_case.py --out /app/work/inspection.json --write-plan /app/work/edit_plan.json
+python3 -B scripts/apply_local_versioned_edit.py --plan-json /app/work/edit_plan.json --out-dir /app/output
+python3 -B scripts/audit_versioned_edit_output.py --plan-json /app/work/edit_plan.json --out-dir /app/output
 ```
 
 ## Boundaries & Limitations

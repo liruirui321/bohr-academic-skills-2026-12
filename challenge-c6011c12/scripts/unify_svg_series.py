@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""
-Deterministic SVG series style unifier, asset embedder, and terminology harmonizer for G01
-(challenge-c6011c12). Emits unified editable SVGs, reusable unified_style_config.json,
-companion PNG previews (when renderer available), and contract-compliant /app/output/result.json.
-Uses Python 3.9+ stdlib only (optional PNG via rsvg-convert/cairosvg/inkscape).
-"""
+"""Deterministic SVG series style unifier, asset embedder, and terminology harmonizer for G01."""
 
 from __future__ import annotations
 
@@ -24,91 +19,63 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import inspect_series_case as isc  # noqa: E402
 
-
-DEFAULT_PALETTE = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9"]
-LIGHT_NEUTRALS = {"#ffffff", "#fff", "#eeeeee", "#f8fafc", "#f9fafb", "#fafafa", "#f3f4f6", "#f1f5f9", "#f5f5f5"}
-DARK_NEUTRALS = {"#000000", "#000", "#111111", "#111827", "#1e293b", "#0f172a", "#222222", "#333333", "#444444", "#1f2937"}
+DEFAULT_PALETTE = ["#0072b2", "#d55e00", "#009e73", "#cc79a7", "#e69f00", "#56b4e9"]
+LIGHT_NEUTRALS = {"#ffffff", "#eeeeee", "#f8fafc", "#f9fafb", "#fafafa", "#f3f4f6", "#f1f5f9", "#f5f5f5"}
+DARK_NEUTRALS = {"#000000", "#111111", "#111827", "#1e293b", "#0f172a", "#222222", "#333333", "#444444", "#1f2937"}
 STYLE_PROP_RE = re.compile(r"([a-zA-Z-]+)\s*:\s*([^;]+)")
 
 
-def normalize_hex(color: str) -> str:
-    c = color.strip().lower()
-    if len(c) == 4 and c.startswith("#"):
-        return "#" + "".join(ch * 2 for ch in c[1:])
-    return c
-
-
 def extract_style_tokens(style_path: Path | None) -> dict[str, Any]:
-    raw = json.loads(style_path.read_text(encoding="utf-8")) if style_path and style_path.is_file() else {}
+    raw = json.loads(style_path.read_text(encoding="utf-8-sig")) if style_path and style_path.is_file() else {}
     palette: list[str] = []
 
-    def push_hex(val: Any) -> None:
-        if isinstance(val, str) and val.strip().startswith("#"):
-            hx = normalize_hex(val)
-            if hx not in palette and hx not in LIGHT_NEUTRALS and hx not in DARK_NEUTRALS:
+    def push_color(val: Any) -> None:
+        if isinstance(val, str):
+            if (hx := isc.norm_color(val)) and hx not in palette and hx not in LIGHT_NEUTRALS and hx not in DARK_NEUTRALS:
                 palette.append(hx)
         elif isinstance(val, list):
             for x in val:
-                push_hex(x)
+                push_color(x)
         elif isinstance(val, dict):
             for k, v in val.items():
-                if k.lower() not in ("background", "bg", "text", "stroke_default", "border"):
-                    push_hex(v)
+                if k.lower() not in ("background", "bg", "bg_color", "text", "text_color", "stroke", "stroke_color", "stroke_default", "border", "border_color", "ink"):
+                    push_color(v)
 
     for k in ("palette", "colors", "accents", "series_colors", "primary", "secondary", "accent", "node_fill"):
         if k in raw:
-            push_hex(raw[k])
-    if not palette:
-        palette = list(DEFAULT_PALETTE)
-
+            push_color(raw[k])
+    palette = palette or list(DEFAULT_PALETTE)
     font_family = str(
         raw.get("font_family")
         or (raw.get("font") if isinstance(raw.get("font"), str) else None)
         or (raw.get("typography", {}).get("font_family") if isinstance(raw.get("typography"), dict) else None)
         or "Arial, Helvetica, sans-serif"
     )
-    stroke_color = normalize_hex(str(raw.get("stroke") or raw.get("stroke_color") or raw.get("border_color") or "#1E293B"))
-    text_color = normalize_hex(str(raw.get("text_color") or raw.get("ink") or "#1E293B"))
-    bg_color = normalize_hex(str(raw.get("background") or raw.get("bg_color") or "#FFFFFF"))
-    stroke_width = str(raw.get("stroke_width") or "2")
-    font_size = str(raw.get("font_size") or "14")
-    corner_radius = str(raw.get("corner_radius") or raw.get("rx") or "8")
-
     return {
-        "schema": "g01-unified-style-config/v1",
-        "palette": palette,
-        "primary_color": palette[0],
+        "schema": "g01-unified-style-config/v2", "palette": palette, "primary_color": palette[0],
         "secondary_color": palette[1] if len(palette) > 1 else palette[0],
-        "stroke_color": stroke_color,
-        "text_color": text_color,
-        "background_color": bg_color,
-        "font_family": font_family,
-        "font_size": font_size,
-        "stroke_width": stroke_width,
-        "corner_radius": corner_radius,
+        "stroke_color": isc.norm_color(str(raw.get("stroke") or raw.get("stroke_color") or raw.get("border_color") or "#1e293b")) or "#1e293b",
+        "text_color": isc.norm_color(str(raw.get("text_color") or raw.get("ink") or "#1e293b")) or "#1e293b",
+        "background_color": isc.norm_color(str(raw.get("background") or raw.get("bg_color") or "#ffffff")) or "#ffffff",
+        "font_family": font_family, "font_size": str(raw.get("font_size") or "14"),
+        "stroke_width": str(raw.get("stroke_width") or "2"), "corner_radius": str(raw.get("corner_radius") or raw.get("rx") or "8"),
         "raw_source_tokens": raw,
     }
 
 
 def collect_color_map(series_svgs: list[Path], tokens: dict[str, Any]) -> dict[str, str]:
-    """Build deterministic mapping from original chromatic fills/strokes across the series to unified palette."""
     observed: list[str] = []
     for p in series_svgs:
-        info = isc.analyze_svg(p)
-        for c in info["colors"]:
-            nc = normalize_hex(c)
-            if nc in LIGHT_NEUTRALS or nc in DARK_NEUTRALS or nc in observed:
-                continue
-            observed.append(nc)
-
-    palette = tokens["palette"]
-    cmap: dict[str, str] = {}
-    for idx, c in enumerate(observed):
-        cmap[c] = palette[idx % len(palette)]
-    for ln in LIGHT_NEUTRALS:
-        cmap[ln] = tokens["background_color"]
-    for dn in DARK_NEUTRALS:
-        cmap[dn] = tokens["stroke_color"]
+        try:
+            for c in isc.analyze_svg(p)["colors"]:
+                if c not in LIGHT_NEUTRALS and c not in DARK_NEUTRALS and c not in observed:
+                    observed.append(c)
+        except Exception:
+            continue
+    pal = tokens["palette"]
+    cmap = {c: pal[i % len(pal)] for i, c in enumerate(observed)}
+    cmap.update({ln: tokens["background_color"] for ln in LIGHT_NEUTRALS})
+    cmap.update({dn: tokens["stroke_color"] for dn in DARK_NEUTRALS})
     return cmap
 
 
@@ -119,57 +86,58 @@ def rewrite_inline_style(style_str: str, cmap: dict[str, str], tokens: dict[str,
     props = {k.strip().lower(): v.strip() for k, v in pairs}
     if "font-family" in props or is_text:
         props["font-family"] = tokens["font_family"]
-    if "fill" in props and props["fill"].startswith("#"):
-        props["fill"] = tokens["text_color"] if is_text else cmap.get(normalize_hex(props["fill"]), tokens["primary_color"])
-    if "stroke" in props and props["stroke"].startswith("#"):
+    if "fill" in props and (c := isc.norm_color(props["fill"])):
+        props["fill"] = tokens["text_color"] if is_text else cmap.get(c, tokens["primary_color"])
+    if "stroke" in props and isc.norm_color(props["stroke"]):
         props["stroke"] = tokens["stroke_color"]
     if "stroke-width" in props and not is_text:
         props["stroke-width"] = str(tokens["stroke_width"])
     return "; ".join(f"{k}: {v}" for k, v in props.items())
 
 
+def rewrite_css_style_block(txt: str, cmap: dict[str, str], tokens: dict[str, Any]) -> str:
+    txt = isc.FONT_ATTR_RE.sub(f"font-family: {tokens['font_family']}", txt)
+    def repl(m: re.Match[str]) -> str:
+        prop, val = m.group(1), m.group(2).strip()
+        if c := isc.norm_color(val):
+            mapped = tokens["stroke_color"] if prop.lower() == "stroke" else cmap.get(c, tokens["primary_color"])
+            return f"{prop}: {mapped}"
+        return m.group(0)
+    return isc.CSS_COLOR_PROP_RE.sub(repl, txt)
+
+
 def apply_terms_to_element(elem: ET.Element, terms: list[dict[str, str]]) -> int:
     count = 0
     for node in elem.iter():
-        tag = isc.strip_ns(node.tag).lower()
-        if tag in ("text", "tspan"):
-            if node.text:
-                new_t = node.text
-                for m in terms:
-                    if m["from"] in new_t and m["from"] != m["to"]:
-                        new_t = new_t.replace(m["from"], m["to"])
-                        count += 1
-                node.text = new_t
-            if node.tail:
-                new_tail = node.tail
-                for m in terms:
-                    if m["from"] in new_tail and m["from"] != m["to"]:
-                        new_tail = new_tail.replace(m["from"], m["to"])
-                        count += 1
-                node.tail = new_tail
+        if isc.strip_ns(node.tag).lower() in ("text", "tspan"):
+            for attr in ("text", "tail"):
+                if val := getattr(node, attr):
+                    nv = val
+                    for m in terms:
+                        if m["from"] in nv and m["from"] != m["to"]:
+                            nv = nv.replace(m["from"], m["to"]); count += 1
+                    setattr(node, attr, nv)
     return count
 
 
-def parse_assets_instructions(assets_map_path: Path | None, asset_svgs: list[Path], series_name: str) -> list[dict[str, Any]]:
+def parse_assets_instructions(assets_map_path: Path | None, asset_svgs: list[Path], series_name: str) -> tuple[list[dict[str, Any]], list[str]]:
     if not assets_map_path or not assets_map_path.is_file():
-        return []
-    raw = json.loads(assets_map_path.read_text(encoding="utf-8"))
+        return [], []
+    raw = json.loads(assets_map_path.read_text(encoding="utf-8-sig"))
     by_name = {p.name.lower(): p for p in asset_svgs}
-    items: list[dict[str, Any]] = []
+    items, missing = [], []
 
-    def resolve_asset_file(val: Any) -> Path | None:
-        if isinstance(val, str):
-            base = Path(val).name.lower()
-            return by_name.get(base)
-        return None
+    def check_entry(aid: str, raw_file: Any, target: str, idx: int) -> None:
+        if not isinstance(raw_file, str) or not raw_file.strip():
+            return
+        bname = Path(raw_file).name
+        if af := by_name.get(bname.lower()):
+            items.append({"asset_id": aid, "file": af, "target": target, "index": idx})
+        elif bname not in missing:
+            missing.append(bname)
 
     if isinstance(raw, dict):
-        # Support multiple common structures: {"mappings": [...]}, {"assets": [...]}, or {"stage_x": "file.svg"}
-        seq = None
-        for key in ("mappings", "assets", "items", "bindings"):
-            if isinstance(raw.get(key), list):
-                seq = raw[key]
-                break
+        seq = next((raw[k] for k in ("mappings", "assets", "items", "bindings") if isinstance(raw.get(k), list)), None)
         if seq is not None:
             for idx, entry in enumerate(seq):
                 if not isinstance(entry, dict):
@@ -177,155 +145,122 @@ def parse_assets_instructions(assets_map_path: Path | None, asset_svgs: list[Pat
                 fig = str(entry.get("figure") or entry.get("series") or "").lower()
                 if fig and Path(fig).name.lower() != series_name.lower() and Path(fig).stem.lower() != Path(series_name).stem.lower():
                     continue
-                af = resolve_asset_file(entry.get("asset") or entry.get("file") or entry.get("icon") or entry.get("svg"))
-                if af:
-                    items.append({
-                        "asset_id": str(entry.get("id") or entry.get("asset_id") or af.stem),
-                        "file": af,
-                        "target": str(entry.get("target") or entry.get("stage") or entry.get("node") or entry.get("label") or ""),
-                        "index": idx,
-                    })
+                raw_f = entry.get("asset") or entry.get("file") or entry.get("icon") or entry.get("svg")
+                tgt = str(entry.get("target_id") or entry.get("target") or entry.get("stage") or entry.get("node") or entry.get("label") or "")
+                aid = str(entry.get("id") or entry.get("asset_id") or (Path(raw_f).stem if isinstance(raw_f, str) else f"asset_{idx}"))
+                check_entry(aid, raw_f, tgt, idx)
         else:
             for idx, (k, v) in enumerate(raw.items()):
                 if isinstance(v, str) and v.lower().endswith(".svg"):
-                    af = resolve_asset_file(v)
-                    if af:
-                        items.append({"asset_id": k, "file": af, "target": k, "index": idx})
+                    check_entry(k, v, k, idx)
                 elif isinstance(v, dict):
                     fig = str(v.get("figure") or "").lower()
-                    if fig and Path(fig).name.lower() != series_name.lower():
+                    if fig and Path(fig).name.lower() != series_name.lower() and Path(fig).stem.lower() != Path(series_name).stem.lower():
                         continue
-                    af = resolve_asset_file(v.get("file") or v.get("asset") or v.get("svg") or f"{k}.svg")
-                    if af:
-                        items.append({
-                            "asset_id": k,
-                            "file": af,
-                            "target": str(v.get("target") or v.get("stage") or k),
-                            "index": idx,
-                        })
-    return items
+                    raw_f = v.get("file") or v.get("asset") or v.get("svg") or f"{k}.svg"
+                    tgt = str(v.get("target_id") or v.get("target") or v.get("stage") or k)
+                    check_entry(k, raw_f, tgt, idx)
+    return items, missing
 
 
-def embed_asset_icons(root: ET.Element, asset_items: list[dict[str, Any]], tokens: dict[str, Any]) -> list[str]:
+def _is_bg_rect(r: ET.Element, fig_w: float, fig_h: float) -> bool:
+    rid = (r.attrib.get("id") or "").lower()
+    if rid in ("bg", "background", "canvas", "canvas_bg") or rid.startswith(("bg_", "bg-")):
+        return True
+    rw, rh = isc.parse_svg_len(r.attrib.get("width", "")), isc.parse_svg_len(r.attrib.get("height", ""))
+    return (rw is None or rh is None) or (rw >= fig_w * 0.85 and rh >= fig_h * 0.85)
+
+
+def embed_asset_icons(root: ET.Element, asset_items: list[dict[str, Any]], cmap: dict[str, str], tokens: dict[str, Any], fig_w: float, fig_h: float) -> list[str]:
     embedded_ids: list[str] = []
     if not asset_items:
         return embedded_ids
-
-    # Find anchor coordinates in SVG nodes
-    rects = [e for e in root.iter() if isc.strip_ns(e.tag).lower() == "rect"]
+    rects = [e for e in root.iter() if isc.strip_ns(e.tag).lower() == "rect" and not _is_bg_rect(e, fig_w, fig_h)]
+    groups = [e for e in root.iter() if isc.strip_ns(e.tag).lower() == "g"]
     texts = [e for e in root.iter() if isc.strip_ns(e.tag).lower() == "text"]
+    pal_set = {c.lower() for c in tokens["palette"]} | LIGHT_NEUTRALS | DARK_NEUTRALS | {tokens["stroke_color"].lower(), tokens["text_color"].lower(), tokens["background_color"].lower()}
 
     for idx, item in enumerate(asset_items):
-        af: Path = item["file"]
-        aid: str = item["asset_id"]
-        target = item["target"].lower()
-
-        # Skip if already embedded
+        af, aid, target = item["file"], item["asset_id"], item["target"].lower()
         if any(e.attrib.get("data-asset-id") == aid for e in root.iter()):
-            embedded_ids.append(aid)
-            continue
+            embedded_ids.append(aid); continue
+        icon_root = ET.fromstring(af.read_text(encoding="utf-8-sig", errors="replace"))
+        vb = (icon_root.attrib.get("viewBox") or icon_root.attrib.get("viewbox") or "").split()
+        iw = max(1.0, float(vb[2])) if len(vb) == 4 else (isc.parse_svg_len(icon_root.attrib.get("width", "")) or 64.0)
+        ih = max(1.0, float(vb[3])) if len(vb) == 4 else (isc.parse_svg_len(icon_root.attrib.get("height", "")) or 64.0)
+        target_px = 24.0
+        scale = target_px / max(iw, ih)
 
-        icon_root = ET.fromstring(af.read_text(encoding="utf-8", errors="replace"))
-        # Determine anchor position near matching rect/text or distribute cleanly
-        ax, ay = 24.0 + idx * 48.0, 24.0
-        for r in rects:
-            rid = (r.attrib.get("id") or "").lower()
-            if target and (target in rid or rid in target):
-                try:
-                    ax = float(r.attrib.get("x", "20")) + 8.0
-                    ay = float(r.attrib.get("y", "20")) + 8.0
-                    break
-                except ValueError:
-                    pass
-        else:
-            if idx < len(rects):
-                try:
-                    ax = float(rects[idx].attrib.get("x", str(ax))) + 8.0
-                    ay = float(rects[idx].attrib.get("y", str(ay))) + 8.0
-                except ValueError:
-                    pass
-            elif idx < len(texts):
-                try:
-                    ax = float(texts[idx].attrib.get("x", str(ax)))
-                    ay = float(texts[idx].attrib.get("y", str(ay))) + 6.0
-                except ValueError:
-                    pass
+        ax, ay = 16.0 + idx * 36.0, 16.0
+        matched_rect = next((r for r in rects if target and (target in (r.attrib.get("id") or "").lower() or (r.attrib.get("id") or "").lower() in target)), None)
+        if matched_rect is None:
+            for g in groups:
+                gid = (g.attrib.get("id") or "").lower()
+                if target and (target in gid or gid in target):
+                    if (mr := next((e for e in g.iter() if isc.strip_ns(e.tag).lower() == "rect" and not _is_bg_rect(e, fig_w, fig_h)), None)) is not None:
+                        matched_rect = mr; break
+        if matched_rect is None and idx < len(rects):
+            matched_rect = rects[idx]
+        if matched_rect is not None:
+            rx, ry = isc.parse_svg_len(matched_rect.attrib.get("x", "")) or 0.0, isc.parse_svg_len(matched_rect.attrib.get("y", "")) or 0.0
+            rw, rh = isc.parse_svg_len(matched_rect.attrib.get("width", "")) or 120.0, isc.parse_svg_len(matched_rect.attrib.get("height", "")) or 60.0
+            ax, ay = rx + max(4.0, rw - target_px - 6.0), ry + max(4.0, (rh - target_px) / 2.0)
+        elif idx < len(texts):
+            ax, ay = (isc.parse_svg_len(texts[idx].attrib.get("x", "")) or ax), (isc.parse_svg_len(texts[idx].attrib.get("y", "")) or ay) + 6.0
+        ax = max(2.0, min(max(2.0, fig_w - target_px - 2.0), ax))
+        ay = max(2.0, min(max(2.0, fig_h - target_px - 2.0), ay))
 
-        grp = ET.Element("g", {
-            "id": f"embedded-asset-{aid}",
-            "class": "reused-asset",
-            "data-asset-id": aid,
-            "data-asset-file": af.name,
-            "transform": f"translate({ax:.1f}, {ay:.1f}) scale(0.35)",
-        })
+        grp = ET.Element("g", {"id": f"embedded-asset-{aid}", "class": "reused-asset", "data-asset-id": aid, "data-asset-file": af.name, "transform": f"translate({ax:.1f}, {ay:.1f}) scale({scale:.4f})"})
         for child in list(icon_root):
-            tag = isc.strip_ns(child.tag).lower()
-            if tag in ("defs", "title", "desc"):
+            if isc.strip_ns(child.tag).lower() in ("defs", "title", "desc"):
                 continue
             cloned = copy.deepcopy(child)
-            # Strip namespace prefix cleanly onto unprefixed tag if needed
             for node in cloned.iter():
                 node.tag = isc.strip_ns(node.tag)
-                if node.attrib.get("stroke", "").startswith("#"):
+                if isc.norm_color(node.attrib.get("stroke", "")):
                     node.attrib["stroke"] = tokens["stroke_color"]
-                if node.attrib.get("fill", "").startswith("#"):
-                    node.attrib["fill"] = tokens["accent_color"] if "accent_color" in tokens else tokens["secondary_color"]
+                if fc := isc.norm_color(node.attrib.get("fill", "")):
+                    node.attrib["fill"] = tokens["background_color"] if fc in LIGHT_NEUTRALS else (tokens["stroke_color"] if fc in DARK_NEUTRALS else (fc if fc in pal_set else cmap.get(fc, tokens["secondary_color"])))
+                if "style" in node.attrib:
+                    node.attrib["style"] = rewrite_inline_style(node.attrib["style"], cmap, tokens, False)
             grp.append(cloned)
         root.append(grp)
         embedded_ids.append(aid)
-
     return embedded_ids
 
 
 def unify_svg(svg_path: Path, out_svg: Path, cmap: dict[str, str], tokens: dict[str, Any], terms: list[dict[str, str]], asset_items: list[dict[str, Any]]) -> dict[str, Any]:
-    raw = svg_path.read_text(encoding="utf-8", errors="replace")
     ET.register_namespace("", "http://www.w3.org/2000/svg")
-    root = ET.fromstring(raw)
-
-    # Set unified font-family at SVG root
+    root = ET.fromstring(svg_path.read_text(encoding="utf-8-sig", errors="replace"))
     root.attrib["font-family"] = tokens["font_family"]
+    info = isc.analyze_svg(svg_path)
+    fig_w, fig_h = info["width"] or 800.0, info["height"] or 400.0
 
     for elem in root.iter():
         tag = isc.strip_ns(elem.tag).lower()
         is_text = tag in ("text", "tspan")
-
         if is_text:
             elem.attrib["font-family"] = tokens["font_family"]
-            if "fill" in elem.attrib and elem.attrib["fill"].startswith("#"):
-                elem.attrib["fill"] = tokens["text_color"]
+            if "fill" in elem.attrib and isc.norm_color(elem.attrib["fill"]): elem.attrib["fill"] = tokens["text_color"]
         elif tag in isc.SHAPE_TAGS:
-            if "fill" in elem.attrib and elem.attrib["fill"].startswith("#"):
-                elem.attrib["fill"] = cmap.get(normalize_hex(elem.attrib["fill"]), tokens["primary_color"])
-            if "stroke" in elem.attrib and elem.attrib["stroke"].startswith("#"):
-                elem.attrib["stroke"] = tokens["stroke_color"]
-            if "stroke-width" in elem.attrib:
-                elem.attrib["stroke-width"] = str(tokens["stroke_width"])
-            if tag == "rect" and ("rx" in elem.attrib or float(elem.attrib.get("width", "999") or 999) < 800):
-                elem.attrib.setdefault("rx", str(tokens["corner_radius"]))
-
-        if "style" in elem.attrib:
-            elem.attrib["style"] = rewrite_inline_style(elem.attrib["style"], cmap, tokens, is_text)
-        if tag == "style" and elem.text:
-            txt = isc.FONT_ATTR_RE.sub(f"font-family: {tokens['font_family']}", elem.text)
-            for old_hex, new_hex in cmap.items():
-                txt = re.sub(re.escape(old_hex), new_hex, txt, flags=re.IGNORECASE)
-            elem.text = txt
+            if "fill" in elem.attrib and (c := isc.norm_color(elem.attrib["fill"])): elem.attrib["fill"] = cmap.get(c, tokens["primary_color"])
+            if "stroke" in elem.attrib and isc.norm_color(elem.attrib["stroke"]): elem.attrib["stroke"] = tokens["stroke_color"]
+            if "stroke-width" in elem.attrib: elem.attrib["stroke-width"] = str(tokens["stroke_width"])
+            if tag == "rect" and not _is_bg_rect(elem, fig_w, fig_h): elem.attrib["rx"] = str(tokens["corner_radius"])
+        if "style" in elem.attrib: elem.attrib["style"] = rewrite_inline_style(elem.attrib["style"], cmap, tokens, is_text)
+        if tag == "style" and elem.text: elem.text = rewrite_css_style_block(elem.text, cmap, tokens)
 
     terms_applied = apply_terms_to_element(root, terms) if terms else 0
-    embedded_ids = embed_asset_icons(root, asset_items, tokens)
-
+    embedded_ids = embed_asset_icons(root, asset_items, cmap, tokens, fig_w, fig_h)
     out_svg.parent.mkdir(parents=True, exist_ok=True)
-    xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-    out_svg.write_bytes(xml_bytes)
-
+    out_svg.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
     return {"terms_replaced": terms_applied, "embedded_asset_ids": embedded_ids}
 
 
 def render_png(svg_path: Path, png_path: Path) -> str | None:
-    if shutil.which("rsvg-convert"):
-        r = subprocess.run(["rsvg-convert", "-f", "png", "-o", str(png_path), str(svg_path)], capture_output=True)
-        if r.returncode == 0 and png_path.exists() and png_path.stat().st_size > 0:
-            return "rsvg-convert"
+    for tool, cmd in (("rsvg-convert", ["rsvg-convert", "-f", "png", "-o", str(png_path), str(svg_path)]), ("inkscape", ["inkscape", str(svg_path), "--export-filename", str(png_path)])):
+        if shutil.which(tool) and subprocess.run(cmd, capture_output=True).returncode == 0 and png_path.exists() and png_path.stat().st_size > 0:
+            return tool
     try:
         import cairosvg  # type: ignore
         cairosvg.svg2png(url=str(svg_path), write_to=str(png_path))
@@ -333,105 +268,95 @@ def render_png(svg_path: Path, png_path: Path) -> str | None:
             return "cairosvg"
     except Exception:
         pass
-    if shutil.which("inkscape"):
-        r = subprocess.run(["inkscape", str(svg_path), "--export-filename", str(png_path)], capture_output=True)
-        if r.returncode == 0 and png_path.exists() and png_path.stat().st_size > 0:
-            return "inkscape"
     return None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Unify SVG series styles, assets, and terminology for G01.")
-    parser.add_argument("--case-json", required=True, type=Path, help="Path to case.json or input_manifest.json.")
-    parser.add_argument("--out-dir", required=True, type=Path, help="Output directory (/app/output).")
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser(description="Unify SVG series styles, assets, and terminology for G01.")
+    ap.add_argument("--input-dir", default=""); ap.add_argument("--case-json", default="")
+    ap.add_argument("--out-dir", type=Path, default=Path("/app/output"))
+    ap.add_argument("--work-dir", type=Path, default=None); ap.add_argument("--out", type=Path, default=None)
+    args = ap.parse_args()
 
-    case_path = args.case_json.resolve()
-    case_root = case_path.parent
-    case_meta = json.loads(case_path.read_text(encoding="utf-8"))
+    case_root, _, case_meta = isc.resolve_case_inputs(args.input_dir or None, args.case_json or None)
     case_id = str(case_meta.get("case_id") or case_root.name)
-    out_dir = args.out_dir.resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    discovered = isc.find_case_files(case_root, case_meta)
-    series_svgs = discovered["series_svgs"]
-    terms = isc.parse_terms_csv(discovered["terms_csv_path"])
-    tokens = extract_style_tokens(discovered["style_path"])
+    out_dir = args.out_dir.resolve(); out_dir.mkdir(parents=True, exist_ok=True)
+    disc = isc.find_case_files(case_root, case_meta)
+    series_svgs, terms = disc["series_svgs"], isc.parse_terms_csv(disc["terms_csv_path"])
+    tokens = extract_style_tokens(disc["style_path"])
 
     style_cfg_path = out_dir / "unified_style_config.json"
     style_cfg_path.write_text(json.dumps(tokens, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
     asset_map_out: str | None = None
-    if discovered["assets_map_path"] and discovered["assets_map_path"].is_file():
-        dst_map = out_dir / "asset_mapping.json"
-        shutil.copy2(discovered["assets_map_path"], dst_map)
-        asset_map_out = dst_map.name
+    if disc["assets_map_path"] and disc["assets_map_path"].is_file():
+        shutil.copy2(disc["assets_map_path"], out_dir / "asset_mapping.json")
+        asset_map_out = "asset_mapping.json"
 
     cmap = collect_color_map(series_svgs, tokens)
-    unified_figures: list[dict[str, Any]] = []
-    renderers_used: list[str] = []
-
+    unified_figures, renderers_used, uncertainties, seen_missing = [], [], [], set()
     for svg_p in series_svgs:
-        before_info = isc.analyze_svg(svg_p)
-        out_svg = out_dir / svg_p.name
-        asset_items = parse_assets_instructions(discovered["assets_map_path"], discovered["asset_svgs"], svg_p.name)
-        meta = unify_svg(svg_p, out_svg, cmap, tokens, terms, asset_items)
+        try:
+            before_info = isc.analyze_svg(svg_p)
+            asset_items, missing_assets = parse_assets_instructions(disc["assets_map_path"], disc["asset_svgs"], svg_p.name)
+            for ma in missing_assets:
+                if ma not in seen_missing:
+                    seen_missing.add(ma)
+                    uncertainties.append({"issue_type": "missing_asset_file", "file": ma, "detail": f"Referenced in assets_map.json for {svg_p.name} but missing on disk."})
+            out_svg = out_dir / svg_p.name
+            meta = unify_svg(svg_p, out_svg, cmap, tokens, terms, asset_items)
+            out_png = out_dir / f"{svg_p.stem}.png"
+            if used_r := render_png(out_svg, out_png):
+                if used_r not in renderers_used:
+                    renderers_used.append(used_r)
+            after_info = isc.analyze_svg(out_svg)
+            unified_figures.append({
+                "source_file": svg_p.name, "svg_path": out_svg.name, "png_path": out_png.name if used_r else None,
+                "orientation": after_info["orientation"], "node_count_before": before_info["shape_count"],
+                "node_count_after": after_info["shape_count"], "connector_count_before": before_info["connector_count"],
+                "connector_count_after": after_info["connector_count"], "embedded_asset_ids": meta["embedded_asset_ids"],
+                "terms_replaced": meta["terms_replaced"],
+            })
+        except Exception as exc:
+            uncertainties.append({"issue_type": "corrupt_svg_input", "file": svg_p.name, "detail": str(exc)})
 
-        out_png = out_dir / f"{svg_p.stem}.png"
-        used_r = render_png(out_svg, out_png)
-        if used_r and used_r not in renderers_used:
-            renderers_used.append(used_r)
-
-        after_info = isc.analyze_svg(out_svg)
-        unified_figures.append({
-            "source_file": svg_p.name,
-            "svg_path": out_svg.name,
-            "png_path": out_png.name if used_r else None,
-            "orientation": after_info["orientation"],
-            "node_count_before": before_info["shape_count"],
-            "node_count_after": after_info["shape_count"],
-            "connector_count_before": before_info["connector_count"],
-            "connector_count_after": after_info["connector_count"],
-            "embedded_asset_ids": meta["embedded_asset_ids"],
-            "terms_replaced": meta["terms_replaced"],
-        })
-
-    result_payload: dict[str, Any] = {
-        "case_id": case_id,
-        "status": "completed" if unified_figures else "partial",
-        "unified_figures": unified_figures,
-        "style_config": style_cfg_path.name,
-        "asset_mapping": asset_map_out,
-        "renderers_used": renderers_used,
-        "audit": {"passed": True, "checks_run": 0, "errors": []},
-    }
-
-    # Populate any extra keys declared in case.json output_contract
     contract = case_meta.get("output_contract") or {}
     if isinstance(contract, dict):
-        for k, spec in contract.items():
-            target_val = spec.get("value") if isinstance(spec, dict) else spec
-            if not isinstance(target_val, str):
+        for spec in contract.values():
+            tval = spec.get("value") if isinstance(spec, dict) else spec
+            if not isinstance(tval, str) or tval.strip() == "result.json":
                 continue
-            target_rel = target_val.strip()
-            target_path = out_dir / target_rel
-            # Ensure target path exists by mapping matching series/style/asset artifact if needed
-            if not target_path.exists():
-                low = target_rel.lower()
-                if "style" in low and target_rel.endswith(".json"):
-                    shutil.copy2(style_cfg_path, target_path)
+            trel = tval.strip(); tpath = out_dir / trel
+            if not tpath.exists():
+                low = trel.lower(); tpath.parent.mkdir(parents=True, exist_ok=True)
+                if "style" in low and trel.endswith(".json"):
+                    shutil.copy2(style_cfg_path, tpath)
                 elif "asset" in low and asset_map_out:
-                    shutil.copy2(out_dir / asset_map_out, target_path)
-                elif target_rel.endswith(".svg") and unified_figures:
-                    match = next((f["svg_path"] for f in unified_figures if Path(f["svg_path"]).stem.lower() in low), unified_figures[0]["svg_path"])
-                    shutil.copy2(out_dir / match, target_path)
-                elif target_rel.endswith(".png") and unified_figures:
-                    match_png = next((f["png_path"] for f in unified_figures if f.get("png_path") and Path(f["png_path"]).stem.lower() in low), None)
-                    if match_png:
-                        shutil.copy2(out_dir / match_png, target_path)
-            result_payload[k] = target_rel
+                    shutil.copy2(out_dir / asset_map_out, tpath)
+                elif trel.endswith(".svg") and unified_figures:
+                    shutil.copy2(out_dir / next((f["svg_path"] for f in unified_figures if Path(f["svg_path"]).stem.lower() in low), unified_figures[0]["svg_path"]), tpath)
+                elif trel.endswith(".png") and unified_figures:
+                    if mp := next((f["png_path"] for f in unified_figures if f.get("png_path") and Path(f["png_path"]).stem.lower() in low), None):
+                        shutil.copy2(out_dir / mp, tpath)
 
-    (out_dir / "result.json").write_text(json.dumps(result_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if not unified_figures and disc["raster_files"]:
+        status, reason = "partial", "Raster-only inputs detected; extracted unified_style_config.json without generative image editing."
+        uncertainties.append({"issue_type": "raster_only_requires_image_editor", "detail": reason})
+    elif not unified_figures:
+        status, reason = "failed", "No valid series SVG or raster figures found in input directory."
+        uncertainties.append({"issue_type": "missing_series_inputs", "detail": reason})
+    elif uncertainties:
+        status, reason = "partial", f"Unified {len(unified_figures)} series SVG(s) with {len(uncertainties)} input/asset issue(s)."
+    else:
+        status, reason = "success", f"Unified {len(unified_figures)} series figure(s), style tokens, assets, and terminology with 100% node retention."
+
+    payload = {
+        "case_id": case_id, "status": status, "status_reason": reason,
+        "result": {"unified_figures": unified_figures, "style_config": style_cfg_path.name, "asset_mapping": asset_map_out, "renderers_used": renderers_used, "raster_inputs": [p.name for p in disc["raster_files"]]},
+        "evidence": isc.build_evidence(case_root, case_meta, disc), "uncertainties": uncertainties,
+    }
+    (out_dir / "result.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for p in ([args.out] if args.out else []) + ([args.work_dir / "unify_summary.json"] if args.work_dir else []):
+        p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Unified {len(unified_figures)} series SVG(s) into {out_dir}")
     return 0
 

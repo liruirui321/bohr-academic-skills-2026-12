@@ -1,32 +1,49 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "G01 Series Unification Output Contract (/app/output/result.json)",
+  "title": "G01 Symmetric Output Contract (/app/output/result.json)",
   "type": "object",
-  "required": ["case_id", "status", "unified_figures", "style_config", "audit"],
+  "required": ["case_id", "status", "status_reason", "result", "evidence", "uncertainties"],
   "properties": {
     "case_id": {"type": "string"},
-    "status": {"type": "string", "enum": ["completed", "partial", "failed"]},
-    "unified_figures": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "required": ["source_file", "svg_path", "node_count_before", "node_count_after"],
-        "properties": {
-          "source_file": {"type": "string"},
-          "svg_path": {"type": "string"},
-          "png_path": {"type": ["string", "null"]},
-          "node_count_before": {"type": "integer", "minimum": 0},
-          "node_count_after": {"type": "integer", "minimum": 0}
-        }
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
+      "type": "object",
+      "required": ["unified_figures", "style_config"],
+      "properties": {
+        "unified_figures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source_file", "svg_path", "node_count_before", "node_count_after"],
+            "properties": {
+              "source_file": {"type": "string"},
+              "svg_path": {"type": "string"},
+              "png_path": {"type": ["string", "null"]},
+              "orientation": {"type": "string", "enum": ["landscape", "portrait"]},
+              "node_count_before": {"type": "integer", "minimum": 0},
+              "node_count_after": {"type": "integer", "minimum": 0},
+              "connector_count_before": {"type": "integer", "minimum": 0},
+              "connector_count_after": {"type": "integer", "minimum": 0},
+              "embedded_asset_ids": {"type": "array", "items": {"type": "string"}},
+              "terms_replaced": {"type": "integer", "minimum": 0}
+            }
+          }
+        },
+        "style_config": {"type": "string"},
+        "asset_mapping": {"type": ["string", "null"]},
+        "renderers_used": {"type": "array", "items": {"type": "string"}},
+        "raster_inputs": {"type": "array", "items": {"type": "string"}}
       }
     },
-    "style_config": {"type": "string"},
-    "asset_mapping": {"type": ["string", "null"]},
-    "audit": {
-      "type": "object",
-      "required": ["passed", "checks_run", "errors"]
-    }
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
+      }
+    },
+    "uncertainties": {"type": "array"}
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

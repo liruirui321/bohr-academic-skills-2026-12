@@ -1,41 +1,63 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "G02 Output Result Schema",
+  "title": "G02 Symmetric Output Result Schema (/app/output/result.json)",
   "type": "object",
-  "required": ["case_id", "figure", "changes", "status"],
+  "required": ["case_id", "status", "status_reason", "result", "evidence", "uncertainties"],
   "properties": {
     "case_id": {"type": "string"},
-    "figure": {"type": "string"},
-    "changes": {"type": "string"},
-    "status": {"type": "string", "enum": ["completed", "partial", "blocked"]},
-    "layout": {
+    "status": {"type": "string", "enum": ["success", "partial", "cannot_determine", "failed"]},
+    "status_reason": {"type": "string", "minLength": 1},
+    "result": {
       "type": "object",
+      "required": ["artifacts", "layout", "graph_summary", "verification", "nodes", "edges"],
       "properties": {
-        "original_orientation": {"type": "string"},
-        "target_orientation": {"type": "string"},
-        "actual_orientation": {"type": "string"},
-        "width": {"type": "integer"},
-        "height": {"type": "integer"}
+        "artifacts": {
+          "type": "object",
+          "required": ["figure", "changes"],
+          "properties": {"figure": {"type": "string"}, "changes": {"type": "string"}}
+        },
+        "layout": {
+          "type": "object",
+          "properties": {
+            "original_orientation": {"type": "string"},
+            "target_orientation": {"type": "string"},
+            "actual_orientation": {"type": "string"},
+            "width": {"type": "integer"},
+            "height": {"type": "integer"}
+          }
+        },
+        "graph_summary": {
+          "type": "object",
+          "properties": {
+            "node_count": {"type": "integer"},
+            "edge_count": {"type": "integer"},
+            "corrected_edge_count": {"type": "integer"},
+            "node_ids": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "verification": {
+          "type": "object",
+          "properties": {
+            "method": {"type": "string"},
+            "collision_free": {"type": ["boolean", "null"]},
+            "in_canvas_bounds": {"type": ["boolean", "null"]},
+            "edge_node_crossings": {"type": ["integer", "null"]},
+            "all_nodes_preserved": {"type": "boolean"},
+            "all_edges_verified": {"type": "boolean"}
+          }
+        },
+        "nodes": {"type": "array"},
+        "edges": {"type": "array"}
       }
     },
-    "graph_summary": {
-      "type": "object",
-      "properties": {
-        "node_count": {"type": "integer"},
-        "edge_count": {"type": "integer"},
-        "corrected_edge_count": {"type": "integer"},
-        "node_ids": {"type": "array", "items": {"type": "string"}}
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["element_id", "source_document_id", "locator", "verbatim_excerpt"]
       }
     },
-    "verification": {
-      "type": "object",
-      "properties": {
-        "method": {"type": "string"},
-        "collision_free": {"type": "boolean"},
-        "in_canvas_bounds": {"type": "boolean"},
-        "all_nodes_preserved": {"type": "boolean"},
-        "all_edges_verified": {"type": "boolean"}
-      }
-    }
-  }
+    "uncertainties": {"type": "array"}
+  },
+  "additionalProperties": false
 }
