@@ -22,45 +22,22 @@
         "conflict_attributions"
       ],
       "properties": {
-        "documents_covered": {"type": "array", "minItems": 2, "items": {"type": "string"}},
-        "comparison_matrix": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["source_document_id", "fields"],
-            "properties": {
-              "source_document_id": {"type": "string"},
-              "fields": {"type": "object"}
-            }
-          }
-        },
+        "documents_covered": {"type": "array", "items": {"type": "string"}},
+        "excluded_or_unreadable_documents": {"type": "array"},
+        "comparison_matrix": {"type": "array"},
         "comparability_assessment": {
           "type": "object",
-          "required": ["axes_tested", "pairwise_or_group_checks"],
-          "properties": {
-            "axes_tested": {"type": "array", "items": {"type": "string"}},
-            "pairwise_or_group_checks": {"type": "array"}
-          }
+          "required": ["axes_tested", "pairwise_or_group_checks"]
         },
         "comparable_subsets": {"type": "array"},
         "noncomparable_conditions": {"type": "array"},
         "unreported_conditions": {"type": "array"},
-        "conflict_attributions": {"type": "array"}
+        "synthesis_relations": {"type": "array"},
+        "conflict_attributions": {"type": "array"},
+        "minority_findings_preserved": {"type": "array"}
       }
     },
-    "evidence": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["source_document_id", "paragraph_id", "verbatim_excerpt"],
-        "properties": {
-          "claim_id": {"type": "string"},
-          "source_document_id": {"type": "string"},
-          "paragraph_id": {"type": "string"},
-          "verbatim_excerpt": {"type": "string"}
-        }
-      }
-    },
+    "evidence": {"type": "array"},
     "uncertainties": {"type": "array"}
   }
 }

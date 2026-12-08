@@ -9,12 +9,15 @@ is detected (so valid/solvable runs receive warnings without deadlocking into pa
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
 
+VALIDATOR_VERSION = "2.2.0"
 VALID_STATUS_CODES = {"success", "partial", "unable_to_determine", "refused", "failed"}
 REQUIRED_TOP_LEVEL = ("case_id", "result", "evidence", "changes", "status", "uncertainties")
 
@@ -47,6 +50,22 @@ def normalize_ws(text: str) -> str:
 def normalize_num_core(tok: str) -> str:
     m = re.search(r"-?\d+(?:,\d{3})*(?:\.\d+)?", tok)
     return m.group(0).replace(",", "") if m else ""
+
+
+def detect_language(text: str) -> str:
+    if not text:
+        return "zh"
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", text))
+    latin = len(re.findall(r"[A-Za-z]", text))
+    return "en" if latin > cjk * 3 and cjk < 30 else "zh"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def validate(
@@ -150,6 +169,12 @@ def validate(
         "is_noop": False,
         "changes_recorded": len(ch_list) if isinstance(ch_list, list) else 0,
         "residual_hedges_found": [],
+    }
+    input_reuse: dict[str, Any] = {
+        "cited_materials": [],
+        "uncited_study_materials": [],
+        "unrecognized_material_ids": [],
+        "changes_evidence_grounded": True,
     }
 
     if text and CONSTRUCTION_PREFIX_RE.match(text):
@@ -333,6 +358,81 @@ def validate(
             if cnt < int(wct["min"]) or cnt > int(wct["max"]):
                 warnings.append(f"Estimated length ({cnt}) outside target range ({wct['raw']} -> [{wct['min']}, {wct['max']}]).")
 
+        # Language consistency check (strip locked_spans first so a locked CJK/EN span cannot mask drift in editable prose)
+        lang_target = editable_text.strip() if (locked_spans and len(editable_text.strip()) >= 40) else text
+        orig_lang_target = orig_editable_text.strip() if (locked_spans and len(orig_editable_text.strip()) >= 40) else orig_text
+        orig_lang = detect_language(orig_lang_target) if orig_lang_target else extracted_data.get("language")
+        if orig_lang in ("zh", "en") and len(lang_target) >= 40:
+            out_lang = detect_language(lang_target)
+            if out_lang != orig_lang:
+                msg = f"Language mismatch vs original draft (expected={orig_lang}, detected={out_lang}) (R<=40 risk)"
+                r_cap_40_risks.append(msg)
+                warnings.append(msg)
+
+        # Follow-up plan state preservation check
+        ev_fu = ev_anchors.get("follow_up_plans") or []
+        orig_fu = orig_anchors.get("follow_up_plans") or []
+        explicit_fu_cues = ("拟", "planned", "prospective")
+        has_explicit_fu = any(
+            any(ec in s.lower() for ec in explicit_fu_cues)
+            for s in (ev_fu + orig_fu)
+        )
+        if ev_fu and orig_fu and has_explicit_fu:
+            fu_cues = ("拟", "后续", "下一步", "有待", "需进一步", "planned", "prospective", "future", "warrants further", "remains to be")
+            if not any(c in text_lower for c in fu_cues):
+                msg = "Documented follow-up plan omitted (R<=40 boundary risk)"
+                r_cap_40_risks.append(msg)
+                warnings.append(msg)
+        elif ev_fu:
+            fu_cues = ("拟", "后续", "下一步", "有待", "需进一步", "planned", "prospective", "future", "warrants further", "remains to be")
+            if not any(c in text_lower for c in fu_cues):
+                warnings.append("Documented follow-up plan cue omitted in revised text.")
+
+        # Input reuse & material_id grounding check against material_manifest
+        manifest = extracted_data.get("material_manifest") or []
+        known_exact: set[str] = {"case.json", "task.md", "output-contract.md"}
+        known_base: set[str] = {"case.json", "task.md", "output-contract.md"}
+        study_ids: list[str] = []
+        for item in manifest:
+            if not isinstance(item, dict):
+                continue
+            mid = str(item.get("material_id") or "").strip()
+            if mid:
+                known_exact.add(mid)
+                known_base.add(Path(mid).name)
+                if item.get("role") == "study_record_or_context":
+                    study_ids.append(mid)
+        if manifest and isinstance(ev_list, list):
+            cited_exact: set[str] = set()
+            cited_base: set[str] = set()
+            for item in ev_list:
+                if not isinstance(item, dict):
+                    continue
+                mid = str(item.get("material_id") or "").strip()
+                if not mid:
+                    continue
+                input_reuse["cited_materials"].append(mid)
+                bname = Path(mid).name
+                if mid in known_exact or bname in known_base:
+                    cited_exact.add(mid)
+                    cited_base.add(bname)
+                else:
+                    input_reuse["unrecognized_material_ids"].append(mid)
+            if input_reuse["unrecognized_material_ids"]:
+                msg = f"Unrecognized/fabricated evidence material_id(s): {input_reuse['unrecognized_material_ids']}"
+                r_cap_40_risks.append(msg)
+                warnings.append(msg)
+            ev_mats_map = {str(m.get("material_id") or ""): str(m.get("text") or "").strip() for m in (extracted_data.get("evidence_materials") or []) if isinstance(m, dict)}
+            uncited = [
+                sid for sid in study_ids
+                if ev_mats_map.get(sid) and sid not in cited_exact and Path(sid).name not in cited_base
+            ]
+            input_reuse["uncited_study_materials"] = uncited
+            if status_code == "success" and uncited:
+                warnings.append(f"Study-record material(s) not cited in evidence[]: {uncited}")
+        if isinstance(ch_list, list) and any(isinstance(c, dict) and not str(c.get("evidence_basis") or "").strip() for c in ch_list):
+            input_reuse["changes_evidence_grounded"] = False
+
     diag_status = "error" if not schema_ok else ("warn" if (r_cap_40_risks or warnings) else "pass")
     return {
         "valid": schema_ok,
@@ -345,6 +445,7 @@ def validate(
         "changes_count": len(ch_list) if isinstance(ch_list, list) else 0,
         "r_cap_40_risks": r_cap_40_risks,
         "boundary_retention": boundary_retention,
+        "input_reuse": input_reuse,
         "edit_minimality": edit_minimality,
         "errors": errors,
         "warnings": warnings,
@@ -358,6 +459,7 @@ def main() -> int:
     parser.add_argument("--extracted", "--analysis-json", dest="extracted", help="Path to extracted_anchors.json")
     parser.add_argument("--input-json", "--case-json", dest="input_json", help="Path to case.json")
     parser.add_argument("--input-dir", help="Input directory containing case.json")
+    parser.add_argument("--repro-log", help="Optional path to reproducibility log JSON to create/update")
     args = parser.parse_args()
 
     if args.output:
@@ -395,6 +497,38 @@ def main() -> int:
             input_data = None
 
     rep = validate(output_data, extracted_data, input_data)
+    if args.repro_log:
+        rp = Path(args.repro_log)
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        existing: dict[str, Any] = {}
+        if rp.exists():
+            try:
+                loaded = json.loads(rp.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except json.JSONDecodeError:
+                existing = {}
+        existing.setdefault("repro_version", VALIDATOR_VERSION)
+        existing.setdefault("case_id", rep.get("case_id"))
+        if extracted_data:
+            if "inputs" not in existing:
+                existing["inputs"] = extracted_data.get("material_manifest", [])
+            if "input_sha256_manifest" not in existing:
+                existing["input_sha256_manifest"] = extracted_data.get("material_manifest", [])
+        existing["validation"] = {
+            "validator_version": VALIDATOR_VERSION,
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "output_path": str(out_p),
+            "output_sha256": sha256_file(out_p),
+            "output_bytes": out_p.stat().st_size,
+            "schema_ok": rep["schema_ok"],
+            "status": rep["status"],
+            "r_cap_40_risks": rep["r_cap_40_risks"],
+            "boundary_retention": rep["boundary_retention"],
+            "input_reuse": rep["input_reuse"],
+            "edit_minimality": rep["edit_minimality"],
+        }
+        rp.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     return 0 if rep["schema_ok"] else 1
 

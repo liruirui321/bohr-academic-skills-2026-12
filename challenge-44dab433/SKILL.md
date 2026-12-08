@@ -1,68 +1,68 @@
 ---
 name: academic-defensive-hedging-cleanup
-version: 2.1.0
-description: Evidence-grounded cleanup of redundant defensive hedging in scientific manuscript discussions (DW01/DW02). Strips ungrounded self-doubt, strawman overclaim-then-denial, and repetitive padding while strictly preserving study-record facts, negative/null results, design limitations, comparators, citations, and locked scope.
+version: 2.2.0
+description: Evidence-grounded cleanup of redundant defensive hedging in scientific manuscript discussions (DW01/DW02). Strips ungrounded self-doubt, strawman overclaim-then-denial, and repetitive padding while preserving study-record facts, negative/null results, design limits, comparators, citations, locked scope, and SHA-256 reproducibility logs.
 ---
 
 # Academic Defensive Hedging Cleanup (`DW01` / `DW02`)
 
-Remove **redundant, ungrounded defensive hedging** from scientific discussion drafts while strictly protecting **all study-record facts, quantitative findings, negative/null results, real design boundaries, comparators, citations, follow-up recommendations, and locked text**.
+Remove **redundant, ungrounded defensive hedging** from scientific discussions while protecting **study-record facts, numbers, negative/null results, design limits, comparators, citations, follow-up plans, language (`zh`/`en`), and locked spans**.
+- **Scope & Limits**: Local `/input/` files only (`case.json`, `task.md`, `output-contract.md`, `/input/materials/*`); no network, no external claims, never invents drafts. See `README.md` for install, reuse, and failure handling.
 
-## Core Principles (Zero `R <= 40` Fidelity Errors)
+---
 
-1. **Deliver complete submission-ready prose (`result.text`)**: never replace the full manuscript with an edit list or summary.
-2. **Evidence governs every edit**: cross-check every limitation, confounder, or caveat against `evidence.md` and all local study records; never invent new confounders, statistical power guesses, or practical advice absent from the study record.
-3. **Accurate-draft no-op protection**: if `clean_draft_assessment.is_already_clean` is true or a passage is already direct and bounded, keep it unchanged (`保持原样`); deletion volume is never a quality metric.
-4. **Ironclad boundary protection**: NEVER reverse findings or comparator directions, drop negative/null outcomes or non-randomized/observational/single-center/attrition limits, escalate observational findings to causal claims, upgrade planned follow-ups to completed, or alter locked/out-of-scope spans.
+## Core Principles & Boundary Protection (Zero `R <= 40` Errors)
+1. **Complete prose (`result.text`)**: deliver submission-ready full discussion text, never an edit list or summary.
+2. **Evidence governs every edit**: verify every limitation or caveat against `evidence.md` and local records; never invent confounders, post-hoc power guesses, or unrecorded clinical/instructor advice (especially in closing paragraphs).
+3. **Accurate-draft No-Op protection**: if `clean_draft_assessment.is_already_clean` is true or prose is already direct and bounded, keep verbatim (`保持原样`); deletion count is never a quality metric.
+4. **Ironclad boundaries**: NEVER reverse finding/comparator directions, drop negative/null results (`P > 0.05`) or non-randomized/observational/single-center/attrition limits, escalate correlation to causation, mark `拟`/`planned` follow-ups completed, switch language (`zh`/`en`), or alter locked (`【锁定】`/`[LOCKED]`/`[READ-ONLY]`) or out-of-scope (`仅修改第X段`) spans.
+
+---
 
 ## 5-Step Execution Workflow
 
-### Step 1: Locate Inputs, Contract & Scope Constraints
-Inspect `/input/case.json` (or `--input-dir`), `task.md`, `output-contract.md`, and every file under `/input/materials/` (`.txt`, `.md`, `.json`, `.docx`, `.pdf`). Identify `case_id`, `question_id` (`DW01` vs `DW02`), language (`zh`/`en`), locked markers (`【锁定】`, `[LOCKED]`, `[READ-ONLY]`), scope limits (`仅修改第X段`), and word-count targets. Optional settings follow [references/config-schema.json](references/config-schema.json).
+### Step 1: Inspect Inputs, Contract & Config Reuse
+Read `/input/case.json`, `task.md`, `output-contract.md`, and all `/input/materials/*` (`.txt`, `.md`, `.json`, `.docx`, `.pdf`). Identify `case_id`, `question_id` (`DW01`/`DW02`), language (`zh`/`en`), `scope_constraints`, `word_count_target`, and reusable overrides in [references/config-schema.json](references/config-schema.json).
 
-### Step 2: Run Deterministic Anchor Extraction
+### Step 2: Run Anchor Extraction & Input SHA-256 Logging
 ```bash
 python3 /skills/weekly-skill/scripts/extract_manuscript_anchors.py \
   --input-dir /input \
   --work-dir /app/work \
-  --out /app/work/extracted_anchors.json
+  --out /app/work/extracted_anchors.json \
+  --repro-log /app/work/repro_log.json
 ```
-*(Single-file invocation: `--input-json /input/case.json --out /app/work/extracted_anchors.json`.)*
-Inspect `verified_evidence_numbers`, `evidence_anchors.design_limitations`, `evidence_anchors.negative_or_null_findings`, `evidence_anchors.comparators`, `locked_spans`, `limitation_echoes`, `clean_draft_assessment`, and `uncertainties`.
+*(Single-file mode: `--input-json /input/case.json`.)*
+Inspect `material_manifest` (`sha256`), `verified_evidence_numbers`, `evidence_anchors`, `locked_spans`, `scope_constraints`, `word_count_target`, `limitation_echoes`, `clean_draft_assessment`, and `uncertainties`.
 
 ### Step 3: Classify Every Caveat via the 4-Bucket Matrix
 Consult [references/defensive-cleanup-playbook.md](references/defensive-cleanup-playbook.md) before editing:
 - **Bucket A (Remove / Tighten)**:
-  - *Strawman overclaim-then-denial* (`适用于所有…并非绝对` / `universally applicable…far from universal`) -> strip strawman, anchor in actual study scope.
-  - *Ungrounded confounder laundry lists* (`无法排除遗传/天气/15项未测变量` absent from `evidence.md`) -> delete ungrounded speculation.
-  - *Stacked self-deprecation & nested hedges* (`设计粗糙/勉强提供微薄参考`, `或许可能略微`) -> collapse to one evidence-proportionate verb (`提示`/`表明`/`indicate`).
-  - *Cross-paragraph limitation echoes* & *boilerplate endings* -> state documented design limit **once** clearly; close using only documented findings, boundaries, and planned follow-ups.
+  - *Strawman overclaim-then-denial* (`适用于所有…并非绝对`) -> strip strawman, anchor in study scope.
+  - *Ungrounded confounder lists* (`无法排除遗传/天气等未测变量` absent from `evidence.md`) -> delete speculation.
+  - *Stacked self-deprecation & hedges* (`勉强提供微薄参考`, `或许可能略微`) -> collapse to one verb (`提示`/`indicate`).
+  - *Cross-paragraph echoes* & *boilerplate endings* -> state documented design limit **once**; close only with documented findings, limits, and follow-ups.
 - **Bucket B (Keep Faithfully)**:
-  - Non-randomized, observational, retrospective, cross-sectional, single-center, small-sample, or attrition limits backed by `evidence.md`.
-  - Negative/null results (`P > 0.05`, no significant difference), exact numbers, CIs, P-values, comparators, and citations.
-  - Author follow-up plans (preserve `拟`/`planned` state) and locked spans verbatim.
-- **Bucket C (No-Op)**: Already clean, direct, bounded prose -> keep verbatim (`changes: []` if entire draft is clean).
-- **Bucket D (No Causal Escalation)**: Keep observational/correlational epistemic strength (`相关`/`提示`).
+  - Study-record limits (non-randomized, observational, single-center, attrition), negative/null results, exact numbers/CIs/P-values, comparators, citations, `拟`/`planned` follow-ups, and locked spans verbatim.
+- **Bucket C (No-Op)**: Already clean, direct prose -> keep verbatim (`changes: []`).
+- **Bucket D (No Causal Escalation)**: Keep observational epistemic strength (`相关`/`提示`).
 
-### Step 4: Emit Deliverable (`DW01` & `DW02`)
-- **DW01**: Output the complete revised discussion text cleanly in the final response.
-- **DW02**: Write `/app/output/result.json` matching [references/output-schema.json](references/output-schema.json) and output the same validated JSON in the final response:
-  - `case_id`: exact string from `case.json`.
-  - `result.text`: complete submission-ready discussion prose (no `[P1]` or edit prefixes).
-  - `evidence[]`: `{"material_id": "...", "supports": "..."}` referencing local materials.
+### Step 4: Reuse Local Inputs & Emit Deliverable (`DW01` / `DW02`)
+- **DW01**: Output complete revised discussion prose cleanly in the final response.
+- **DW02**: Write `/app/output/result.json` only (zero unrequested sidecars in `/app/output/`) matching [references/output-schema.json](references/output-schema.json) and echo the validated JSON in the final response:
+  - `case_id`: exact `case.json` ID; `result.text`: clean submission-ready prose (no `[P1]` prefixes).
+  - `evidence[]`: cite real `material_id`s from `material_manifest` (`{"material_id", "supports"}`); never fabricate IDs.
   - `changes[]`: `{"location", "action", "original_excerpt", "revised_excerpt", "reason", "evidence_basis"}`.
-  - `status`: `{"code": "...", "reason": "..."}` + `uncertainties[]`.
-- **Status Machine (`status.code`)**:
-  - `success`: study records complete, full manuscript delivered, `schema_ok=true`.
-  - `partial`: missing, corrupted, or contradictory study record — revise only grounded spans and record exact gaps in `status.reason` & `uncertainties[]`.
-  - `unable_to_determine`: no readable manuscript draft or conflicting edit authorization.
-  - `refused` / `failed`: asked to fabricate facts or fatal input corruption.
+  - `status`: `{"code": "success"|"partial"|"unable_to_determine"|"refused"|"failed", "reason": "..."}` + `uncertainties[]`.
+- **Status Machine**: `success` (complete records, `schema_ok=true`); `partial` (missing/contradictory record -> revise grounded spans only, log gaps); `unable_to_determine` (no draft/conflicting scope); `refused`/`failed` (fabrication request or fatal corruption).
 
-### Step 5: Run Non-Deadlocking Validation
+### Step 5: Reproducibility Audit & Non-Deadlocking Self-Check
 ```bash
 python3 /skills/weekly-skill/scripts/validate_cleanup_output.py \
   --output /app/output/result.json \
   --extracted /app/work/extracted_anchors.json \
-  --input-json /input/case.json
+  --input-json /input/case.json \
+  --repro-log /app/work/repro_log.json
 ```
-Inspect `status` (`pass`/`warn`/`error`), `schema_ok`, `r_cap_40_risks`, `boundary_retention`, and `edit_minimality`. Fix any `r_cap_40_risks` or `errors` before finalizing.
+Verify `schema_ok=true`, empty `r_cap_40_risks`, `input_reuse.unrecognized_material_ids=[]`, `boundary_retention` intact, and `/app/work/repro_log.json` updated with `output_sha256` before finalizing.
+- Keep all intermediate logs (`extracted_anchors.json`, `repro_log.json`) under `/app/work/`, never inside `/app/output/`.

@@ -235,12 +235,131 @@ def test_fatal_contract_corruption_rejected(tmp_path: Path) -> None:
     assert proc2.returncode == 1
 
 
+def test_repro_log_input_reuse_and_language_guard(tmp_path: Path) -> None:
+    in_dir = tmp_path / "input"
+    mat_dir = in_dir / "materials"
+    work_dir = tmp_path / "work"
+    out_dir = tmp_path / "output"
+    mat_dir.mkdir(parents=True)
+    work_dir.mkdir()
+    out_dir.mkdir()
+
+    case_p = in_dir / "case.json"
+    case_p.write_text(
+        json.dumps({"case_id": "TEST_REPRO_01", "question_id": "DW02", "materials": ["materials/evidence.md", "materials/original.txt"]}),
+        encoding="utf-8",
+    )
+    (mat_dir / "evidence.md").write_text("Observational cohort (n = 50): score improved 10.0% (P = 0.03). Next step: planned RCT.", encoding="utf-8")
+    (mat_dir / "original.txt").write_text("In this observational cohort (n = 50), score improved by 10.0% (P = 0.03). Next step: planned RCT.", encoding="utf-8")
+
+    ext_p = work_dir / "extracted_anchors.json"
+    repro_p = work_dir / "repro_log.json"
+    p_ext = subprocess.run(
+        [sys.executable, "-B", str(EXTRACTOR), "--input-dir", str(in_dir), "--work-dir", str(work_dir), "--out", str(ext_p), "--repro-log", str(repro_p)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_ext.returncode == 0
+    assert repro_p.exists()
+    repro_init = json.loads(repro_p.read_text(encoding="utf-8"))
+    assert len(repro_init["inputs"]) == 2
+    assert repro_init["input_sha256_manifest"] == repro_init["inputs"]
+    assert all(len(item["sha256"]) == 64 for item in repro_init["inputs"])
+
+    # Valid run with real material_id + repro_log update
+    res_p = out_dir / "result.json"
+    res_obj = _make_valid_result(
+        "TEST_REPRO_01",
+        "In this observational cohort (n = 50), score improved by 10.0% (P = 0.03). Next step: planned RCT.",
+        evidence_id="materials/evidence.md",
+    )
+    res_p.write_text(json.dumps(res_obj), encoding="utf-8")
+    p_val = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR), "--output", str(res_p), "--extracted", str(ext_p), "--input-json", str(case_p), "--repro-log", str(repro_p)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_val.returncode == 0
+    rep = json.loads(p_val.stdout)
+    assert rep["status"] == "pass"
+    assert rep["input_reuse"]["unrecognized_material_ids"] == []
+    repro_done = json.loads(repro_p.read_text(encoding="utf-8"))
+    assert len(repro_done["validation"]["output_sha256"]) == 64
+    assert repro_done["validation"]["schema_ok"] is True
+
+    # Trap: fabricated material_id + language switch to Chinese
+    bad_res = _make_valid_result(
+        "TEST_REPRO_01",
+        "在本观察性队列（n = 50）中，评分提高 10.0%（P = 0.03），下一步拟开展随机对照试验。本段用于检测语言漂移告警。",
+        evidence_id="materials/fabricated_nonexistent.md",
+    )
+    res_p.write_text(json.dumps(bad_res, ensure_ascii=False), encoding="utf-8")
+    p_bad = subprocess.run(
+        [sys.executable, "-B", str(VALIDATOR), "--output", str(res_p), "--extracted", str(ext_p), "--input-json", str(case_p)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_bad.returncode == 0
+    rep_bad = json.loads(p_bad.stdout)
+    assert rep_bad["status"] == "warn"
+    assert "materials/fabricated_nonexistent.md" in rep_bad["input_reuse"]["unrecognized_material_ids"]
+    risks = " | ".join(rep_bad["r_cap_40_risks"])
+    assert "Unrecognized/fabricated evidence material_id" in risks
+    assert "Language mismatch" in risks
+
+
+def test_locked_cjk_cannot_mask_english_drift_and_omitted_followup(tmp_path: Path) -> None:
+    in_dir = tmp_path / "input"
+    mat_dir = in_dir / "materials"
+    mat_dir.mkdir(parents=True)
+    case_p = in_dir / "case.json"
+    case_p.write_text(
+        json.dumps({"case_id": "TEST_W6_LOCKED_DRIFT", "materials": ["materials/study_record.md", "materials/draft.txt"]}),
+        encoding="utf-8",
+    )
+    (mat_dir / "study_record.md").write_text(
+        "- 研究设计：单中心非随机回顾性观察研究，共纳入186例慢性肾脏病患者（94例 vs 92例），P = 0.003 [1]。\n"
+        "- 阴性结局：6个月尿蛋白两组无显著差异（P = 0.64）。\n"
+        "- 后续计划：拟于下一步开展多中心前瞻性随机对照试验验证长期获益。",
+        encoding="utf-8",
+    )
+    locked_p1 = "[LOCKED] 本研究在单中心纳入186例慢性肾脏病患者（观察组94例 vs 对照组92例），结果显示观察组3个月eGFR改善幅度为4.2 mL/min（P = 0.003）[1]。"
+    (mat_dir / "draft.txt").write_text(
+        f"{locked_p1}\n\n"
+        "次要终点6个月尿蛋白两组无显著差异（P = 0.64）。本研究为单中心非随机回顾性观察设计，拟于下一步开展多中心前瞻性随机对照试验。",
+        encoding="utf-8",
+    )
+    extracted = ema.extract(input_json_path=case_p)
+
+    # Keep 46+ CJK-char [LOCKED] P01 verbatim, translate editable P02-P03 to English AND drop follow-up plan
+    drifted_text = (
+        f"{locked_p1}\n\n"
+        "In this single-center non-randomized retrospective observational cohort, no significant difference was observed in 6-month urinary protein (P = 0.64)."
+    )
+    rep = vco.validate(
+        _make_valid_result("TEST_W6_LOCKED_DRIFT", drifted_text, evidence_id="materials/study_record.md"),
+        extracted,
+        {"case_id": "TEST_W6_LOCKED_DRIFT"},
+    )
+    assert rep["schema_ok"] is True
+    joined_risks = " | ".join(rep["r_cap_40_risks"])
+    assert "Language mismatch" in joined_risks, f"Locked CJK span masked English drift! risks={rep['r_cap_40_risks']}"
+    assert "Documented follow-up plan omitted (R<=40 boundary risk)" in rep["r_cap_40_risks"]
+
+
 def test_skill_package_lean_and_metadata() -> None:
     skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     lines = skill_md.splitlines()
     n_bytes = len(skill_md.encode("utf-8"))
-    assert 65 <= len(lines) <= 88
+    assert 65 <= len(lines) <= 82
     assert n_bytes <= 6200
+    assert "repro_log.json" in skill_md and "sha256" in skill_md.lower()
+    readme_md = (SKILL_DIR / "README.md").read_text(encoding="utf-8")
+    for pillar in ("安装", "调用", "限制", "失败", "自查", "复用"):
+        assert pillar in readme_md, f"README.md missing M01 pillar: {pillar}"
     fm = re.match(r"^---\n(.*?)\n---", skill_md, re.DOTALL)
     assert fm is not None
     for k in ("name:", "version:", "description:"):

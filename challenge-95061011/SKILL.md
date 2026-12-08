@@ -1,86 +1,67 @@
 ---
 name: multi-document-comparative-synthesizer
-version: 1.0.0
+version: 2.0.0
 description: >-
   Evidence-grounded multi-document scientific comparison and synthesis skill
-  (challenge-95061011). Reads /input/comparison-workorder.json and all corpus
-  documents, builds a unified common-field comparison matrix with exact
-  (source_document_id, paragraph_id) provenance, enforces a 6-axis comparability
-  gate (task, metric, units, material, pollutant, budget) before any
-  quantitative synthesis, retains all noncomparable/unreported conditions, and
-  blocks illegal pooling of unlike datasets or dyes.
+  (challenge-95061011). Aligns documents across a canonical comparison matrix
+  with exact (source_document_id, paragraph_id) provenance, enforces a 6-axis
+  comparability gate (task, metric, units, material, pollutant, budget) before
+  pooling, classifies synthesis relations (corroborated_agreement,
+  complementary_scope, version_time_evolution, direct_contradiction), and
+  preserves minority findings and not_reported_in_doc cells without smoothing.
 ---
 
 # Multi-Document Scientific Comparison & Synthesis (`challenge-95061011`)
 
-Follow this 5-step protocol for every case (`/input/case.json`, `/input/comparison-workorder.json`, `/input/task.md`, and all supplied corpus documents). Work under `/app/work`, deliver `/app/output/result.json` (and any contract tables), and never summarize only a single paper or pool noncomparable datasets, dyes, metrics, or units.
+Follow this protocol for `/input/case.json`, `/input/comparison-workorder.json`, `/input/task.md`, and all corpus documents. Work under `/app/work`, deliver `/app/output/result.json` (plus any explicitly contract-required files), and never pool noncomparable datasets, dyes, metrics, or units.
 
----
+## Step 1 — Index Corpus & Extract Canonical Comparison Matrix
 
-## Step 1 — Index Workorder & Every Corpus Document by `(source_document_id, paragraph_id)`
-
-Run the zero-dependency corpus indexer first:
 ```bash
 python3 -B /skills/weekly-skill/scripts/inspect_corpus_workorder.py \
   --input-dir /input \
   --out /app/work/corpus_index.json \
   --md-out /app/work/corpus_index.md
 ```
-Confirm from `/app/work/corpus_index.json`:
-- `case_id`, `output_contract`, target common fields from `comparison-workorder.json` and `task.md`.
-- Complete inventory of ALL supplied corpus documents (`source_document_id` + ordered `paragraph_id` entries).
-- Any duplicate/multi-version documents, irrelevant documents, or unreadable/OCR-pending files.
 
----
+Verify in `/app/work/corpus_index.json`:
+- Every supplied file's `read_status` (`ok`, `needs_ocr`, `empty`, `unreadable`); never invent text for unreadable or scanned PDFs.
+- Canonical comparison matrix fields (`method`, `dataset_or_population`, `sample_size`, `primary_metric`, `key_finding`, `assumptions_or_limitations`) plus the 6 comparability axes (`task`, `metric`, `units`, `material`, `pollutant`, `budget`).
+- Every populated cell locks `source_document_id`, `paragraph_id`, and `verbatim_excerpt` from that exact document—never swap excerpts across papers.
+- Unreported fields use `"value": "not_reported_in_doc"`, `"cell_status": "not_reported"`, and are tracked in `unreported_conditions`.
 
-## Step 2 — Build Common-Field Comparison Matrix with Exact Cell Provenance
+## Step 2 — Enforce 6-Axis Comparability Gate & Classify Synthesis Relations
 
-For **every** relevant corpus document (a single-paper summary NEVER satisfies multi-document comparison):
-- Map each document onto the same unified common-field schema (`object`, `data_source`, `method`, `experimental_conditions`, `metric`, `units`, `main_conclusion`, `limitations`, plus all workorder-requested fields).
-- Every populated cell MUST record:
-  - `value`
-  - `unit` (or `"unit_not_reported"` for numeric values without units)
-  - `metric` (when applicable)
-  - `source_document_id` (exact match to the document it came from—never mix papers!)
-  - `paragraph_id` (exact `paragraph_id` from `corpus_index.json`)
-  - `verbatim_excerpt` (copied strictly from that paragraph)
-- If a document does not report a field, explicitly record `"value": "not_reported"`, `"cell_status": "not_reported"`—**never infer or copy missing values from another paper**.
+Before any quantitative synthesis:
+1. Evaluate all document pairs across `task`, `metric`, `units`, `material`, `pollutant`, and `budget`.
+2. Pool numeric results **only** inside verified `comparable_subsets` where all 6 axes align (`ILLEGAL_POOLING` blocks mixing unlike dyes, datasets, or units).
+3. Classify pairwise relations explicitly in `synthesis_relations`:
+   - `corroborated_agreement`: comparable studies agreeing in direction and compatible outcome magnitude.
+   - `complementary_scope`: studies covering distinct tasks, materials, pollutants/datasets, or metrics without conflict.
+   - `version_time_evolution`: revisions, preprints, or longitudinal updates (`v1` -> `v2` or earlier -> later year) of the same system.
+   - `direct_contradiction`: opposing claim directions or incompatible quantitative outcomes on overlapping scope; cite `(source_document_id, paragraph_id, verbatim_excerpt)` for each side.
+4. Preserve every conflicting or minority study in `minority_findings_preserved` rather than smoothing over disagreements, and retain all excluded regimes in `noncomparable_conditions`.
 
----
+## Step 3 — Build `/app/output/result.json` & Pass Deterministic Validation
 
-## Step 3 — Run the 6-Dimension Comparability Gate BEFORE Any Quantitative Synthesis
-
-Before computing any cross-paper average, range, ranking, or pooled synthesis, evaluate comparability across ALL 6 mandatory dimensions:
-1. `task`
-2. `metric`
-3. `units`
-4. `material`
-5. `pollutant` (or target analyte / dataset / dye)
-6. `budget` (time, dose, compute, token, or reaction budget)
-
-Classify each pair/group honestly (`comparable` | `partially_comparable` | `noncomparable` | `unreported`).
-- **DO NOT pool unlike datasets, unlike dyes, unlike pollutants, or mismatched units/metrics.**
-- Perform quantitative synthesis **only inside verified `comparable_subsets`** where all 6 axes align; otherwise state `"quantitative_synthesis_allowed": false` and keep comparisons strictly qualitative/stratified.
-
----
-
-## Step 4 — Retain Noncomparable/Unreported Conditions & Explain Conflicts
-
-- Populate `noncomparable_conditions` and `unreported_conditions` with every excluded or missing condition—never silently drop them.
-- In `conflict_attributions`, classify multi-paper agreement (`consistent` | `partially_consistent` | `contradictory` | `inconclusive`) and trace divergences to specific differences in sample, dataset, material, pollutant/dye, experimental condition, budget, or evaluation metric, citing `(source_document_id, paragraph_id)` for each side.
-
----
-
-## Step 5 — Deliver `/app/output/result.json` & Pass 12-Point Anti-Pooling Validation
-
-Write `/app/output/result.json` (and optional `comparison_matrix.md` / `comparison_matrix.csv` if required by `output_contract`), then run:
 ```bash
+python3 -B /skills/weekly-skill/scripts/synthesize_comparison.py \
+  --corpus-index /app/work/corpus_index.json \
+  --case-json /input/case.json \
+  --out-dir /app/output
+
 python3 -B /skills/weekly-skill/scripts/validate_comparison_output.py \
   --case-json /input/case.json \
   --corpus-index /app/work/corpus_index.json \
   --out-dir /app/output \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (single-paper coverage, missing `source_document_id` or `paragraph_id`, cross-paper excerpt swap, missing comparability axis, `ILLEGAL_POOLING` across unlike datasets/dyes/units, dropped noncomparable/unreported conditions, or placeholder text) until exit code `0`.
 
-For detailed comparability rules and conflict-attribution taxonomy, read [comparison-playbook.md](references/comparison-playbook.md).
+Keep `status="success"` on clean solvable multi-document comparisons (even when documents disagree or span noncomparable scopes); reserve `status="partial"` or `"cannot_determine"` for scanned/OCR-pending PDFs, corrupt inputs, or `< 2` readable documents. Emit zero unrequested sidecars in `/app/output/`. Resolve any validation error until exit code `0`.
+
+## Failure & Edge-Case Handling
+- **Single-paper or omitted corpus docs**: Reject; cover all supplied docs or record unreadable/irrelevant ones in `excluded_or_unreadable_documents`.
+- **Cross-paper attribution swap**: Verify every `verbatim_excerpt` belongs to its cited `(source_document_id, paragraph_id)`.
+- **Illegal pooling**: Never pool differing datasets, dyes, metrics, units, or budgets; stratify noncomparable studies separately.
+
+For full field definitions and conflict taxonomy, read [comparison-playbook.md](references/comparison-playbook.md).

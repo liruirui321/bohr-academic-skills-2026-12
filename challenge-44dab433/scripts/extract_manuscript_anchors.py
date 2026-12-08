@@ -9,8 +9,10 @@ clean-draft no-op signals, and candidate defensive hedges without crashing on mi
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
+import platform
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -18,7 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-EXTRACTOR_VERSION = "2.1.0"
+EXTRACTOR_VERSION = "2.2.0"
 
 NUM_UNIT_RE = re.compile(
     r"(?:95%\s*CI\s*[:：]?\s*\[?\s*-?\d+(?:\.\d+)?\s*(?:[-–~,，]|to)\s*-?\d+(?:\.\d+)?\s*\]?|"
@@ -572,6 +574,7 @@ def extract(
         for em in evidence_materials
     ]
 
+    timestamp_utc = datetime.now(timezone.utc).isoformat()
     return {
         "extractor_version": EXTRACTOR_VERSION,
         "case_id": case_data.get("case_id") or base_dir.name,
@@ -581,6 +584,12 @@ def extract(
         "status": status,
         "status_reason": status_reason,
         "uncertainties": warnings,
+        "reproducibility": {
+            "timestamp_utc": timestamp_utc,
+            "python_version": platform.python_version(),
+            "extractor_version": EXTRACTOR_VERSION,
+            "input_sha256_manifest": material_manifest,
+        },
         "clean_draft_assessment": {
             "is_already_clean": is_already_clean,
             "recommended_action": rec_action,
@@ -627,6 +636,7 @@ def main() -> int:
     parser.add_argument("--evidence", help="Optional override path to evidence.md")
     parser.add_argument("--out", help="Output JSON path")
     parser.add_argument("--md-out", help="Optional Markdown summary path")
+    parser.add_argument("--repro-log", help="Optional reproducibility log JSON path (defaults to <work-dir>/repro_log.json when --work-dir is set)")
     args = parser.parse_args()
 
     res = extract(
@@ -647,6 +657,33 @@ def main() -> int:
 
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    repro_p: Path | None = None
+    if args.repro_log:
+        repro_p = Path(args.repro_log)
+    elif args.work_dir:
+        repro_p = Path(args.work_dir) / "repro_log.json"
+    if repro_p is not None:
+        repro_p.parent.mkdir(parents=True, exist_ok=True)
+        repro_payload = {
+            "repro_version": EXTRACTOR_VERSION,
+            "case_id": res.get("case_id"),
+            "question_id": res.get("question_id"),
+            "timestamp_utc": (res.get("reproducibility") or {}).get("timestamp_utc") or datetime.now(timezone.utc).isoformat(),
+            "python_version": platform.python_version(),
+            "extractor_version": EXTRACTOR_VERSION,
+            "inputs": res.get("material_manifest", []),
+            "input_sha256_manifest": res.get("material_manifest", []),
+            "extraction": {
+                "status": res.get("status"),
+                "status_reason": res.get("status_reason"),
+                "stats": res.get("stats", {}),
+                "scope_constraints": res.get("scope_constraints", []),
+                "word_count_target": res.get("word_count_target"),
+                "uncertainties": res.get("uncertainties", []),
+            },
+        }
+        repro_p.write_text(json.dumps(repro_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if args.md_out:
         md_p = Path(args.md_out)

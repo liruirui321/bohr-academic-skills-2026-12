@@ -14,6 +14,8 @@ from typing import Any
 
 ALLOWED_STATUS = {"success", "partial", "unreadable", "cannot_determine", "failed"}
 MANDATORY_AXES = ("task", "metric", "units", "material", "pollutant", "budget")
+ALLOWED_REL_TYPES = {"corroborated_agreement", "complementary_scope", "version_time_evolution", "direct_contradiction"}
+NOT_REPORTED_VALS = {"not_reported", "not_reported_in_doc"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
 NUMERIC_VAL_RE = re.compile(r"^[-+]?\d+(?:\.\d+)?$")
 
@@ -83,24 +85,30 @@ def validate(case_json_path: Path, corpus_index_path: Path, out_dir: Path) -> di
             pmap[str(p.get("paragraph_id", ""))] = str(p.get("text", ""))
         doc_para_map[did] = pmap
         doc_full_norm[did] = norm_cmp(" ".join(pmap.values()))
+    all_known_ids = set(doc_para_map) | {
+        str(x.get("source_document_id", ""))
+        for x in cindex.get("excluded_or_unreadable_documents", [])
+        if isinstance(x, dict)
+    }
 
-    # 2. Multi-document coverage (reject single-paper summary!)
+    # 2. Multi-document coverage (reject single-paper summary unless remaining corpus docs are explicitly unreadable/excluded)
     docs_covered = result_obj.get("documents_covered", [])
     matrix = result_obj.get("comparison_matrix", [])
-    if not isinstance(docs_covered, list) or len(set(docs_covered)) < 2:
-        errors.append("Single-paper summary rejected: documents_covered must include >= 2 distinct corpus documents")
-    if not isinstance(matrix, list) or len(matrix) < 2:
-        errors.append("Single-paper summary rejected: comparison_matrix must cover >= 2 corpus documents")
-
-    # Check if all supplied corpus docs (when >=2) are accounted for (covered or explicitly excluded/unreadable)
     excluded_ids = {
         str(x.get("source_document_id", ""))
         for x in result_obj.get("excluded_or_unreadable_documents", [])
         if isinstance(x, dict)
     }
     covered_set = {str(x) for x in docs_covered} if isinstance(docs_covered, list) else set()
-    if len(doc_para_map) >= 2:
-        unaccounted = sorted(set(doc_para_map) - covered_set - excluded_ids)
+    partial_unreadable_ok = (len(excluded_ids) >= 1 and len(covered_set | excluded_ids) >= 2 and status in ("partial", "cannot_determine", "unreadable"))
+    if not partial_unreadable_ok:
+        if not isinstance(docs_covered, list) or len(covered_set) < 2:
+            errors.append("Single-paper summary rejected: documents_covered must include >= 2 distinct corpus documents")
+        if not isinstance(matrix, list) or len(matrix) < 2:
+            errors.append("Single-paper summary rejected: comparison_matrix must cover >= 2 corpus documents")
+
+    if len(all_known_ids) >= 2:
+        unaccounted = sorted(all_known_ids - covered_set - excluded_ids)
         if unaccounted:
             errors.append(f"Corpus documents omitted from comparison without exclusion record: {unaccounted}")
 
@@ -130,7 +138,7 @@ def validate(case_json_path: Path, corpus_index_path: Path, out_dir: Path) -> di
                 errors.append(f"Cell {did}.{fname} source_document_id mismatch ({c_did!r} != {did!r})")
             val = cell.get("value")
             cstatus = cell.get("cell_status", "")
-            if str(val).lower() == "not_reported" or cstatus == "not_reported":
+            if str(val).lower() in NOT_REPORTED_VALS or cstatus == "not_reported":
                 unreported_cells_found.append((did, fname))
                 continue
 
@@ -149,10 +157,28 @@ def validate(case_json_path: Path, corpus_index_path: Path, out_dir: Path) -> di
                             f"Cross-paper attribution swap or fabricated excerpt in {did}.{fname} ({pid}): {excerpt[:60]!r}"
                         )
 
-            # Numeric cell must carry unit (or unit_not_reported)
             if isinstance(val, (int, float)) or (isinstance(val, str) and NUMERIC_VAL_RE.match(val.strip())):
                 if not str(cell.get("unit", "")).strip():
                     errors.append(f"Numeric cell {did}.{fname}={val!r} missing 'unit' field")
+
+        # Reject contradictory metric/primary_metric == not_reported alongside populated performance_value
+        m_cell = fields.get("metric", {})
+        pm_cell = fields.get("primary_metric", {})
+        pv_cell = fields.get("performance_value", {})
+        metric_nr = (
+            (isinstance(m_cell, dict) and (m_cell.get("cell_status") == "not_reported" or str(m_cell.get("value", "")).lower() in NOT_REPORTED_VALS))
+            or (isinstance(pm_cell, dict) and (pm_cell.get("cell_status") == "not_reported" or str(pm_cell.get("value", "")).lower() in NOT_REPORTED_VALS))
+        )
+        pv_populated = (
+            isinstance(pv_cell, dict)
+            and pv_cell.get("cell_status") != "not_reported"
+            and pv_cell.get("value") is not None
+            and str(pv_cell.get("value", "")).lower() not in NOT_REPORTED_VALS
+        )
+        if metric_nr and pv_populated:
+            errors.append(
+                f"Contradictory unreported metric/primary_metric alongside populated performance_value in {did}: {pv_cell.get('value')!r}"
+            )
 
     # 4. 6-Dimension Comparability Assessment
     comp = result_obj.get("comparability_assessment", {})
@@ -165,13 +191,13 @@ def validate(case_json_path: Path, corpus_index_path: Path, out_dir: Path) -> di
         errors.append(f"comparability_assessment missing mandatory axes: {missing_axes}")
 
     checks = comp.get("pairwise_or_group_checks", [])
-    if not isinstance(checks, list) or not checks:
+    if (not isinstance(checks, list) or not checks) and len(covered_set) >= 2:
         errors.append("comparability_assessment.pairwise_or_group_checks must be non-empty")
         checks = []
 
     noncomparable_pairs: set[frozenset[str]] = set()
     any_noncomparable = False
-    for chk in checks:
+    for chk in checks if isinstance(checks, list) else []:
         if not isinstance(chk, dict):
             continue
         astat = chk.get("axis_status", {})
@@ -183,14 +209,14 @@ def validate(case_json_path: Path, corpus_index_path: Path, out_dir: Path) -> di
                 errors.append(f"Comparability check for {chk.get('group')} missing axis '{ax}'")
         grp = [str(d) for d in (chk.get("group") or [])]
         is_noncomp = (chk.get("overall_comparable") is False) or any(
-            str(astat.get(ax, "")).lower() == "noncomparable" for ax in MANDATORY_AXES
+            str(astat.get(ax, "")).lower() in ("noncomparable", "unreported") for ax in MANDATORY_AXES
         )
-        if is_noncomp:
+        if any(str(astat.get(ax, "")).lower() == "noncomparable" for ax in MANDATORY_AXES):
             any_noncomparable = True
-            if len(grp) >= 2:
-                for i in range(len(grp)):
-                    for j in range(i + 1, len(grp)):
-                        noncomparable_pairs.add(frozenset((grp[i], grp[j])))
+        if is_noncomp and len(grp) >= 2:
+            for i in range(len(grp)):
+                for j in range(i + 1, len(grp)):
+                    noncomparable_pairs.add(frozenset((grp[i], grp[j])))
 
     # 5. Hard Anti-Pooling Gate (`ILLEGAL_POOLING`)
     subsets = result_obj.get("comparable_subsets", [])
@@ -204,26 +230,24 @@ def validate(case_json_path: Path, corpus_index_path: Path, out_dir: Path) -> di
         sub_docs = [str(d) for d in (sub.get("documents") or [])]
         if len(sub_docs) < 2:
             continue
-        # Check pairwise comparability declarations
         for i in range(len(sub_docs)):
             for j in range(i + 1, len(sub_docs)):
                 if frozenset((sub_docs[i], sub_docs[j])) in noncomparable_pairs:
                     errors.append(
                         f"ILLEGAL_POOLING: subset {sub.get('subset_id')} pools noncomparable documents {sub_docs[i]} and {sub_docs[j]}"
                     )
-        # Also verify actual matrix fields across pooled subset on key comparability fields!
-        for ax in ("task", "metric", "units", "material", "pollutant", "budget"):
+        for ax in MANDATORY_AXES:
             vals_in_sub: set[str] = set()
             units_in_sub: set[str] = set()
             for sd in sub_docs:
                 cell = matrix_doc_fields.get(sd, {}).get(ax)
                 if isinstance(cell, dict):
                     v = norm_cmp(str(cell.get("value", "")))
-                    if v and v != "not_reported":
+                    if v and v not in NOT_REPORTED_VALS:
                         vals_in_sub.add(v)
                     if ax == "metric":
                         u = norm_cmp(str(cell.get("unit", "")))
-                        if u and u not in ("none", "unit_not_reported", "not_reported"):
+                        if u and u not in ("none", "unit_not_reported", "not_reported", "not_reported_in_doc"):
                             units_in_sub.add(u)
             if len(vals_in_sub) > 1:
                 errors.append(
@@ -242,7 +266,7 @@ def validate(case_json_path: Path, corpus_index_path: Path, out_dir: Path) -> di
     if unreported_cells_found and (not isinstance(unrep_list, list) or len(unrep_list) == 0):
         errors.append(f"Matrix contains not_reported cells {unreported_cells_found} but unreported_conditions list is empty")
 
-    # 7. Conflict attributions provenance check
+    # 7. Conflict attributions & synthesis_relations provenance check
     for conf in result_obj.get("conflict_attributions", []) or []:
         if not isinstance(conf, dict):
             continue
@@ -255,6 +279,18 @@ def validate(case_json_path: Path, corpus_index_path: Path, out_dir: Path) -> di
             ppid = str(p.get("paragraph_id", ""))
             if pdid not in doc_para_map or ppid not in doc_para_map[pdid]:
                 errors.append(f"Conflict {conf.get('conflict_id')} cites invalid provenance ({pdid}, {ppid})")
+
+    for rel in result_obj.get("synthesis_relations", []) or []:
+        if not isinstance(rel, dict):
+            continue
+        rtype = str(rel.get("relation_type", ""))
+        if rtype not in ALLOWED_REL_TYPES:
+            errors.append(f"Synthesis relation {rel.get('relation_id')} has invalid relation_type {rtype!r}")
+        for side in rel.get("sides", []) or []:
+            sdid = str(side.get("source_document_id", ""))
+            spid = str(side.get("paragraph_id", ""))
+            if sdid not in doc_para_map or spid not in doc_para_map[sdid]:
+                errors.append(f"Synthesis relation {rel.get('relation_id')} cites invalid provenance ({sdid}, {spid})")
 
     # 8. Evidence array check
     evidence = res.get("evidence", [])

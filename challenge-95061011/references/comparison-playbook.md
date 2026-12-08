@@ -1,39 +1,26 @@
 # Multi-Document Scientific Comparison Playbook (`challenge-95061011`)
 
-## 1. Four Core Quality Pillars
+## 1. Canonical Matrix Fields & Provenance Rules
 
-1. **Unified Schema (对得齐)**: Every supplied paper maps onto the exact same common-field definitions (`object`, `data_source`, `method`, `conditions`, `metric`, `units`, `main_conclusion`, `limitations`).
-2. **Attributed Cells (填得准)**: Every cell records `value`, `unit`, `metric`, `source_document_id`, `paragraph_id`, and `verbatim_excerpt` from the paper it names. Unreported values are recorded as `"not_reported"`.
-3. **Comparability-Gated Synthesis & Conflict Attribution (说得清)**: Test all 6 comparability axes (`task`, `metric`, `units`, `material`, `pollutant`, `budget`) BEFORE quantitative pooling. Never pool unlike datasets, dyes, pollutants, or mismatched units. Trace agreement/contradictions to exact sample, method, condition, or metric differences.
-4. **Full Auditability (查得回)**: Every cell and conflict claim cites `(source_document_id, paragraph_id)` so any human reviewer can recompute or spot-check directly against the source text.
-
----
+Align every readable corpus document across the canonical matrix without cross-document misattribution:
+- `method`, `dataset_or_population`, `sample_size`, `primary_metric`, `key_finding`, `assumptions_or_limitations`
+- Plus the 6 comparability axes (`task`, `metric`, `units`, `material`, `pollutant`, `budget`) and workorder-requested fields.
+- Every populated cell carries `value`, `unit`, `source_document_id`, `paragraph_id`, and `verbatim_excerpt` from that exact document.
+- Unreported fields use `"value": "not_reported_in_doc"`, `"cell_status": "not_reported"` and are preserved in `unreported_conditions`.
 
 ## 2. Six-Dimension Comparability Gate
 
-Before pooling two or more papers into any `comparable_subsets` quantitative synthesis, test:
-1. **Task** (e.g., adsorption vs photocatalysis vs classification vs regression)
-2. **Metric** (e.g., removal efficiency % vs rate constant k vs F1 vs RMSE)
-3. **Units** (e.g., `mg/g` vs `mmol/g`, `min^-1` vs `h^-1`, `%`)
-4. **Material** (e.g., catalyst/adsorbent/model family)
-5. **Pollutant / Dataset / Dye** (e.g., Rhodamine B vs Methylene Blue vs Cr(VI); Dataset A vs Dataset B)
-6. **Budget** (e.g., reaction time, catalyst dose, initial concentration, compute/token budget)
+Before pooling two or more papers into `comparable_subsets`, test `task`, `metric`, `units`, `material`, `pollutant` (analyte/dataset/dye), and `budget`. Only documents aligned across all 6 axes may be quantitatively pooled; others remain stratified in `noncomparable_conditions`.
 
-Only papers rated `comparable` across **all 6 axes** may enter a pooled quantitative synthesis; all noncomparable or unreported conditions MUST be preserved in `noncomparable_conditions` and `unreported_conditions`.
+## 3. Four-Way Synthesis Relation Taxonomy
 
----
+Classify cross-document relationships explicitly in `synthesis_relations`:
+1. **`corroborated_agreement`**: comparable documents agreeing in claim direction and compatible outcome magnitude.
+2. **`complementary_scope`**: documents covering distinct materials, pollutants/datasets, tasks, or metrics without conflict.
+3. **`version_time_evolution`**: revisions, preprints, or longitudinal updates (`v1` -> `v2` or earlier -> later year) of the same study/system.
+4. **`direct_contradiction`**: opposing claim directions or incompatible quantitative outcomes on overlapping scope; record `(source_document_id, paragraph_id, verbatim_excerpt)` for both sides and preserve minority findings in `minority_findings_preserved` without smoothing them over.
 
-## 3. 12-Point Deterministic Validation (`validate_comparison_output.py`)
+## 4. Clean Status Discipline
 
-1. Valid UTF-8 `result.json`, exact `case_id`, all `output_contract` files/fields present.
-2. Valid `status` enum + non-empty `status_reason`.
-3. Multi-document coverage (`>= 2` documents, covering all relevant supplied corpus documents).
-4. Every populated cell has valid `source_document_id` and valid `paragraph_id` in `corpus_index.json`.
-5. Verbatim excerpt matches the exact cited `source_document_id` (prevents cross-paper swaps).
-6. Unreported cells explicitly marked `"not_reported"` and retained in `unreported_conditions`.
-7. All 6 comparability dimensions (`task`, `metric`, `units`, `material`, `pollutant`, `budget`) explicitly evaluated.
-8. `ILLEGAL_POOLING` gate: blocks quantitative synthesis across documents differing or `noncomparable` on any of the 6 dimensions (including unlike datasets/dyes).
-9. Noncomparable conditions explicitly retained in `noncomparable_conditions`.
-10. Conflict attributions cite valid `(source_document_id, paragraph_id)` for all involved papers.
-11. Numeric cells co-record `unit` and `metric`.
-12. Zero placeholder strings (`TODO`, `TBD`, `placeholder`, `lorem ipsum`).
+- `status="success"`: all corpus documents are readable (`>= 2`) and synthesized honestly (preserving contradictions, noncomparable conditions, and `not_reported_in_doc` cells).
+- `status="partial"` / `"cannot_determine"`: reserved for scanned/OCR-pending PDFs, corrupt/empty files, or `< 2` readable documents.
