@@ -200,6 +200,57 @@ class TestMathFormulaSkillV3(unittest.TestCase):
             (out / "result.json").write_text(json.dumps({"case_id": "", "result": {"note": "TODO"}}), encoding="utf-8")
             self.assertFalse(validate(None, None, out)["valid"])
 
+    def test_adversarial_dotfiles_corrupt_xml_scinot_and_nan(self) -> None:
+        # Scientific notation 1e-5 must NOT become 1*e-5
+        norm_sci = normalize_latex_to_expr(r"y = 1e-5 \cdot x + \hat{b}")
+        self.assertIn("1e-5*x", norm_sci["rhs_expr"])
+        self.assertTrue(norm_sci["syntax_valid"])
+
+        # Division by zero / NaN operand must be flagged non_finite_or_domain_error, never verified_match
+        div0 = run_numerical_check({"check_id": "NC-DIV0", "formula_id": "eq-1", "python_expr": "a / b", "variable_bindings": {"a": 5.0, "b": 0.0}, "reported_value": 0.0})
+        self.assertEqual(div0["verification_status"], "non_finite_or_domain_error")
+        nan_op = run_numerical_check({"check_id": "NC-NAN", "formula_id": "eq-1", "python_expr": "a * b", "variable_bindings": {"a": float("nan"), "b": 2.0}, "reported_value": 0.0})
+        self.assertEqual(nan_op["verification_status"], "non_finite_or_domain_error")
+
+        # Dotfile-only ./input must fall back to ./materials, and corrupt XML/JSON must not crash
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "input").mkdir()
+            (root / "input" / ".DS_Store").write_text("junk", encoding="utf-8")
+            mat = root / "materials"
+            mat.mkdir()
+            (mat / ".hidden.xml").write_text("<math><mi>z</mi></math>", encoding="utf-8")
+            (mat / "bad.xml").write_text("<root><unclosed>", encoding="utf-8")
+            (mat / "bad.json").write_text("{not_valid_json", encoding="utf-8")
+            (mat / "paper.md").write_text("Energy relation $E = m * c^2$ where m denotes rest mass. Tolerance eps = 1e-5 in steady flow.\n", encoding="utf-8")
+            p1 = subprocess.run([sys.executable, "-B", str(PARSER), "--out", str(root / "work" / "ext.json")], cwd=str(root), capture_output=True, text=True, check=False)
+            self.assertEqual(p1.returncode, 0, msg=p1.stderr)
+            ext = json.loads((root / "work" / "ext.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(ext["formulas"]), 1)
+            self.assertEqual(ext["formulas"][0]["kind"], "inline_tex")
+            self.assertGreaterEqual(len(ext["parse_warnings"]), 2)
+            self.assertTrue(any(b["symbol"] == "m" for b in ext["prose_variable_bindings"]))
+            eps_b = next(b for b in ext["prose_variable_bindings"] if b["symbol"] == "eps")
+            self.assertAlmostEqual(eps_b["value"], 1e-5)
+            self.assertEqual(eps_b["unit"], "unreported")
+
+            # Math domain errors (negative sqrt, non-positive log, (-1)**0.5) must be non_finite_or_domain_error
+            self.assertEqual(run_numerical_check({"check_id": "NC-SQRT", "formula_id": "f", "python_expr": "sqrt(x)", "variable_bindings": {"x": -1.0}})["verification_status"], "non_finite_or_domain_error")
+            self.assertEqual(run_numerical_check({"check_id": "NC-LOG", "formula_id": "f", "python_expr": "log(x)", "variable_bindings": {"x": 0.0}})["verification_status"], "non_finite_or_domain_error")
+            self.assertEqual(run_numerical_check({"check_id": "NC-CPX", "formula_id": "f", "python_expr": "x**0.5", "variable_bindings": {"x": -4.0}})["verification_status"], "non_finite_or_domain_error")
+
+            # Validator must reject dishonest status='success' when failing checks exist
+            out_dir = root / "output"
+            out_dir.mkdir(exist_ok=True)
+            (out_dir / "result.json").write_text(json.dumps({
+                "case_id": "DISHONEST",
+                "status": "success",
+                "result": {"numerical_checks": [{"check_id": "NC-BAD", "verification_status": "non_finite_or_domain_error"}]},
+            }), encoding="utf-8")
+            vrep = validate(None, None, out_dir)
+            self.assertFalse(vrep["valid"])
+            self.assertTrue(any("Dishonest status" in e for e in vrep["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

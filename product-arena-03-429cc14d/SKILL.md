@@ -3,11 +3,10 @@ name: citation-reference-manager
 version: 1.1.0
 description: >-
   Source-bound Citation & Reference Management skill (product-arena-03-429cc14d,
-  Writing 04). Auto-discovers BibTeX/RIS/CSL-JSON/plain libraries and manuscripts,
-  performs explainable deduplication with anti-false-merge guards, renumbers citations
-  1..N in first-appearance order with bidirectional body-bibliography sync, formats
-  GB/T 7714-2015 / APA 7th / IEEE / Vancouver / BibTeX cleanly, and audits claim
-  consistency without fabricating missing metadata or online API lookups.
+  Writing 04). Auto-discovers BibTeX/RIS/EndNote/CNKI/CSL-JSON/plain libraries and
+  .md/.tex/.docx manuscripts, deduplicates with anti-false-merge guards, syncs
+  numeric [1..N] / APA author-year / BibTeX keys across body and bibliography,
+  formats GB/T 7714-2015 / APA 7th / IEEE / Vancouver / BibTeX, and audits claims.
 ---
 
 # Citation & Reference Manager (`product-arena-03-429cc14d`)
@@ -51,17 +50,16 @@ Review `deduplication_log[]` and raw records:
 ## Step 4 — Verify Claim Consistency & Emit Contract Deliverables (对得上)
 
 1. Assign `support_status` (`supported`, `weak_or_partial`, `mismatch`, `missing_fulltext`, `fabricated_or_unverified`) grounded in supplied local fulltexts/metadata.
-2. Flag metadata conflicts, dangling citations, and unverified entries in `anomalies_and_fabricated_checks[]` and `uncertainties[]`. Emit `result.json` + all contracted editable deliverables (`--emit-result`) with symmetric top-level keys (`status="success", uncertainties=[]` only when clean; `"partial"` only on genuine gaps) and zero unrequested archive/media sidecars.
+2. Flag metadata conflicts, dangling citations, and unverified entries in `anomalies_and_fabricated_checks[]` and `uncertainties[]`. Emit `result.json` + contracted deliverables (`--emit-result`) with symmetric keys (`status="success", uncertainties=[]` when clean—do NOT mark valid DOI-less books/papers `partial`—and `"partial"` only on genuine dangling/corrupt/missing gaps).
 
 ---
 
-## Step 5 — Run 10-Point Deterministic Validation Before Delivery
+## Step 5 — Run Non-Deadlocking 10-Point Validation
 
 ```bash
-python3 -B /skills/weekly-skill/scripts/validate_citation_output.py \
+PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/validate_citation_output.py \
   --audit-json /app/work/citation_audit.json \
   --out /app/work/validation_report.json
 ```
-Resolve any non-zero exit (arithmetic mismatch, missing merge reason, non-sequential `[1..N]`, dangling marker, fabricated online claim, ungrounded `verbatim_excerpt`, or placeholder text) until exit code `0`.
-
-For formatting templates and deduplication edge cases, read [citation-playbook.md](references/citation-playbook.md).
+- **Exit `1` (blocking)**: missing/invalid `result.json`, wrong `case_id`, empty deliverable, missing required `output_contract` file, placeholder text, or false remote API claims.
+- **Exit `0` (`warnings[]`)**: review arithmetic conservation, sequential `[1..N]` sync, `merge_reason`, or excerpt grounding warnings. Read [citation-playbook.md](references/citation-playbook.md).

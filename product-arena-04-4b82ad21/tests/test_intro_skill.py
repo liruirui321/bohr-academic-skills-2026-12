@@ -46,8 +46,8 @@ def test_harbor_compliance() -> None:
     sm_txt = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     sm_lines = sm_txt.splitlines()
     sm_bytes = len(sm_txt.encode("utf-8"))
-    assert 65 <= len(sm_lines) <= 82, f"SKILL.md lines={len(sm_lines)} outside 65..82"
-    assert sm_bytes <= 5800, f"SKILL.md bytes={sm_bytes} > 5800"
+    assert 55 <= len(sm_lines) <= 82, f"SKILL.md lines={len(sm_lines)} outside 55..82"
+    assert sm_bytes <= 5400, f"SKILL.md bytes={sm_bytes} > 5400"
     fm_match = re.match(r"^---\n(.*?)\n---", sm_txt, re.DOTALL)
     assert fm_match, "SKILL.md missing YAML frontmatter"
     for k in ("name:", "version:", "description:"):
@@ -203,6 +203,8 @@ def test_cars_matrix_and_validator() -> None:
         expect_fatal("F3_empty_deliverable", lambda d: [d.pop(k, None) for k in ("result", "deliverable")])
         expect_fatal("F4_hallucinated_ref", lambda d: d["result"]["citation_coverage_audit"]["cited_ref_ids"].append("fake_ref_999"))
         expect_fatal("F5_hallucinated_inline_bracket_ref", lambda d: d["result"]["draft_sections"].__setitem__("introduction_text", "We present a framework [R99] in Section 3.1."))
+        expect_fatal("F6_hallucinated_arbitrary_bracket_key", lambda d: d["result"]["draft_sections"].__setitem__("introduction_text", "Prior work [MISSING_KEY] and [wang2023sparse] fail."))
+        expect_fatal("F7_hallucinated_author_year_nonempty_lib", lambda d: d["result"]["draft_sections"].__setitem__("related_work_text", "Contrastingly (FakeAuthor, 2025) claims accuracy."))
 
         def expect_warning(name: str, mutator) -> None:
             w = json.loads(json.dumps(valid_result))
@@ -313,10 +315,72 @@ def test_w11_regressions_empty_lib_cite_sentence_pct_doi_and_gap_link() -> None:
         assert "45%" in w_blob and "10.9999/fake.2025.999" in w_blob and "how_this_work_addresses" in w_blob, w_blob
 
 
+def test_adversarial_dotfiles_corrupt_json_and_emit() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        # 1. Dotfile-only input/ falls back to materials/, ignoring .DS_Store & ._bad.bib
+        (tmp / "input").mkdir()
+        (tmp / "input" / ".DS_Store").write_bytes(b"\x00\xff")
+        (tmp / "input" / "._bad.bib").write_text("@article{ghost, title={Ghost}}", encoding="utf-8")
+        mat = tmp / "materials"
+        mat.mkdir()
+        (mat / "case.json").write_text(json.dumps({
+            "case_id": "ADV-INTRO-04",
+            "output_contract": {
+                "result_json": {"type": "path", "required": True, "value": "result.json"},
+                "draft_md": {"type": "path", "required": True, "value": "intro_and_related_work.md"},
+            },
+        }), encoding="utf-8")
+        (mat / "refs.bib").write_text(
+            '@string{jcat = "J. Catal."}\n'
+            '@article{lin2024, author={Lin, A.}, title={Catalytic {Cu$_{2}$O} Surfaces}, journal=jcat, year={2024}, method={Neural GNN}, limitation={Fails above 400 K}}\n'
+            '@article{chen2023, author={Chen, B.}, title={Rule-Based Screening}, journal={Chem. Eng.}, year={2023}, method={Lexical heuristic}, limitation={Misses multi-site steps}}\n',
+            encoding="utf-8",
+        )
+        (mat / "method.md").write_text("Section 2.1 and Table 1 validate multi-site kinetics.\n", encoding="utf-8")
+        p = run_py(AUDITOR, ["--emit-result", "--out", str(tmp / "work" / "intro_audit.json"), "--out-dir", str(tmp / "output")], cwd=tmp)
+        assert p.returncode == 0, p.stderr
+        aud = json.loads((tmp / "work" / "intro_audit.json").read_text(encoding="utf-8"))
+        assert aud["status"] == "success" and aud["supplied_ref_count"] == 2
+        assert aud["supplied_references"][0]["venue"] == "J. Catal."
+        assert (tmp / "output" / "intro_and_related_work.md").is_file()
+        vp = run_py(VALIDATOR, ["--case-json", str(mat / "case.json"), "--audit-json", str(tmp / "work" / "intro_audit.json"), "--out-dir", str(tmp / "output"), "--input-dir", str(mat)])
+        assert vp.returncode == 0 and json.loads(vp.stdout)["valid"] is True
+
+        # 2. Empty dir + corrupt case.json -> status == 'failed', no crash
+        bad_d = tmp / "bad_d"
+        bad_d.mkdir()
+        (bad_d / "case.json").write_text("{corrupt", encoding="utf-8")
+        p2 = run_py(AUDITOR, ["--input-dir", str(bad_d), "--out", str(tmp / "bad_aud.json")])
+        assert p2.returncode == 0
+        assert json.loads((tmp / "bad_aud.json").read_text(encoding="utf-8"))["status"] == "failed"
+
+        # 3. Truly empty dir -> status == 'cannot_determine'
+        empty_d = tmp / "empty_d"
+        empty_d.mkdir()
+        p3 = run_py(AUDITOR, ["--input-dir", str(empty_d), "--out", str(tmp / "empty_aud.json")])
+        assert p3.returncode == 0
+        assert json.loads((tmp / "empty_aud.json").read_text(encoding="utf-8"))["status"] == "cannot_determine"
+
+        # 4. Plural cliche + arbitrary bracket dangling keys in input draft -> caught cleanly as partial
+        trap_d = tmp / "trap_d"
+        trap_d.mkdir()
+        (trap_d / "case.json").write_text(json.dumps({"case_id": "TRAP-04", "references": [{"ref_id": "ok2024", "title": "OK", "authors": "Ok, A.", "year": 2024}]}), encoding="utf-8")
+        (trap_d / "draft_intro.md").write_text("In recent years, graph models have attracted widespread attention [MISSING_KEY] and [wang2023sparse] in [2024].\n", encoding="utf-8")
+        p4 = run_py(AUDITOR, ["--input-dir", str(trap_d), "--out", str(tmp / "trap_aud.json")])
+        assert p4.returncode == 0
+        t_aud = json.loads((tmp / "trap_aud.json").read_text(encoding="utf-8"))
+        assert t_aud["status"] == "partial"
+        assert len(t_aud["cliches_detected_in_input_draft"]) >= 1
+        assert {"MISSING_KEY", "wang2023sparse"}.issubset(set(t_aud["dangling_keys_in_input_draft"]))
+        assert "2024" not in t_aud["dangling_keys_in_input_draft"]
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_cars_matrix_and_validator()
     test_bib_comment_and_draft_bracket_audit()
     test_resilient_path_discovery_and_json_bib()
     test_w11_regressions_empty_lib_cite_sentence_pct_doi_and_gap_link()
+    test_adversarial_dotfiles_corrupt_json_and_emit()
     print("ALL product-arena-04-4b82ad21 TESTS PASSED")

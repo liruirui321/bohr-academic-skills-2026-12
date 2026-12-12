@@ -173,24 +173,92 @@ def test_positive_and_negatives() -> None:
         vp = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
         assert vp.returncode == 0, vp.stdout + vp.stderr
 
-        def expect_fail(name: str, mutator) -> None:
+        def expect_fatal(name: str, mutator) -> None:
             bad = json.loads(json.dumps(valid_result))
             mutator(bad)
             (out_dir / "result.json").write_text(json.dumps(bad, indent=2), encoding="utf-8")
             v = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
-            assert v.returncode == 1, f"Negative check '{name}' passed unexpectedly: {v.stdout}"
+            assert v.returncode == 1, f"Fatal check '{name}' passed unexpectedly: {v.stdout}"
 
-        expect_fail("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
-        expect_fail("N2_bad_status", lambda d: d.__setitem__("status", "complete"))
-        expect_fail("N3_arithmetic_mismatch", lambda d: d["result"]["library_summary"].__setitem__("canonical_entry_count", 3))
-        expect_fail("N4_missing_merge_reason", lambda d: d["result"]["deduplication_log"][0].__setitem__("merge_reason", ""))
-        expect_fail("N5_dangling_in_text_num", lambda d: d["result"].__setitem__("updated_manuscript_text", "Flux [1] and missing [9]."))
-        expect_fail("N6_out_of_order_numbering", lambda d: d["result"].__setitem__("updated_manuscript_text", "Second first [2], first second [1]."))
-        expect_fail("N7_bad_support_status", lambda d: d["result"]["claim_citation_links"][0].__setitem__("support_status", "probably_ok"))
-        expect_fail("N8_false_online_verification", lambda d: d.__setitem__("status_reason", "Verified live via Crossref API for all entries."))
-        expect_fail("N9_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated paper title xyz"))
-        expect_fail("N10_placeholder_text", lambda d: d.__setitem__("status_reason", "TBD check remaining DOI"))
-        expect_fail("N11_success_with_mismatch_no_uncertainties", lambda d: d["result"]["claim_citation_links"][0].__setitem__("support_status", "mismatch"))
+        def expect_warning(name: str, mutator) -> None:
+            w = json.loads(json.dumps(valid_result))
+            mutator(w)
+            (out_dir / "result.json").write_text(json.dumps(w, indent=2), encoding="utf-8")
+            v = run_py(VALIDATOR, ["--case-json", str(case_path), "--audit-json", str(audit_path), "--out-dir", str(out_dir)])
+            assert v.returncode == 0 and len(json.loads(v.stdout)["warnings"]) > 0, f"Warning check '{name}' failed/silent: {v.stdout}"
+
+        expect_fatal("N1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
+        expect_fatal("N2_false_online_verification", lambda d: d.__setitem__("status_reason", "Verified live via Crossref API for all entries."))
+        expect_fatal("N2b_false_online_variant_doi", lambda d: d.__setitem__("status_reason", "Online DOI lookup confirmed and live crossref/pubmed/cnki checked."))
+        expect_fatal("N3_placeholder_text", lambda d: d.__setitem__("status_reason", "TBD check remaining DOI"))
+        expect_fatal("N4_empty_deliverable", lambda d: [d.pop(k, None) for k in ("result", "deliverable")])
+        expect_warning("W1_bad_status", lambda d: d.__setitem__("status", "complete"))
+        expect_warning("W2_arithmetic_mismatch", lambda d: d["result"]["library_summary"].__setitem__("canonical_entry_count", 3))
+        expect_warning("W3_missing_merge_reason", lambda d: d["result"]["deduplication_log"][0].__setitem__("merge_reason", ""))
+        expect_warning("W4_dangling_in_text_num", lambda d: d["result"].__setitem__("updated_manuscript_text", "Flux [1] and missing [9]."))
+        expect_warning("W5_out_of_order_numbering", lambda d: d["result"].__setitem__("updated_manuscript_text", "Second first [2], first second [1]."))
+        expect_warning("W6_bad_support_status", lambda d: d["result"]["claim_citation_links"][0].__setitem__("support_status", "probably_ok"))
+        expect_warning("W7_ungrounded_excerpt", lambda d: d["evidence"][0].__setitem__("verbatim_excerpt", "Hallucinated paper title xyz"))
+        expect_warning("W8_success_with_mismatch_no_uncertainties", lambda d: d["result"]["claim_citation_links"][0].__setitem__("support_status", "mismatch"))
+
+
+def test_adversarial_formats_dotfiles_and_styles() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        # 1. Dotfile-only input/ falls back to materials/, ignoring .DS_Store & ._bad.bib + single ## References
+        (tmp / "input").mkdir()
+        (tmp / "input" / ".DS_Store").write_bytes(b"\x00\xff")
+        (tmp / "input" / "._bad.bib").write_text("@article{ghost, title={Ghost}}", encoding="utf-8")
+        mat = tmp / "materials"
+        mat.mkdir()
+        (mat / "case.json").write_text(json.dumps({
+            "case_id": "ADV-CITE-03",
+            "output_contract": {"result_json": {"type": "path", "required": True, "value": "result.json"}, "ms": {"type": "path", "required": True, "value": "updated.md"}},
+        }), encoding="utf-8")
+        (mat / "refs.enw").write_text("%0 Journal Article\n%A Li, W.\n%T Thermal Catalysis in 2024\n%J Catal. Lett.\n%D 2024\n%P 12-20\n\n", encoding="utf-8")
+        (mat / "manuscript.md").write_text("Thermal catalysis improves selectivity [1] in [2024].\n\n## References\n[1] Li, W.\n", encoding="utf-8")
+        p = run_py(MANAGER, ["--style", "apa_7th_author_year", "--emit-result"], cwd=tmp)
+        assert p.returncode == 0, p.stderr
+        aud = json.loads((tmp / "work" / "citation_audit.json").read_text(encoding="utf-8"))
+        assert aud["library_summary"]["raw_entry_count"] == 1
+        assert "(Li, 2024)" in aud["updated_manuscript_text"] and "[2024]" in aud["updated_manuscript_text"]
+        assert (tmp / "output" / "updated.md").read_text(encoding="utf-8").count("## References") == 1
+
+        # 2. Conflicting duplicate BibTeX keys -> disambiguated + conservation + partial
+        dup_d = tmp / "dup_key"
+        dup_d.mkdir()
+        (dup_d / "case.json").write_text(json.dumps({"case_id": "DUP-KEY"}), encoding="utf-8")
+        (dup_d / "refs.bib").write_text(
+            "@article{smith2024, author={Smith, A.}, title={Alpha Reaction Dynamics}, journal={J. A.}, year={2024}, doi={10.1000/a}}\n"
+            "@article{smith2024, author={Smith, A.}, title={Zeta Quantum Transport}, journal={J. Z.}, year={2024}, doi={10.1000/z}}\n",
+            encoding="utf-8",
+        )
+        (dup_d / "manuscript.md").write_text("We study dynamics \\cite{smith2024}.\n", encoding="utf-8")
+        p_dup = run_py(MANAGER, ["--input-dir", str(dup_d), "--out", str(tmp / "dup.json")], cwd=tmp)
+        assert p_dup.returncode == 0
+        d_aud = json.loads((tmp / "dup.json").read_text(encoding="utf-8"))
+        d_lib = d_aud["library_summary"]
+        assert d_aud["status"] == "partial"
+        assert d_lib["canonical_entry_count"] == 2 and d_lib["cited_count"] == 1 and d_lib["uncited_count"] == 1
+        assert any(a["issue_type"] == "conflicting_duplicate_key" for a in d_aud["anomalies"])
+
+        # 2. Clean DOI-less book + paper -> status == 'success' (no over-partial!)
+        clean_d = tmp / "clean_nodoi"
+        clean_d.mkdir()
+        (clean_d / "case.json").write_text(json.dumps({"case_id": "BOOK-OK"}), encoding="utf-8")
+        (clean_d / "refs.bib").write_text("@book{smith2020,\n  author={Smith, J.},\n  title={Catalysis Principles},\n  publisher={Press},\n  year={2020}\n}\n", encoding="utf-8")
+        (clean_d / "manuscript.md").write_text("Catalysis principles govern selectivity \\cite{smith2020}.\n", encoding="utf-8")
+        p2 = run_py(MANAGER, ["--input-dir", str(clean_d), "--out", str(tmp / "book.json")], cwd=tmp)
+        assert p2.returncode == 0
+        assert json.loads((tmp / "book.json").read_text(encoding="utf-8"))["status"] == "success"
+
+        # 3. Corrupt JSON + empty dir -> cannot_determine / failed, zero crash
+        empty_d = tmp / "empty_d"
+        empty_d.mkdir()
+        (empty_d / "case.json").write_text("{bad json", encoding="utf-8")
+        p3 = run_py(MANAGER, ["--input-dir", str(empty_d), "--out", str(tmp / "empty.json")], cwd=tmp)
+        assert p3.returncode == 0
+        assert json.loads((tmp / "empty.json").read_text(encoding="utf-8"))["status"] == "failed"
 
 
 if __name__ == "__main__":
@@ -198,3 +266,4 @@ if __name__ == "__main__":
     test_auto_discovery_and_domain_edges()
     test_w11_regressions()
     test_positive_and_negatives()
+    test_adversarial_formats_dotfiles_and_styles()

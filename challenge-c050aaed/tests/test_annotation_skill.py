@@ -303,10 +303,63 @@ def test_stopword_alias_nonadjacent_contradiction_and_numeric_mismatch() -> None
         assert res["status"] == "partial"
 
 
+def test_dotfiles_bib_jsonl_corrupt_and_query_ranking() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "input" / ".DS_Store").write_text("junk", encoding="utf-8")
+        mat = tmp / "materials"
+        mat.mkdir()
+        (mat / ".hidden.md").write_text("==Hidden note should be ignored==", encoding="utf-8")
+        (mat / "refs.bib").write_text(
+            "@article{smith2025,\n  title={Sparse Attention Scaling},\n  keywords={sparse_attention},\n  note={Block-sparse attention cuts memory by 60% at 32k tokens.}\n}\n",
+            encoding="utf-8",
+        )
+        (mat / "extra.jsonl").write_text(
+            json.dumps({"annotation_id": "J1", "source_file": "refs.bib", "annotated_text": "Block-sparse attention cuts memory by 60% at 32k tokens.", "topic": "sparse_attention"}) + "\n{bad_json_line\n",
+            encoding="utf-8",
+        )
+        (mat / "case.json").write_text(
+            json.dumps({"case_id": "C050-ADV-BIB", "queries": [{"id": "Q1", "query": "sparse attention memory 32k"}]}),
+            encoding="utf-8",
+        )
+        bp = tmp / "work" / "bundle.json"
+        assert run_py(EXTRACTOR, ["--out", str(bp)], cwd=tmp).returncode == 0
+        bun = json.loads(bp.read_text(encoding="utf-8"))
+        assert all(not d["path"].startswith(".") for d in bun["document_inventory"])
+        assert len(bun["extracted_annotations"]) == 2
+        assert bun["parse_warnings"] and "extra.jsonl#L2" in bun["parse_warnings"][0]
+        qr = bun["retrieval_index"]["query_rankings"]
+        assert qr and qr[0]["top_hits"] and qr[0]["top_hits"][0]["score"] > 0.5
+        assert run_py(SYNTH, ["--bundle-json", str(bp), "--out-dir", str(tmp / "output")], cwd=tmp).returncode == 0
+        assert run_py(VALIDATOR, ["--case-json", str(mat / "case.json"), "--bundle-json", str(bp), "--out-dir", str(tmp / "output"), "--input-dir", str(mat)], cwd=tmp).returncode == 0
+
+        # Regression: fabricated quote in JSONL must NOT self-anchor to extra.jsonl; bad XFDF page & corrupt XFDF must not crash
+        (mat / "notes.jsonl").write_text(json.dumps({"annotation_id": "FAB1", "source_file": "paper.md", "annotated_text": "Completely fabricated quote inside jsonl file."}) + "\n", encoding="utf-8")
+        (mat / "bad_page.xfdf").write_text('<xfdf><annots><highlight page="abc" name="X1"><contents>Some xfdf quote</contents></highlight></annots></xfdf>', encoding="utf-8")
+        (mat / "corrupt.xfdf").write_text("<xfdf><unclosed", encoding="utf-8")
+        bp2 = tmp / "work" / "bundle2.json"
+        assert run_py(EXTRACTOR, ["--input-dir", str(mat), "--out", str(bp2)], cwd=tmp).returncode == 0
+        bun2 = json.loads(bp2.read_text(encoding="utf-8"))
+        fab = next(a for a in bun2["extracted_annotations"] if a["annotation_id"] == "FAB1")
+        assert fab["anchor_verification"] == "unanchored_quote"
+        assert any("Non-integer XFDF page" in w for w in bun2["parse_warnings"])
+        assert any("Malformed XFDF skipped" in w for w in bun2["parse_warnings"])
+
+        # Dishonest status='success' when unanchored quotes exist MUST fail validation (exit 1)
+        assert run_py(SYNTH, ["--bundle-json", str(bp2), "--out-dir", str(tmp / "output")], cwd=tmp).returncode == 0
+        res2 = json.loads((tmp / "output" / "result.json").read_text(encoding="utf-8"))
+        assert res2["status"] == "partial"
+        res2["status"] = "success"
+        (tmp / "output" / "result.json").write_text(json.dumps(res2), encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(mat / "case.json"), "--bundle-json", str(bp2), "--out-dir", str(tmp / "output")], cwd=tmp).returncode == 1
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_multidoc_anchoring_and_non_deadlocking()
     test_concept_canonicalization_backlinks_and_contradictions()
     test_missing_case_json_discovery()
     test_stopword_alias_nonadjacent_contradiction_and_numeric_mismatch()
+    test_dotfiles_bib_jsonl_corrupt_and_query_ranking()
     print("ALL_ANNOTATION_V3_TESTS_PASSED")

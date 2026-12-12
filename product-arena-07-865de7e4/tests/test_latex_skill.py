@@ -182,6 +182,8 @@ def test_audit_compile_and_validator() -> None:
         expect_fatal("F1_wrong_case_id", lambda d: d.__setitem__("case_id", "WRONG"))
         expect_fatal("F2_placeholder", lambda d: d.__setitem__("status_reason", "TODO finish later"))
         expect_fatal("F3_empty_deliverable", lambda d: [d.pop(k, None) for k in ("result", "deliverable", "preserved_facts", "evidence_map", "change_log")])
+        expect_fatal("F4_fake_compile_passed_missing_pdf", lambda d: d["result"]["compile_status"].__setitem__("pdf_generated", "ghost.pdf"))
+        expect_fatal("F5_empty_editable_tex_files", lambda d: d["result"].__setitem__("editable_tex_files", []))
 
         def expect_warning(name: str, mutator) -> None:
             w = json.loads(json.dumps(res_data))
@@ -205,8 +207,65 @@ def test_audit_compile_and_validator() -> None:
         assert run_py(VALIDATOR, ["--case-json", str(case_path), "--out-dir", str(out_dir)]).returncode == 1
 
 
+def test_adversarial_edge_cases() -> None:
+    import os
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        # 1. Dotfile-only input/ must fall back to materials/, ignoring .DS_Store & ._main.tex
+        (tmp / "input").mkdir()
+        (tmp / "input" / ".DS_Store").write_bytes(b"\x00\x01\xff")
+        (tmp / "input" / "._main.tex").write_text("corrupt", encoding="utf-8")
+        mat = tmp / "materials"
+        mat.mkdir()
+        (mat / "case.json").write_text("{corrupt json", encoding="utf-8")
+        (mat / "main.tex").write_text(
+            "\\documentclass{article}\n\\usepackage{amsmath,makecell}\n\\begin{document}\n"
+            "$$\nE_k = mc^2\n$$\n"
+            "\\begin{tabular}{ll}\n\\makecell{A \\\\ B} & C \\\\\n\\end{tabular}\n\\end{document}\n",
+            encoding="utf-8",
+        )
+        # Missing compiler PATH="" must not crash
+        env = dict(os.environ, PATH="")
+        p = subprocess.run([sys.executable, "-B", str(AUDITOR), "--compile", "--emit-result"], cwd=str(tmp), env=env, capture_output=True, text=True, check=False)
+        assert p.returncode == 0, p.stderr
+        res = json.loads((tmp / "output" / "result.json").read_text(encoding="utf-8"))
+        assert res["status"] == "partial"
+        assert res["result"]["compile_status"]["compiler_status"] == "compiler_unavailable"
+        assert not any(d["category"] == "table_alignment_error" for d in res["result"]["compile_diagnostics"])
+        assert not any(d["severity"] == "error" and "Unescaped '_'" in d["message"] for d in res["result"]["compile_diagnostics"])
+        assert any(u["issue_type"] == "invalid_case_json" for u in res["uncertainties"])
+
+        # 2. Empty input + JSON list root case.json -> cannot_determine / failed, no crash
+        empty_d = tmp / "empty_case"
+        empty_d.mkdir()
+        (empty_d / "case.json").write_text('["wrong_root"]', encoding="utf-8")
+        p2 = run_py(AUDITOR, ["--input-dir", str(empty_d), "--out", str(tmp / "empty_aud.json")])
+        assert p2.returncode == 0, p2.stderr
+        assert json.loads((tmp / "empty_aud.json").read_text(encoding="utf-8"))["status"] == "failed"
+
+        # 3. Space path + nested work_dir + parent-relative \input{../inc.tex} + non-UTF-8 + missing \begin{document}
+        sp_dir = tmp / "my paper dir"
+        sp_dir.mkdir()
+        (tmp / "shared_inc.tex").write_text("Shared section text.\n", encoding="utf-8")
+        (sp_dir / "main.tex").write_text("\\documentclass{article}\n\\begin{document}\n\\input{../shared_inc}\n\\end{document}\n", encoding="utf-8")
+        p3 = run_py(AUDITOR, ["--input-dir", str(sp_dir), "--work-dir", str(sp_dir / "work"), "--compile", "--emit-result", "--out-dir", str(tmp / "sp_out"), "--out", str(sp_dir / "work" / "aud.json")], cwd=sp_dir)
+        assert p3.returncode == 0, p3.stderr
+        assert (tmp / "sp_out" / "_external" / "shared_inc.tex").is_file()
+
+        # 4. Non-UTF-8 byte + root tex lacking \begin{document} -> status='partial' with diagnostics
+        bad_tex_d = tmp / "bad_tex"
+        bad_tex_d.mkdir()
+        (bad_tex_d / "broken.tex").write_bytes(b"\\documentclass{article}\n% \xff\xfe bad utf8\nHello.\n")
+        p4 = run_py(AUDITOR, ["--input-dir", str(bad_tex_d), "--out", str(tmp / "bad_tex.json")])
+        assert p4.returncode == 0
+        b_aud = json.loads((tmp / "bad_tex.json").read_text(encoding="utf-8"))
+        b_cats = {d["category"] for d in b_aud["compile_diagnostics"]}
+        assert b_aud["status"] == "partial" and {"encoding_error", "missing_begin_document"}.issubset(b_cats)
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_domain_traps_and_auto_discovery()
     test_w11_regressions()
     test_audit_compile_and_validator()
+    test_adversarial_edge_cases()

@@ -264,10 +264,87 @@ def test_helper_skip_split_reconcile_per_script_seed_and_dedup() -> None:
         assert lr_row["code_values_by_script"]["cand_wrong_lr_noseed.py"] == 0.05
 
 
+def test_nan_divergence_convergence_dotfiles_and_bounded_timeout() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        (tmp / "input").mkdir()
+        (tmp / "input" / ".DS_Store").write_text("junk", encoding="utf-8")
+        mat = tmp / "materials"
+        mat.mkdir()
+        (mat / ".hidden.py").write_text("print('{\"rmse\": 0.0}')\n", encoding="utf-8")
+        (mat / "cand_nan.py").write_text(
+            "alpha = 0.01\nseed = 42\nprint('rmse: nan')\n",
+            encoding="utf-8",
+        )
+        (mat / "cand_conv.py").write_text(
+            "import json\nalpha = 0.01\nseed = 42\n"
+            "print(json.dumps({'rmse': 0.05, 'step_sizes': [0.2, 0.1, 0.05], 'errors': [0.04, 0.01, 0.0025], 'conservation_error': 1e-9}))\n",
+            encoding="utf-8",
+        )
+        (mat / "cand_hang.py").write_text("import time\ntime.sleep(5)\nprint('rmse: 0.05')\n", encoding="utf-8")
+        (mat / "case.json").write_text(
+            json.dumps({
+                "case_id": "ADV-NAN-CONV",
+                "paper_parameters": {"alpha": 0.01, "seed": 42},
+                "claimed_metrics": {"rmse": 0.05},
+                "tolerances": {"rmse": {"abs_tol": 0.005}},
+            }),
+            encoding="utf-8",
+        )
+        ap = tmp / "work" / "audit.json"
+        assert run_py(INSPECTOR, ["--out", str(ap), "--timeout", "1", "--work-dir", str(tmp / "work")], cwd=tmp).returncode == 0
+        aud = json.loads(ap.read_text(encoding="utf-8"))
+        assert all(not k.startswith(".") for k in aud["environment_snapshot"]["artifact_hashes"])
+        hang_rec = next(r for r in aud["execution_records"] if r["script"] == "cand_hang.py")
+        assert hang_rec["timed_out"] is True
+
+        assert run_py(DISCREPANCY, ["--audit-json", str(ap), "--out", str(tmp / "work" / "m.json"), "--build-result", "--out-dir", str(tmp / "output")], cwd=tmp).returncode == 0
+        res = json.loads((tmp / "output" / "result.json").read_text(encoding="utf-8"))
+        nan_comp = next(c for c in res["result"]["metric_comparisons"] if c["candidate_id"] == "cand_nan.py")
+        assert nan_comp["within_tolerance"] is False and nan_comp.get("non_finite_detected") is True
+        conv_comp = next(c for c in res["result"]["metric_comparisons"] if c["candidate_id"] == "cand_conv.py")
+        assert conv_comp["within_tolerance"] is True and "tolerance_sensitivity" in conv_comp
+        assert res["result"]["stability_diagnostics"]["cand_conv.py"]["empirical_convergence_order"] == 2.0
+        assert res["status"] == "partial"
+        assert run_py(VALIDATOR, ["--case-json", str(mat / "case.json"), "--audit-json", str(ap), "--out-dir", str(tmp / "output"), "--input-dir", str(mat)], cwd=tmp).returncode == 0
+
+        # Regression: strict RFC-8259 JSON (no NaN/Infinity literals), target=0.0 rel_tol bypass, negative/NaN tol, corrupt config, multi-line stdout_tail
+        raw_res_txt = (tmp / "output" / "result.json").read_text(encoding="utf-8")
+        json.loads(raw_res_txt, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"Non-RFC8259 JSON constant: {c}")))
+        sys.path.insert(0, str(SKILL_DIR / "scripts"))
+        from check_repro_discrepancy import compute_discrepancy_matrix
+        mat_zero = compute_discrepancy_matrix({
+            "target_metrics": {"err": 0.0, "loss": 1.0},
+            "tolerances": {"err": {"rel_tol": 0.05}, "loss": {"abs_tol": -0.1}},
+            "execution_records": [{"script": "s.py", "exit_code": 0, "parsed_json": {"err": 999.0, "loss": 1.0}}],
+        })
+        assert all(c["within_tolerance"] is False for c in mat_zero["metric_comparisons"])
+
+        # Corrupt config JSON warning + no duplicate case.json warning + multi-line stdout_tail evidence match
+        t2 = tmp / "t2"
+        (t2 / "input").mkdir(parents=True)
+        (t2 / "work").mkdir()
+        (t2 / "output").mkdir()
+        (t2 / "input" / "case.json").write_text("{corrupt_case", encoding="utf-8")
+        (t2 / "input" / "bad_cfg.json").write_text("{corrupt_cfg", encoding="utf-8")
+        (t2 / "input" / "solver_ml.py").write_text("print('line1')\nprint('{\"rmse\": 0.05}')\n", encoding="utf-8")
+        ap2 = t2 / "work" / "audit.json"
+        assert run_py(INSPECTOR, ["--input-dir", str(t2 / "input"), "--work-dir", str(t2 / "work"), "--out", str(ap2)]).returncode == 0
+        aud2 = json.loads(ap2.read_text(encoding="utf-8"))
+        case_warns = [w for w in aud2["parse_warnings"] if "case.json" in w]
+        cfg_warns = [w for w in aud2["parse_warnings"] if "bad_cfg.json" in w]
+        assert len(case_warns) == 1 and len(cfg_warns) == 1
+        assert run_py(DISCREPANCY, ["--audit-json", str(ap2), "--out", str(t2 / "work" / "m.json"), "--build-result", "--out-dir", str(t2 / "output")]).returncode == 0
+        v2 = run_py(VALIDATOR, ["--audit-json", str(ap2), "--out-dir", str(t2 / "output"), "--input-dir", str(t2 / "input")])
+        assert v2.returncode == 0
+        assert not any("verbatim_excerpt" in w for w in json.loads(v2.stdout)["warnings"])
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_flexible_discovery_and_missing_case_json()
     test_discrepancy_matrix_contract_and_validator_modes()
     test_per_script_attribution_stochastic_variance_and_clean_success()
     test_helper_skip_split_reconcile_per_script_seed_and_dedup()
+    test_nan_divergence_convergence_dotfiles_and_bounded_timeout()
     print("ALL_REPRO_V3_TESTS_PASSED")

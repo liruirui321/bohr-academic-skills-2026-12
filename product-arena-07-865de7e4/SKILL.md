@@ -47,7 +47,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B /skills/weekly-skill/scripts/audit_and_comp
   --out /app/work/latex_compile_audit.json --emit-result --out-dir /app/output
 ```
 - Deliver `result.json` + all fixed `.tex`/`.bib` files (and `.pdf` when compiled) honoring every `case.json["output_contract"]` field, with symmetric top-level keys and zero unrequested `.tar.gz`/`.png` sidecars.
-- Set `compile_passed: true` and `status: "success"` (`uncertainties: []`) **only** when the live compiler exited `0`, produced non-empty `.pdf`, and left `0` errors/unresolved refs; if TeX binaries or third-party `.cls`/fonts are absent, set `status: "partial"` and record the gap honestly alongside `reproducible_build_recipe`.
+- Set `compile_passed: true` and `status: "success"` (`uncertainties: []`) **only** when the live compiler exited `0`, produced non-empty `.pdf`, and left `0` errors/unresolved refs; if TeX binaries (`compiler_unavailable`) or third-party `.cls`/fonts are absent, set `status: "partial"` (never crash), and `"cannot_determine"` when zero `.tex` sources exist.
 
 ---
 

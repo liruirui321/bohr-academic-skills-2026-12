@@ -25,7 +25,6 @@ if _SCRIPTS_DIR not in sys.path:
 from audit_intro_materials import (  # noqa: E402
     ANCHOR_RE,
     AUTHOR_SEQ_RE,
-    BRACKET_CITE_RE,
     CHRONO_SENTENCE_RE,
     CLICHE_PATTERNS,
     CONTRAST_MARKERS_RE,
@@ -33,8 +32,11 @@ from audit_intro_materials import (  # noqa: E402
     MD_CITE_RE,
     SUPERLATIVE_PATTERNS,
     TEX_CITE_RE,
+    _is_hidden,
+    _load_json_dict,
     discover_case_json,
     discover_input_dir,
+    extract_bracket_cites,
     resolve_app_path,
 )
 
@@ -42,7 +44,7 @@ ALLOWED_STATUS = {"success", "partial", "cannot_determine", "failed"}
 ALLOWED_GAP_BASIS = {"shared_limitation", "uncovered_regime", "conflicting_findings", "author_judgment"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|lorem ipsum|placeholder)\b|\[insert\b", re.I)
 NUM_CHECK_RE = re.compile(r"(?<![A-Za-z0-9_.])([+-]?\d+(?:\.\d+)?%)(?![A-Za-z0-9_])")
-CITE_AY_RE = re.compile(r"\(([A-Z][A-Za-z\-']+(?:\s+(?:et\s+al\.|&|and)\s+[A-Z][A-Za-z\-']+)?,\s*(?:19|20)\d{2}[a-z]?)\)")
+CITE_AY_RE = re.compile(r"\(([A-Z\u4e00-\u9fff][^()]{1,120}?,\s*(?:19|20)\d{2}[a-z]?(?:\s*;\s*[A-Z\u4e00-\u9fff][^()]{1,120}?,\s*(?:19|20)\d{2}[a-z]?)*)\)")
 DRAFT_NAME_TOKENS = ("draft", "intro", "related")
 
 
@@ -70,7 +72,7 @@ def collect_corpus(input_dir: Path | None, audit_data: dict[str, Any] | None) ->
         chunks.append(json.dumps(audit_data, ensure_ascii=False))
     if input_dir and input_dir.is_dir():
         for p in sorted(input_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".json", ".bib", ".ris", ".txt", ".md", ".tex", ".csv", ".tsv"):
+            if p.is_file() and not _is_hidden(p, input_dir) and p.suffix.lower() in (".json", ".bib", ".ris", ".enw", ".txt", ".md", ".tex", ".csv", ".tsv"):
                 try:
                     txt = p.read_text(encoding="utf-8", errors="replace")
                     chunks.append(txt)
@@ -91,13 +93,10 @@ def validate(
     errors: list[str] = []
     warnings: list[str] = []
 
-    case_data: dict[str, Any] = {}
-    if case_json_path and case_json_path.is_file():
-        try:
-            case_data = json.loads(case_json_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            warnings.append(f"Could not parse case.json ({exc}); skipping case_id/contract check")
-    else:
+    case_data, case_err = _load_json_dict(case_json_path)
+    if case_err:
+        warnings.append(f"{case_err}; skipping case_id/contract check")
+    elif not case_json_path or not case_json_path.is_file():
         warnings.append("case.json not found; running schema-flexible validation")
 
     expected_case_id = str(case_data.get("case_id") or "").strip()
@@ -105,12 +104,9 @@ def validate(
     result_path = out_dir / "result.json"
     if not result_path.is_file():
         return {"valid": False, "errors": [f"Missing required {result_path}"], "warnings": warnings}
-    try:
-        res = json.loads(result_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return {"valid": False, "errors": [f"Invalid JSON in result.json: {exc}"], "warnings": warnings}
-    if not isinstance(res, dict) or not res:
-        return {"valid": False, "errors": ["result.json must be a non-empty JSON object"], "warnings": warnings}
+    res, res_err = _load_json_dict(result_path)
+    if res_err or not res:
+        return {"valid": False, "errors": [res_err or "result.json must be a non-empty JSON object"], "warnings": warnings}
 
     if expected_case_id and res.get("case_id") != expected_case_id:
         errors.append(f"case_id mismatch: expected {expected_case_id!r}, got {res.get('case_id')!r}")
@@ -132,19 +128,16 @@ def validate(
             elif fname not in res and fname not in body_dict:
                 warnings.append(f"output_contract field '{fname}' not found")
 
-    audit_data: dict[str, Any] | None = None
-    if audit_json_path and audit_json_path.is_file():
-        try:
-            audit_data = json.loads(audit_json_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            audit_data = None
+    audit_data, _ = _load_json_dict(audit_json_path)
+    audit_data = audit_data or None
 
-    supplied_ids = {str(r.get("ref_id")) for r in (audit_data or {}).get("supplied_references", []) if isinstance(r, dict) and r.get("ref_id")}
-    if not supplied_ids:
+    supplied_refs = [r for r in (audit_data or {}).get("supplied_references", []) if isinstance(r, dict) and r.get("ref_id")]
+    if not supplied_refs:
         for rk in ("references", "literature", "papers", "bibliography"):
             for r in (case_data.get(rk) if isinstance(case_data.get(rk), list) else []):
                 if isinstance(r, dict) and (rid := r.get("ref_id") or r.get("id") or r.get("key")):
-                    supplied_ids.add(str(rid))
+                    supplied_refs.append({**r, "ref_id": str(rid)})
+    supplied_ids = {str(r["ref_id"]) for r in supplied_refs}
 
     cov = body_dict.get("citation_coverage_audit", {})
     if isinstance(cov, dict):
@@ -182,13 +175,29 @@ def validate(
         for blob in (intro_txt, rw_txt):
             inline_keys.extend(x.strip() for m in TEX_CITE_RE.finditer(blob) for x in m.group(1).split(",") if x.strip())
             inline_keys.extend(m.group(1).strip() for m in MD_CITE_RE.finditer(blob))
-            inline_keys.extend(x.strip() for m in BRACKET_CITE_RE.finditer(blob) for x in m.group(1).split(",") if x.strip())
+            inline_keys.extend(extract_bracket_cites(blob, supplied_ids))
         for cid in dict.fromkeys(inline_keys):
             if cid not in supplied_ids:
                 errors.append(f"Hallucinated inline citation key '{cid}' in draft_sections not in supplied_references")
-        if not supplied_ids:
-            for m in CITE_AY_RE.finditer(intro_txt + " " + rw_txt):
-                errors.append(f"Hallucinated author-year citation '({m.group(1)})' with empty supplied_references")
+            elif isinstance(cov, dict) and isinstance(cov.get("cited_ref_ids"), list) and cid not in cov["cited_ref_ids"]:
+                warnings.append(f"Inline key '{cid}' in draft_sections missing from citation_coverage_audit.cited_ref_ids")
+        for m in CITE_AY_RE.finditer(intro_txt + " " + rw_txt):
+            for part in m.group(1).split(";"):
+                ym = re.match(r"^(.+?),\s*((?:19|20)\d{2})[a-z]?$", part.strip())
+                if not ym:
+                    continue
+                auth_raw, yr = ym.group(1).strip().lower(), ym.group(2)
+                surname = re.split(r"[\s,&]+", re.sub(r"\bet\s+al\.?", "", auth_raw).strip())[0]
+                if not supplied_ids:
+                    errors.append(f"Hallucinated author-year citation '({part.strip()})' with empty supplied_references")
+                else:
+                    matched = any(
+                        str(r.get("year", "")).strip() == yr
+                        and (surname in str(r.get("authors") or r.get("author") or r.get("ref_id") or "").lower())
+                        for r in supplied_refs
+                    )
+                    if not matched:
+                        errors.append(f"Hallucinated author-year citation '({part.strip()})' not matched in supplied_references")
         if not intro_txt.strip() or not rw_txt.strip():
             warnings.append("draft_sections.introduction_text and related_work_text should both be non-empty")
         for cp in CLICHE_PATTERNS:
