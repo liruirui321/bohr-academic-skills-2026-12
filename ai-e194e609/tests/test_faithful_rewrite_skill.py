@@ -198,3 +198,73 @@ def test_validator_conservation_and_negative_qa(tmp_path: Path) -> None:
     # Unrequested sidecar in output dir
     (out_dir / "sidecar.tar.gz").write_bytes(b"junk")
     assert run_cli(VALIDATE, ["--out-dir", str(out_dir)]).returncode != 0
+
+
+def test_factual_anchor_diff_unit_drift_stats_obs_causal_and_corrupt_guards(tmp_path: Path) -> None:
+    (tmp_path / "input").mkdir()
+    (tmp_path / "input" / "._case.json").write_bytes(b"\x00\x05")
+    mat = tmp_path / "materials"
+    docx_p = mat / "C02_adv.docx"
+    make_docx(
+        docx_p,
+        paragraphs=[
+            {"style": "Heading1", "text": "1. 方法", "runs": [{"text": "1. 方法"}]},
+            {"runs": [{"text": "本研究为自然梯度观察性样带调查，仍需控制实验验证。"}]},
+            {"comment_id": "1", "runs": [{"text": "[E01] 在低温与强辐射的双重驱动下，沿 2800–4400 m 海拔梯度，防护等级 IP66 传感器精度为 0.5 mm（R² = 0.62，P < 0.001），δ13C 变化为 1.9‰ [4]。", "highlight": "yellow"}]},
+        ],
+        comments=[("1", "E01")],
+    )
+    (mat / "case.json").write_text(json.dumps({"case_id": "C02", "material": {"path": "C02_adv.docx"}}), encoding="utf-8")
+    ext_p, md_p, out_d = tmp_path / "work" / "ext.json", tmp_path / "work" / "audit.md", tmp_path / "out"
+    res = run_cli(EXTRACT, ["--out", str(ext_p), "--md-out", str(md_p), "--emit-result", "--out-dir", str(out_d)], cwd=tmp_path)
+    assert res.returncode == 0, res.stderr
+    ext = json.loads(ext_p.read_text(encoding="utf-8"))
+    assert ext["observational_context"]["detected"] is True
+    fa = ext["targets"][0]["fact_anchors"]
+    assert "IP66" in fa["technical_codes"] and "δ13C" in fa["technical_codes"]
+    assert "66" not in fa["numbers_and_units"] and "13" not in fa["numbers_and_units"]
+    assert "R² = 0.62" in fa["statistical_tests"] and "P < 0.001" in fa["statistical_tests"]
+    assert "Side-by-Side Target Anchor Ledger" in md_p.read_text(encoding="utf-8")
+    assert run_cli(VALIDATE, ["--out-dir", str(out_d), "--extracted", str(ext_p)], cwd=tmp_path).returncode == 0
+
+    base = json.loads((out_d / "result.json").read_text(encoding="utf-8"))
+    good_rw = copy.deepcopy(base)
+    good_rw["result"]["rewrites"][0]["action"] = "保真改写"
+    good_rw["result"]["rewrites"][0]["replacement_text"] = "伴随低温与强辐射条件，沿 2800–4400 m 海拔梯度，防护等级 IP66 传感器精度保持 0.5 mm（R² = 0.62，P < 0.001），δ13C 变化为 1.9‰ [4]。"
+    assert validate_rewrite_output.validate(good_rw, ext)["valid"] is True
+
+    # Unit drift (0.5 mm -> 0.5 cm) must fail
+    bad_unit = copy.deepcopy(good_rw)
+    bad_unit["result"]["rewrites"][0]["replacement_text"] = bad_unit["result"]["rewrites"][0]["replacement_text"].replace("0.5 mm", "0.5 cm")
+    assert validate_rewrite_output.validate(bad_unit, ext)["valid"] is False
+
+    # Accidental new ungrounded number (10%) must fail
+    bad_num = copy.deepcopy(good_rw)
+    bad_num["result"]["rewrites"][0]["replacement_text"] += " 误差下降 10%。"
+    assert validate_rewrite_output.validate(bad_num, ext)["valid"] is False
+
+    # Dropped statistical test (P < 0.001) must fail
+    bad_stat = copy.deepcopy(good_rw)
+    bad_stat["result"]["rewrites"][0]["replacement_text"] = bad_stat["result"]["rewrites"][0]["replacement_text"].replace("，P < 0.001", "")
+    assert validate_rewrite_output.validate(bad_stat, ext)["valid"] is False
+
+    # Observational causal leap ('共同驱动') must fail
+    bad_causal = copy.deepcopy(good_rw)
+    bad_causal["result"]["rewrites"][0]["replacement_text"] = bad_causal["result"]["rewrites"][0]["replacement_text"].replace("伴随低温与强辐射条件", "低温与强辐射共同驱动结果")
+    assert validate_rewrite_output.validate(bad_causal, ext)["valid"] is False
+
+    # Corrupt & non-dict JSON + NaN guards + corrupt --config
+    bad_j = tmp_path / "bad.json"
+    bad_j.write_text("[1,2]", encoding="utf-8")
+    assert extract_rewrite_targets.extract(bad_j)["status"] == "failed"
+    cfg_bad = tmp_path / "bad_cfg.json"
+    cfg_bad.write_text("[1,2]", encoding="utf-8")
+    cfg_ext = tmp_path / "work" / "cfg_ext.json"
+    assert run_cli(EXTRACT, ["--input-dir", str(mat), "--config", str(cfg_bad), "--out", str(cfg_ext)], cwd=tmp_path).returncode == 0
+    ce = json.loads(cfg_ext.read_text(encoding="utf-8"))
+    assert ce["status"] == "partial" and ce["parse_warnings"]
+    bad_nan = copy.deepcopy(good_rw)
+    bad_nan["result"]["rewrites"][0]["issues_addressed"] = float("nan")
+    assert validate_rewrite_output.validate(bad_nan, ext)["valid"] is False
+    (out_d / "result.json").write_text("{corrupt", encoding="utf-8")
+    assert run_cli(VALIDATE, ["--out-dir", str(out_d)]).returncode == 1

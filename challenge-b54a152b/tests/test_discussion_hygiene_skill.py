@@ -18,6 +18,10 @@ EXTRACT = SKILL_DIR / "scripts" / "extract_draft_inputs.py"
 VALIDATE = SKILL_DIR / "scripts" / "validate_draft_output.py"
 EXAMPLE_REC = SKILL_DIR / "examples" / "synthetic_walkthrough_record.json"
 
+sys.path.insert(0, str(SKILL_DIR / "scripts"))
+import extract_draft_inputs  # noqa: E402
+import validate_draft_output  # noqa: E402
+
 
 def run_cli(script: Path, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -201,3 +205,60 @@ def test_w2_missing_material_corrupt_json_and_list_rejection(tmp_path: Path) -> 
         dp.write_text(bad_list, encoding="utf-8")
         p = run_cli(VALIDATE, ["--draft", str(dp)])
         assert p.returncode == 1, p.stdout
+
+
+def test_matrix_num_fix_mechanism_overclaim_redundancy_and_corrupt_guards(tmp_path: Path) -> None:
+    (tmp_path / "input").mkdir()
+    (tmp_path / "input" / "._input.json").write_bytes(b"\x00\x05")
+    mat = tmp_path / "materials"
+    mat.mkdir()
+    (mat / "evidence.json").write_text(json.dumps({
+        "design": "500 mL 摇瓶三重复平行对照",
+        "biomass": {"E04_OD600": 4.21, "WT_OD600": 4.18, "status": "OD600 分别为 4.21 与 4.18，两组生物量无显著差异（P = 0.68）"},
+        "product": {"diff_point_estimate": "+6.3 g/L", "ci_95": "5.4–7.2 g/L", "p_value": 0.001},
+        "mechanism": "前体分流改善属已知假设方向，但尚未开展同位素示踪实验实证",
+        "scale_up_boundary": "仅在 500 mL 摇瓶测定，尚未开展 5 L 放大验证",
+        "next_step": "后续拟开展 5 L 反应器放大试验。",
+    }, ensure_ascii=False), encoding="utf-8")
+    (mat / "outline.md").write_text("- 对比产物与生物量\n- 待核实：是否受空调温漂影响？", encoding="utf-8")
+    (mat / "input.json").write_text(json.dumps({"case_id": "DW01-ADV", "task": "起草350—500字中文讨论", "materials": ["materials/evidence.json", "materials/outline.md"]}, ensure_ascii=False), encoding="utf-8")
+
+    ext_p, md_p, out_d = tmp_path / "work" / "ext.json", tmp_path / "work" / "audit.md", tmp_path / "out"
+    assert run_cli(EXTRACT, ["--out", str(ext_p), "--md-out", str(md_p), "--emit-result", "--out-dir", str(out_d)], cwd=tmp_path).returncode == 0
+    ext = json.loads(ext_p.read_text(encoding="utf-8"))
+    nums = ext["established_facts"]["verified_numbers"]
+    assert "n: 500" not in nums and "600 分" not in nums
+    assert "+6.3 g/L" in nums and "500 mL" in nums and "5 L" in nums
+    assert ext["limitation_completeness"]["speculative_mechanism"] is True
+    assert any(m["item_id"].startswith("B-") for m in ext["result_to_discussion_matrix"])
+    assert "Result-to-Discussion Alignment Matrix" in md_p.read_text(encoding="utf-8")
+
+    good_draft = (
+        "本研究在 500 mL 摇瓶三重复平行对照中观察到，工程菌产物浓度净提高 +6.3 g/L（95% CI 5.4–7.2 g/L，P = 0.001），"
+        "而两组菌体生物量 OD600 分别为 4.21 与 4.18，未见显著差异（P = 0.68），表明产量提升主要来源于单菌合成效率而非生物量累积。"
+        "从机制上看，前体分流基因过表达可能有助于提升胞内碳流分配并强化产物合成通路，但具体代谢节点调控强度仍属推测，"
+        "目前尚未开展同位素示踪或代谢流组实验实证。在实验边界方面，当前观测结果均基于 500 mL 摇瓶小试条件获得，"
+        "尚未开展 5 L 及以上生物反应器放大验证，因此相关工艺参数在不同传质与溶氧控制尺度下的表现仍有待确认。"
+        "后续研究拟在 5 L 发酵罐中开展溶氧控制补料放大试验，并结合 13C 代谢流分析验证前体分流假设。"
+    )
+    assert validate_draft_output.validate(good_draft, ext)["valid"] is True
+
+    # Speculative mechanism overclaim (including '首次证明机制') & universal overclaim must fail with concrete revision_patches
+    bad_mech = validate_draft_output.validate(good_draft + " 以上结果充分证实了前体分流基因直接调控代谢通量的分子机制。", ext)
+    assert bad_mech["valid"] is False and any(p["issue_type"] == "mechanism_overclaim" for p in bad_mech["revision_patches"])
+    bad_mech2 = validate_draft_output.validate(good_draft + " 本工作首次证明机制通路决定了最终产物浓度。", ext)
+    assert bad_mech2["valid"] is False and any(p["issue_type"] == "mechanism_overclaim" for p in bad_mech2["revision_patches"])
+
+    bad_univ = validate_draft_output.validate(good_draft + " 该方案普遍适用于所有工业规模发酵体系。", ext)
+    assert bad_univ["valid"] is False and any(p["issue_type"] == "universal_overclaim" for p in bad_univ["revision_patches"])
+
+    # Duplicate clause redundancy audit
+    dup_clause = "该结果反映单菌合成效率提升而非菌体生物量累积变化。"
+    red = validate_draft_output.validate(good_draft + dup_clause + dup_clause, ext)
+    assert any(p["issue_type"] == "redundancy_duplicate_clause" for p in red["revision_patches"])
+
+    # Corrupt & non-dict JSON guards
+    (out_d / "result.json").write_text("[1, 2]", encoding="utf-8")
+    assert validate_draft_output.validate_result_bundle(out_d, ext, None)["valid"] is False
+    (out_d / "result.json").write_text("{broken", encoding="utf-8")
+    assert run_cli(VALIDATE, ["--out-dir", str(out_d)]).returncode == 1

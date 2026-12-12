@@ -385,6 +385,72 @@ def test_w11_blind_sim_regressions() -> None:
         assert any(u["issue_type"] == "query_drift" and u.get("source_db") == "wos_local" for u in tm["uncertainties"])
 
 
+def test_w16b_prisma_flow_boolean_lang_cnki_drift_and_zero_fabrication() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        in_dir, out_dir = tmp / "input", tmp / "output"
+        in_dir.mkdir(); out_dir.mkdir()
+        (in_dir / ".DS_Store").write_bytes(b"\x00\x01")
+        (in_dir / "._case.json").write_bytes(b"\x00\x05")
+        (in_dir / "case.json").write_text(json.dumps({
+            "case_id": "W16B-CROWN",
+            "query_plan": {
+                "concepts": [
+                    {"term": "solid electrolyte", "synonyms": ["solid-state electrolyte"], "mesh": "Solid Electrolytes", "emtree": "solid electrolyte"},
+                    "dendrite suppression OR dendrite growth",
+                ],
+                "year_range": [2021, 2025],
+                "languages": ["English", "Chinese"],
+                "target_databases": ["pubmed_local", "scopus_local", "wos_local", "ieee_local", "cnki_export", "embase_local"],
+            },
+            "database_responses": [
+                {"source_db": "pubmed_local", "query_string": "solid electrolyte[tiab] AND dendrite[tiab]", "degradation_status": "offline_snapshot_only", "records": [{"id": "P1", "title": "<i>In situ</i> Dendrite Suppression Study", "authors": ["Zhang W"], "year": 2024, "pmid": "777001"}]},
+                {"source_db": "scopus_local", "query_string": "TI='solid electrolyte'", "degradation_status": "offline_snapshot_only", "records": [{"id": "S1", "title": "In situ Dendrite Suppression Study", "authors": ["Zhang, W."], "year": 2024, "doi": "10.1016/j.syn.1"}]},
+            ],
+        }), encoding="utf-8")
+        mp, mdp = tmp / "work" / "m.json", tmp / "work" / "m.md"
+        assert run_py(MERGER, ["--input-dir", str(in_dir), "--out", str(mp), "--md-out", str(mdp), "--emit-result", "--out-dir", str(out_dir)]).returncode == 0
+        m = json.loads(mp.read_text(encoding="utf-8"))
+        assert not any(f["path"].startswith(".") for f in m["files_inventory"])
+        assert m["merge_summary"]["duplicates_merged_count"] == 1 and m["merge_summary"]["merged_unique_records"] == 1
+        pf = m["merge_summary"]["prisma_reconciliation"]["prisma_flow"]
+        assert pf["prisma_equation_ok"] is True and pf["identified_total"] - pf["duplicates_removed"] == pf["records_screened"]
+        qa = m["query_adaptations"]
+        assert 'Solid Electrolytes"[mh]' in qa["pubmed_local"] and "english[la]" in qa["pubmed_local"]
+        assert "LANGUAGE(english OR chinese)" in qa["scopus_local"] and "LA=(English OR Chinese)" in qa["wos_local"]
+        assert "'solid electrolyte'/exp" in qa["embase_local"]
+        assert any(u["issue_type"] == "query_drift" and u.get("source_db") == "scopus_local" for u in m["uncertainties"])
+        assert "PRISMA Flow" in mdp.read_text(encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--merge-json", str(mp), "--out-dir", str(out_dir)]).returncode == 0
+        res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+        # Fabricated title must fail
+        bad_t = json.loads(json.dumps(res))
+        bad_t["result"]["merged_records"][0]["title"] = "Completely Fabricated Phantom Study 2099"
+        (out_dir / "result.json").write_text(json.dumps(bad_t), encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--merge-json", str(mp), "--out-dir", str(out_dir)]).returncode == 1
+        # Fabricated DOI with real title must fail
+        bad_d = json.loads(json.dumps(res))
+        bad_d["result"]["merged_records"][0]["doi"] = "10.9999/fabricated.doi.999"
+        (out_dir / "result.json").write_text(json.dumps(bad_d), encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--merge-json", str(mp), "--out-dir", str(out_dir)]).returncode == 1
+        # Broken second PRISMA equation (screened != included + excluded) must fail even if prisma_equation_ok=True
+        bad_p = json.loads(json.dumps(res))
+        bad_p["result"]["merge_summary"]["prisma_reconciliation"]["prisma_flow"]["records_included_primary"] = 99
+        (out_dir / "result.json").write_text(json.dumps(bad_p), encoding="utf-8")
+        assert run_py(VALIDATOR, ["--case-json", str(in_dir / "case.json"), "--merge-json", str(mp), "--out-dir", str(out_dir)]).returncode == 1
+
+        # Corrupt case.json -> non-empty fallback case_id + parse_warnings + parse_error in slog & uncertainties
+        cor_in = tmp / "corrupt_case"
+        cor_in.mkdir()
+        (cor_in / "case.json").write_text("{corrupt", encoding="utf-8")
+        cm_p = tmp / "corrupt_m.json"
+        assert run_py(MERGER, ["--input-dir", str(cor_in), "--out", str(cm_p)]).returncode == 0
+        cm = json.loads(cm_p.read_text(encoding="utf-8"))
+        assert cm["case_id"] == "corrupt_case" and cm["parse_warnings"]
+        assert any(s.get("parse_error") for s in cm["source_execution_log"])
+        assert any(u.get("issue_type") == "source_degradation" for u in cm["uncertainties"])
+
+
 if __name__ == "__main__":
     test_harbor_compliance()
     test_positive_and_negatives()
@@ -394,3 +460,4 @@ if __name__ == "__main__":
     test_retraction_in_directionality_and_malformed_resilience()
     test_w11_blind_sim_regressions()
     test_wos_ieee_prisma_homonym_and_resilient_fallback()
+    test_w16b_prisma_flow_boolean_lang_cnki_drift_and_zero_fabrication()

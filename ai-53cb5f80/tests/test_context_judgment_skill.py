@@ -214,3 +214,84 @@ def test_validator_positive_negative_and_sidecar_hygiene(tmp_path: Path) -> None
 
     (out_dir / "extra_bloat.tar.gz").write_bytes(b"junk")
     assert run_cli(VALIDATE, ["--out-dir", str(out_dir)]).returncode != 0
+
+
+def test_cross_section_conflict_provenance_md_emit_and_corrupt_guards(tmp_path: Path) -> None:
+    # Adversarial: ._AppleDouble + .DS_Store in input/, real case in materials/
+    (tmp_path / "input").mkdir()
+    (tmp_path / "input" / ".DS_Store").write_bytes(b"\x00\x01")
+    (tmp_path / "input" / "._case.json").write_bytes(b"\x00\x05")
+    mat = tmp_path / "materials"
+    docx_p = mat / "C02_adv.docx"
+    make_docx(
+        docx_p,
+        paragraphs=[
+            {"style": "Heading1", "text": "1. 研究方法", "runs": [{"text": "1. 研究方法"}]},
+            {"runs": [{"text": "本研究为单季观察性调查，未设控制实验，限于成人样本。"}]},
+            {"style": "Heading1", "text": "2. 讨论与建议", "runs": [{"text": "2. 讨论与建议"}]},
+            {"comment_id": "1", "runs": [{"text": "建议相关管理部门全面推行夜间强化干预方案，重塑临床干预路径。", "highlight": "yellow"}]},
+            {"comment_id": "2", "runs": [{"text": "客观而言，这不仅深化了理论认知，更折射出复杂而多维的耦合关联。", "highlight": "yellow"}]},
+            {"comment_id": "3", "runs": [{"text": "本研究中顽固性高血压的界定不在于单次读数，而在于联合足量三种药物 4 周后动态血压均值未达标。", "highlight": "yellow"}]},
+        ],
+        comments=[("1", "C02-1"), ("2", "C02-2"), ("3", "C02-3")],
+    )
+    (mat / "case.json").write_text(json.dumps({"case_id": "C02", "material": {"path": "C02_adv.docx"}}), encoding="utf-8")
+    ext_p, md_p, out_d = tmp_path / "work" / "ext.json", tmp_path / "work" / "rep.md", tmp_path / "out"
+    res = run_cli(EXTRACT, ["--out", str(ext_p), "--md-out", str(md_p), "--emit-result", "--out-dir", str(out_d)], cwd=tmp_path)
+    assert res.returncode == 0, res.stderr
+    ext = json.loads(ext_p.read_text(encoding="utf-8"))
+    c1, c2, c3 = ext["candidates"]
+    assert c1["ambiguity_grade"] == "high" and len(c1["cross_section_conflicts"]) >= 1
+    assert c2["zero_info_deletion_flag"] is True
+    assert "formal_exclusive_definition" in c3["protected_register_cues"]
+    assert len(ext["provenance_matrix"]) == 3 and len(ext["section_summary"]) >= 2
+    assert "Multi-Source Provenance & Ambiguity Matrix" in md_p.read_text(encoding="utf-8")
+    assert run_cli(VALIDATE, ["--out-dir", str(out_d), "--extracted", str(ext_p)], cwd=tmp_path).returncode == 0
+
+    # Generic boundary_protection & NaN must fail validator
+    res_obj = json.loads((out_d / "result.json").read_text(encoding="utf-8"))
+    bad_bp = copy.deepcopy(res_obj)
+    bad_bp["result"]["candidates"][2]["boundary_protection"]["protected_function"] = "保留核心论题"
+    assert validate_judgment_output.validate(bad_bp, ext)["valid"] is False
+    bad_bp["result"]["candidates"][2]["boundary_protection"]["protected_function"] = float("nan")
+    assert validate_judgment_output.validate(bad_bp, ext)["valid"] is False
+
+    # Corrupt & non-dict JSON guards + corrupt --config + English causal-vs-observational conflict
+    bad_j = tmp_path / "bad_case.json"
+    bad_j.write_text("[1, 2, 3]", encoding="utf-8")
+    assert extract_docx_candidates.extract(bad_j)["status"] == "failed"
+    (out_d / "result.json").write_text("{broken json", encoding="utf-8")
+    assert run_cli(VALIDATE, ["--out-dir", str(out_d)]).returncode == 1
+
+    cfg_bad = tmp_path / "bad_cfg.json"
+    cfg_bad.write_text("{bad cfg", encoding="utf-8")
+    en_docx = mat / "C02_adv.docx"
+    make_docx(en_docx, paragraphs=[
+        {"style": "Heading1", "text": "1. Methods", "runs": [{"text": "1. Methods"}]},
+        {"runs": [{"text": "This retrospective cross-sectional survey is observational only."}]},
+        {"comment_id": "1", "runs": [{"text": "Our results demonstrated causal mechanism linking X to Y.", "highlight": "yellow"}]},
+    ], comments=[("1", "EN-1")])
+    en_ext = tmp_path / "work" / "en_ext.json"
+    assert run_cli(EXTRACT, ["--input-dir", str(mat), "--config", str(cfg_bad), "--out", str(en_ext)], cwd=tmp_path).returncode == 0
+    ed = json.loads(en_ext.read_text(encoding="utf-8"))
+    assert ed["status"] == "partial" and ed["parse_warnings"]
+    assert ed["candidates"][0]["ambiguity_grade"] == "high" and ed["candidates"][0]["cross_section_conflicts"]
+
+    # Standalone retrospective + demonstrated causal AND correlational + causal mechanism -> verdict=='应修改'
+    for tag, design_txt, claim_txt in (
+        ("ret", "This study was a retrospective analysis of medical charts.", "Our results demonstrated causal impact of treatment A."),
+        ("cor", "This study was a correlational analysis of classroom logs.", "These findings prove a causal mechanism driving engagement."),
+    ):
+        sub_in, sub_out = tmp_path / f"in_{tag}", tmp_path / f"out_{tag}"
+        make_docx(sub_in / f"{tag}.docx", paragraphs=[
+            {"style": "Heading1", "text": "1. Methods", "runs": [{"text": "1. Methods"}]},
+            {"runs": [{"text": design_txt}]},
+            {"comment_id": "1", "runs": [{"text": claim_txt, "highlight": "yellow"}]},
+        ], comments=[("1", f"{tag.upper()}-1")])
+        (sub_in / "case.json").write_text(json.dumps({"case_id": tag.upper(), "material": {"path": f"{tag}.docx"}}), encoding="utf-8")
+        sub_ext = tmp_path / f"ext_{tag}.json"
+        assert run_cli(EXTRACT, ["--input-dir", str(sub_in), "--out", str(sub_ext), "--emit-result", "--out-dir", str(sub_out)]).returncode == 0
+        se = json.loads(sub_ext.read_text(encoding="utf-8"))
+        sr = json.loads((sub_out / "result.json").read_text(encoding="utf-8"))
+        assert se["candidates"][0]["cross_section_conflicts"] and se["candidates"][0]["ambiguity_grade"] == "high"
+        assert sr["result"]["candidates"][0]["verdict"] == "应修改"
