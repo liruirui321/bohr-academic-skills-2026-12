@@ -2,9 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Academic Faithful Rewrite Output Contract",
   "type": "object",
-  "required": ["case_id", "result", "evidence", "status", "uncertainties"],
+  "required": ["case_id", "status", "status_reason", "result", "evidence", "uncertainties"],
   "properties": {
     "case_id": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["success", "partial", "cannot_determine", "failed", "成功", "部分完成", "无法判断", "失败"] },
+    "status_reason": { "type": "string", "minLength": 1 },
     "result": {
       "type": "object",
       "required": ["rewrites", "summary"],
@@ -97,7 +99,6 @@
         }
       }
     },
-    "status": { "type": "string", "enum": ["成功", "部分完成", "无法判断", "失败"] },
     "uncertainties": { "type": "array", "items": { "type": "string" } }
   }
 }

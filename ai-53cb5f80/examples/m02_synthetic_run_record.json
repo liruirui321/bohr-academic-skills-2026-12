@@ -154,11 +154,11 @@
       "source_file": "P01_synthetic.docx",
       "source_sha256": "e6fbdc988ec39cb78eea132caa5900df66628a03b8a932de39a16552df4462eb",
       "sha256_matched": true,
-      "extractor_version": "2.0.0",
+      "extractor_version": "2.1.0",
       "reproducibility": {
         "skill_name": "academic-ai-context-judgment",
         "python_version": "Python 3 stdlib only",
-        "model": "deterministic_script_plus_skill_v1",
+        "model": "deterministic_script_plus_skill_v2",
         "random_setting": "deterministic_extraction_and_validation",
         "synthetic_example": true
       },
@@ -171,7 +171,8 @@
         { "candidate_id": "P01-6", "location": "P9", "verdict": "应修改" }
       ]
     },
-    "status": "成功",
+    "status": "success",
+    "status_reason": "All 6 synthetic candidates extracted, judged with binary verdicts and entity-anchored boundaries, and validated with 0 errors.",
     "uncertainties": [
       "synthetic_example=true：因官方 Wenyon 公开包未附带 P01_公开开发案例.docx，本记录基于合成示例运行生成，仅用于流程与格式复现验证。"
     ]
