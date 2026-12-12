@@ -32,28 +32,29 @@ Verify in `/app/work/inspection.json`:
 
 ## Step 2 — Populate Verified Surgical `/app/work/edit_plan.json`
 
-Visually inspect the pinned `base_image` alongside `task.md` and `reference.png`, then populate `edits[]` in `/app/work/edit_plan.json`:
+Visually inspect the pinned `base_image` (or `svg_dom`/`scene_dom` in `inspection.json`) alongside `task.md` and `reference.png`, then populate `edits[]` and any `locked_ids` in `/app/work/edit_plan.json`:
 - `composite_crop`: Replace a local legend, panel, or object using `source_image` + `source_bbox` -> target `bbox` (`key_bg`, `feather_px` optional);
-- `recolor`: Recolor a target object inside `bbox` (`target_color` `#RRGGBB`, optional `source_color`) while preserving shading and panel background;
-- `material_finish`: Apply local surface material (`metallic`/`glossy`/`matte`/`hatched`) strictly inside `bbox`;
-- `shape_replace`: Replace a schematic marker/swatch inside `bbox` (`shape`, `target_color`, optional `label`);
-- `restore_region`: Recover a protected region's exact pixels from an earlier confirmed version (`source_image`);
+- `recolor`: Recolor a target object inside `bbox` or `target_ids` (`target_color` `#RRGGBB`, optional `source_color`) while preserving shading and panel background;
+- `material_finish`: Apply local surface material (`metallic`/`glossy`/`matte`/`hatched`) strictly inside `bbox` or `target_ids`;
+- `shape_replace`: Replace a schematic marker/swatch inside `bbox` or `target_ids` (`shape`, `target_color`, optional `label`);
+- `text_update` / `attribute_edit`: Surgically update text or attributes on SVG/JSON `target_ids` without touching non-target nodes or `viewBox`/`<style>`;
+- `restore_region`: Recover a protected region's exact pixels or SVG subtree from an earlier confirmed version (`source_image`);
 - `apply_candidate_patch`: When `capability_scope.json` authorizes generative editing for complex organic edits, composite ONLY `bbox` from the candidate image onto the pinned `base_image`.
 
 ---
 
-## Step 3 — Apply Surgical Edits, Bit-Exact Pixel Lock & Deliverables
+## Step 3 — Apply Surgical Edits, Freeze-Zone Guard & Deliverables
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/apply_local_versioned_edit.py \
   --plan-json /app/work/edit_plan.json \
   --out-dir /app/output
 ```
-This script pins `base_image`, executes declared `edits[]`, hard-locks 100% of pixels outside `edit_bboxes` to `base_image` via C-speed compositing, saves `figure.png` with exact `(W, H)`, builds side-by-side `before_after.png`, writes lineage-complete `changes.md`, saves `edit_manifest.json` to `/app/work/` (not `/app/output/`), and emits symmetric `/app/output/result.json`.
+This script saves a pre-edit rollback snapshot (`rollback_snapshot.*`), `version_diff_report.json`, and `edit_manifest.json` to `/app/work/`, pins `base_image`, executes localized raster or SVG/JSON DOM edits (`target_ids` + SHA-256 hash diff), blocks `locked_ids` mutations, hard-locks 100% of pixels outside `edit_bboxes`, verifies multi-round `v1->v2->v3` prior-edit hashes honestly, and emits `figure.png`, `before_after.png`, `changes.md`, and symmetric `result.json` (zero output sidecars).
 
 ---
 
-## Step 4 — Run 10-Point Pixel-Invariance & Lineage Audit
+## Step 4 — Run 12-Point Pixel-Invariance, DOM & Anti-Dishonesty Audit
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/audit_versioned_edit_output.py \
@@ -61,6 +62,6 @@ python3 -B /skills/weekly-skill/scripts/audit_versioned_edit_output.py \
   --out-dir /app/output \
   --out /app/work/audit_report.json
 ```
-Resolve any non-zero exit (missing contract keys/files, unrequested output sidecars, copied path-spec dicts, wrong `base_version`/`base_image`, dimension mismatch, any pixel drift outside `edit_bboxes` or inside `protected_regions`, zero-change no-op edits, or missing `prior_confirmed_edits`) until exit code `0`. Visually inspect `figure.png` and `before_after.png` before concluding.
+Resolve any non-zero exit (missing contract keys/files, unrequested output sidecars, corrupt XML/JSON, wrong `base_version`/`base_image`, dimension mismatch, pixel drift outside `edit_bboxes` or inside `protected_regions`, unauthorized non-target/locked DOM or `viewBox` mutation, zero-change no-op edits, or dishonest `prior_confirmed_edits` claims) until exit code `0`. Visually inspect `figure.png` and `before_after.png` before concluding.
 
 For detailed pinning heuristics and compositing options, see [versioned-edit-playbook.md](references/versioned-edit-playbook.md).

@@ -75,7 +75,7 @@ def test_harbor_compliance_and_budgets() -> None:
     sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     n_lines, n_bytes = len(sm.splitlines()), len(sm.encode("utf-8"))
     assert 65 <= n_lines <= 72, f"SKILL.md lines={n_lines}"
-    assert n_bytes <= 5400, f"SKILL.md bytes={n_bytes}"
+    assert n_bytes <= 5000, f"SKILL.md bytes={n_bytes}"
     assert "--case-json /input/case.json" not in sm
     assert "--input-dir /input" not in sm
     assert "/skills/weekly-skill/scripts/" in sm
@@ -83,7 +83,7 @@ def test_harbor_compliance_and_budgets() -> None:
     assert fm and all(k in fm.group(1) for k in ("name:", "version:", "description:"))
 
     py_lines = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in (SKILL_DIR / "scripts").glob("*.py"))
-    assert py_lines <= 880, f"scripts/*.py total={py_lines} > 880"
+    assert py_lines <= 835, f"scripts/*.py total={py_lines} > 835"
     assert (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").strip() == "https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-c6011c12"
     for schema in ("config-schema.json", "output-schema.json"):
         json.loads((SKILL_DIR / "references" / schema).read_text(encoding="utf-8"))
@@ -250,3 +250,99 @@ def test_css3_colors_target_id_bg_skip_missing_asset_and_plain_contract(tmp_path
     rm["status"] = "success"; rm["uncertainties"] = []
     (om / "result.json").write_text(json.dumps(rm), encoding="utf-8")
     assert run_cli(AUDIT, ["--case-json", str(cm / "case.json"), "--out-dir", str(om)]).returncode == 1
+
+
+def test_mplstyle_fontsize_consistency_corrupt_guards_and_substring_terms(tmp_path: Path) -> None:
+    # 1. mplstyle + role-based font-size drift + gridline + substring terms.csv
+    c = tmp_path / "mpl_case"
+    (c / "series").mkdir(parents=True)
+    (c / "series" / "pub.mplstyle").write_text("font.family: Helvetica\nfont.size: 12\nlines.linewidth: 2\naxes.prop_cycle: cycler('color', ['0072B2', 'D55E00', '009E73'])\n", encoding="utf-8")
+    (c / "series" / "series_a.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" width="600" height="300">'
+        '<line id="grid_1" x1="20" y1="60" x2="580" y2="60" stroke="#999999" stroke-dasharray="5,5"/>'
+        '<rect id="n1" x="40" y="70" width="160" height="80" fill="#ff00aa" stroke="#222222" stroke-width="1"/>'
+        '<text id="panel_title" x="20" y="25" font-family="Times" font-size="22" fill="#111111">Panel A</text>'
+        '<text id="axis_tick" x="40" y="260" font-family="Times" font-size="8" fill="#111111">Old Metric</text></svg>',
+        encoding="utf-8",
+    )
+    (c / "series" / "series_b.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" width="600" height="300">'
+        '<rect id="n2" x="40" y="70" width="160" height="80" fill="#33cc33" stroke="#222222" stroke-width="4"/>'
+        '<text id="panel_title_b" x="20" y="25" font-family="Courier" font-size="16" fill="#111111">Panel B</text>'
+        '<text id="axis_tick_b" x="40" y="260" font-family="Courier" font-size="14" fill="#111111">0.5</text></svg>',
+        encoding="utf-8",
+    )
+    (c / "series" / "terms.csv").write_text("source,target\nOld Metric,Old Metric (Normalized)\n", encoding="utf-8")
+    (c / "case.json").write_text(json.dumps({"case_id": "SYN-MPL-01"}), encoding="utf-8")
+
+    out, work = tmp_path / "out_mpl", tmp_path / "work_mpl"
+    assert run_cli(UNIFY, ["--case-json", str(c / "case.json"), "--out-dir", str(out), "--work-dir", str(work)]).returncode == 0
+    assert run_cli(AUDIT, ["--case-json", str(c / "case.json"), "--out-dir", str(out)]).returncode == 0
+    res = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert res["status"] == "success"
+    cm = res["result"]["consistency_metrics"]
+    assert cm["before"] < 100.0 and cm["after"] == 100.0 and cm["delta"] > 0
+    assert (work / "style_sheet.json").is_file()
+    assert "Old Metric (Normalized)" in (out / "series_a.svg").read_text(encoding="utf-8")
+
+    # 2. Corrupt style.json + corrupt SVG -> honest partial (and audit rejects forced success)
+    bad = tmp_path / "corrupt_case"
+    (bad / "series").mkdir(parents=True)
+    (bad / "series" / "style.json").write_text("{corrupt json", encoding="utf-8")
+    (bad / "series" / "series_a.svg").write_text(make_svg("A", [("s1", "Valid")], "#ff5500", "#44aa99", "Times"), encoding="utf-8")
+    (bad / "series" / "series_b.svg").write_text("<svg><broken", encoding="utf-8")
+    (bad / "case.json").write_text(json.dumps({"case_id": "SYN-CORRUPT"}), encoding="utf-8")
+    out_b = tmp_path / "out_bad"
+    assert run_cli(UNIFY, ["--case-json", str(bad / "case.json"), "--out-dir", str(out_b)]).returncode == 0
+    rb = json.loads((out_b / "result.json").read_text(encoding="utf-8"))
+    assert rb["status"] == "partial" and len(rb["uncertainties"]) >= 2
+    assert run_cli(AUDIT, ["--case-json", str(bad / "case.json"), "--out-dir", str(out_b)]).returncode == 0
+    rb["status"] = "success"; rb["uncertainties"] = []
+    (out_b / "result.json").write_text(json.dumps(rb), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(bad / "case.json"), "--out-dir", str(out_b)]).returncode == 1
+
+    # 3. Empty dir -> honest cannot_determine
+    emp = tmp_path / "empty_case"; emp.mkdir()
+    (emp / "case.json").write_text(json.dumps({"case_id": "SYN-EMPTY"}), encoding="utf-8")
+    out_e = tmp_path / "out_empty"
+    assert run_cli(UNIFY, ["--case-json", str(emp / "case.json"), "--out-dir", str(out_e)]).returncode == 0
+    assert json.loads((out_e / "result.json").read_text(encoding="utf-8"))["status"] == "cannot_determine"
+    assert run_cli(AUDIT, ["--case-json", str(emp / "case.json"), "--out-dir", str(out_e)]).returncode == 0
+
+
+def test_sim_s9_g12_regressions_boundaries_quoted_css_and_nondict_json(tmp_path: Path) -> None:
+    # 1. Identifier boundaries (Loss -> Objective_Loss must NOT corrupt Loss_Total) + quoted CSS font-family + CSS font-size/stroke-width
+    c = tmp_path / "s9_g01"
+    (c / "series").mkdir(parents=True)
+    (c / "series" / "style.json").write_text(json.dumps(STYLE_OBJ), encoding="utf-8")
+    (c / "series" / "series_a.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" width="600" height="300">'
+        '<style>.t { font-family: "Times New Roman", serif; font-size: 19px; stroke-width: 5; fill: crimson; }</style>'
+        '<rect id="s1" class="t" x="40" y="60" width="160" height="80"/>'
+        '<text x="50" y="100" class="t">Loss</text>'
+        '<text x="50" y="130" class="t">Loss_Total</text></svg>',
+        encoding="utf-8",
+    )
+    (c / "series" / "terms.csv").write_text("source,target\nLoss,Objective_Loss\nLoss_Total,Aggregate_Loss_Total\n", encoding="utf-8")
+    (c / "case.json").write_text(json.dumps({"case_id": "SYN-S9-G01"}), encoding="utf-8")
+    out = tmp_path / "out_s9"
+    assert run_cli(UNIFY, ["--case-json", str(c / "case.json"), "--out-dir", str(out)]).returncode == 0
+    assert run_cli(AUDIT, ["--case-json", str(c / "case.json"), "--out-dir", str(out)]).returncode == 0
+    out_svg = (out / "series_a.svg").read_text(encoding="utf-8")
+    assert "Times New Roman" not in out_svg and "19px" not in out_svg and "stroke-width: 2" in out_svg
+    assert "Objective_Loss" in out_svg and "Aggregate_Loss_Total" in out_svg
+
+    # 2. Non-dict JSON roots (style.json = [1,2,3], assets_map.json = [1,2,3]) -> honest partial + rejects forced success
+    nd = tmp_path / "nondict_g01"; (nd / "series").mkdir(parents=True)
+    (nd / "series" / "style.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (nd / "series" / "assets_map.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (nd / "series" / "series_a.svg").write_text(make_svg("A", [("s1", "Node")], "#ff5500", "#44aa99", "Times"), encoding="utf-8")
+    (nd / "case.json").write_text(json.dumps({"case_id": "SYN-NONDICT-G01"}), encoding="utf-8")
+    out_nd = tmp_path / "out_nd"
+    assert run_cli(UNIFY, ["--case-json", str(nd / "case.json"), "--out-dir", str(out_nd)]).returncode == 0
+    rnd = json.loads((out_nd / "result.json").read_text(encoding="utf-8"))
+    assert rnd["status"] == "partial" and any(u.get("issue") == "not_json_object" for u in rnd["uncertainties"])
+    assert run_cli(AUDIT, ["--case-json", str(nd / "case.json"), "--out-dir", str(out_nd)]).returncode == 0
+    rnd["status"] = "success"; rnd["uncertainties"] = []
+    (out_nd / "result.json").write_text(json.dumps(rnd), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(nd / "case.json"), "--out-dir", str(out_nd)]).returncode == 1

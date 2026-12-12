@@ -53,7 +53,7 @@ def test_harbor_compliance_and_budgets() -> None:
     sm = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     n_lines, n_bytes = len(sm.splitlines()), len(sm.encode("utf-8"))
     assert 65 <= n_lines <= 72, f"SKILL.md lines={n_lines}"
-    assert n_bytes <= 5400, f"SKILL.md bytes={n_bytes}"
+    assert n_bytes <= 5000, f"SKILL.md bytes={n_bytes}"
     assert "--case-json /input/case.json" not in sm
     assert "--input-dir /input" not in sm
     assert "/skills/weekly-skill/scripts/" in sm
@@ -61,7 +61,7 @@ def test_harbor_compliance_and_budgets() -> None:
     assert fm and all(k in fm.group(1) for k in ("name:", "version:", "description:"))
 
     py_lines = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in (SKILL_DIR / "scripts").glob("*.py"))
-    assert py_lines <= 880, f"scripts/*.py total={py_lines} > 880"
+    assert py_lines <= 835, f"scripts/*.py total={py_lines} > 835"
     assert (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").strip() == "https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-1233bebf"
     for schema in ("relations-schema.json", "output-schema.json"):
         json.loads((SKILL_DIR / "references" / schema).read_text(encoding="utf-8"))
@@ -297,3 +297,145 @@ def test_liang_barsky_long_segment_and_parallel_outer_lanes(tmp_path: Path) -> N
     res = json.loads((out / "result.json").read_text(encoding="utf-8"))
     ver = res["result"]["verification"]
     assert ver["edge_pill_crossings"] == 0 and ver["edge_node_crossings"] == 0 and ver["collision_free"] is True
+
+
+def test_svg_mermaid_preaudit_port_snapping_and_corrupt_guards(tmp_path: Path) -> None:
+    # 1. SVG input with overlapping boxes, arrow through node, edge-edge crossing, detached marker -> reflow & clean SVG/PNG
+    s_case = tmp_path / "svg_case"
+    s_case.mkdir()
+    svg_in = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400">'
+        '<rect id="N1" x="40" y="40" width="120" height="50"/><text x="60" y="70">Input A</text>'
+        '<rect id="N2" x="130" y="60" width="120" height="50"/><text x="150" y="90">Mid Hub</text>'
+        '<rect id="N3" x="40" y="220" width="120" height="50"/><text x="60" y="250">Out X</text>'
+        '<rect id="N4" x="260" y="220" width="120" height="50"/><text x="280" y="250">Out Y</text>'
+        '<line id="E1" data-source="N1" data-target="N4" x1="100" y1="65" x2="320" y2="245" stroke="#000"/>'
+        '<line id="E2" data-source="N2" data-target="N3" x1="250" y1="85" x2="100" y2="220" stroke="#000"/>'
+        '<line id="E3" data-source="N1" data-target="N3" x1="100" y1="120" x2="100" y2="220" stroke="#000"/>'
+        '</svg>'
+    )
+    (s_case / "original.svg").write_text(svg_in, encoding="utf-8")
+    (s_case / "task.md").write_text("重排为竖版，消除节点重叠与箭头穿节点交叉。", encoding="utf-8")
+    (s_case / "case.json").write_text(json.dumps({"case_id": "SYN-SVG-PREAUDIT", "output_contract": CONTRACT}), encoding="utf-8")
+    out_s, work_s = tmp_path / "out_svg", tmp_path / "work_svg"
+    assert run_cli(RENDER, ["--case-json", str(s_case / "case.json"), "--out-dir", str(out_s), "--work-dir", str(work_s)]).returncode == 0
+    assert run_cli(AUDIT, ["--case-json", str(s_case / "case.json"), "--out-dir", str(out_s), "--work-dir", str(work_s)]).returncode == 0
+    rs = json.loads((out_s / "result.json").read_text(encoding="utf-8"))
+    assert rs["status"] == "success"
+    pre = rs["result"]["verification"]["pre_audit"]
+    assert pre["node_overlap"] >= 1 and pre["edge_crossing"] >= 1 and pre["reversed_or_detached_marker"] >= 1
+    assert rs["result"]["verification"]["edge_crossings"] == 0 and rs["result"]["verification"]["edge_node_crossings"] == 0
+    assert all(e.get("source_port", "").startswith("port_") and e.get("target_port", "").startswith("port_") for e in rs["result"]["edges"])
+    assert (work_s / "diagram.svg").is_file() and "data-source-port" in (work_s / "diagram.svg").read_text(encoding="utf-8")
+
+    # Negative: fabricated edge_crossings=0 + detached port must fail audit
+    bad_s = tmp_path / "bad_svg_claim"
+    shutil.copytree(out_s, bad_s)
+    rb = json.loads((bad_s / "result.json").read_text(encoding="utf-8"))
+    rb["result"]["edges"][0]["pts"] = [[0.0, 0.0], [500.0, 500.0]]
+    rb["result"]["edges"][1]["pts"] = [[500.0, 0.0], [0.0, 500.0]]
+    (bad_s / "result.json").write_text(json.dumps(rb), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(s_case / "case.json"), "--out-dir", str(bad_s)]).returncode == 1
+
+    # 2. Mermaid input -> horizontal reflow
+    m_case = tmp_path / "mmd_case"; m_case.mkdir()
+    (m_case / "task.md").write_text("```mermaid\nflowchart LR\n  A[Stimulus] -->|triggers| B[Kinase]\n  B --x C[Apoptosis]\n```", encoding="utf-8")
+    (m_case / "case.json").write_text(json.dumps({"case_id": "SYN-MMD", "output_contract": CONTRACT}), encoding="utf-8")
+    out_m = tmp_path / "out_mmd"
+    assert run_cli(RENDER, ["--case-json", str(m_case / "case.json"), "--out-dir", str(out_m)]).returncode == 0
+    assert run_cli(AUDIT, ["--case-json", str(m_case / "case.json"), "--out-dir", str(out_m)]).returncode == 0
+    with Image.open(out_m / "figure.png") as im_m:
+        assert im_m.size[0] > im_m.size[1]
+
+    # 3. Corrupt relations.json -> honest failed/cannot_determine without crash
+    c_case = tmp_path / "corrupt_g02"; c_case.mkdir()
+    (c_case / "relations.json").write_text("{corrupt", encoding="utf-8")
+    (c_case / "case.json").write_text(json.dumps({"case_id": "SYN-CORRUPT-G02", "output_contract": CONTRACT}), encoding="utf-8")
+    out_c = tmp_path / "out_corrupt"
+    assert run_cli(RENDER, ["--case-json", str(c_case / "case.json"), "--out-dir", str(out_c)]).returncode == 0
+    rc = json.loads((out_c / "result.json").read_text(encoding="utf-8"))
+    assert rc["status"] in ("failed", "cannot_determine") and rc["uncertainties"]
+    assert run_cli(AUDIT, ["--case-json", str(c_case / "case.json"), "--out-dir", str(out_c)]).returncode == 0
+
+
+def test_sim_s9_g12_coexisting_svg_nondict_shared_crossing_subtitle_and_sabotage(tmp_path: Path) -> None:
+    # 1. Coexisting relations.json + original.svg (no PNG): pre_audit keeps SVG hazards & orientation inferred from SVG; subtitle in diagram.svg
+    co = tmp_path / "coexist"; co.mkdir()
+    (co / "original.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400">'
+        '<rect id="N1" x="40" y="40" width="120" height="50"/><rect id="N2" x="130" y="60" width="120" height="50"/>'
+        '<rect id="N3" x="40" y="220" width="120" height="50"/><rect id="N4" x="260" y="220" width="120" height="50"/>'
+        '<line id="E1" data-source="N1" data-target="N4" x1="100" y1="65" x2="320" y2="245"/>'
+        '<line id="E2" data-source="N2" data-target="N3" x1="250" y1="85" x2="100" y2="220"/></svg>',
+        encoding="utf-8",
+    )
+    (co / "relations.json").write_text(json.dumps({
+        "nodes": [{"id": "N1", "label": "Sensor", "subtitle": "Input Sub"}, {"id": "N2", "label": "Relay"}, {"id": "N3", "label": "Out X"}, {"id": "N4", "label": "Out Y"}],
+        "edges": [{"id": "E1", "source": "N1", "target": "N4"}, {"id": "E2", "source": "N1", "target": "N3"}, {"id": "E3", "source": "N2", "target": "N3"}],
+    }), encoding="utf-8")
+    (co / "task.md").write_text("改为竖版排版。", encoding="utf-8")
+    (co / "case.json").write_text(json.dumps({"case_id": "SYN-COEXIST", "output_contract": CONTRACT}), encoding="utf-8")
+    out_co, wrk_co = tmp_path / "out_co", tmp_path / "wrk_co"
+    assert run_cli(RENDER, ["--case-json", str(co / "case.json"), "--out-dir", str(out_co), "--work-dir", str(wrk_co)]).returncode == 0
+    assert run_cli(AUDIT, ["--case-json", str(co / "case.json"), "--out-dir", str(out_co), "--work-dir", str(wrk_co)]).returncode == 0
+    rco = json.loads((out_co / "result.json").read_text(encoding="utf-8"))
+    assert rco["result"]["layout"]["original_orientation"] == "horizontal"
+    assert rco["result"]["verification"]["pre_audit"]["edge_crossing"] >= 1
+    assert "Input Sub" in (wrk_co / "diagram.svg").read_text(encoding="utf-8")
+
+    # 2. Shared-node interior crossing (E1: N1->N4, E2: N1->N3 crossing at mid-segment) MUST fail audit
+    bad_sh = tmp_path / "bad_shared"; shutil.copytree(out_co, bad_sh)
+    rsh = json.loads((bad_sh / "result.json").read_text(encoding="utf-8"))
+    n1b, n3b, n4b = [next(n["bbox"] for n in rsh["result"]["nodes"] if n["id"] == k) for k in ("N1", "N3", "N4")]
+    rsh["result"]["edges"][0]["pts"] = [[n1b[2], (n1b[1] + n1b[3]) / 2], [430.0, 350.0], [(n4b[0] + n4b[2]) / 2, n4b[1]]]
+    rsh["result"]["edges"][1]["pts"] = [[(n1b[0] + n1b[2]) / 2, n1b[3]], [430.0, 350.0], [n3b[2], (n3b[1] + n3b[3]) / 2]]
+    rsh["result"]["edges"][0]["pts"][1] = [500.0, 420.0]; rsh["result"]["edges"][1]["pts"][1] = [200.0, 420.0]
+    # Explicit crossing segments from shared N1 borders
+    rsh["result"]["edges"][0]["pts"] = [[n1b[0] + 20, n1b[3]], [460.0, 380.0], [(n4b[0] + n4b[2]) / 2, n4b[1]]]
+    rsh["result"]["edges"][1]["pts"] = [[n1b[2] - 20, n1b[3]], [200.0, 380.0], [(n3b[0] + n3b[2]) / 2, n3b[1]]]
+    (bad_sh / "result.json").write_text(json.dumps(rsh), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(co / "case.json"), "--out-dir", str(bad_sh)]).returncode == 1
+
+    # 3. Sabotaged work/diagram.svg or work/render_manifest.json MUST fail audit
+    bad_w = tmp_path / "bad_wrk"; shutil.copytree(wrk_co, bad_w)
+    (bad_w / "diagram.svg").write_text((bad_w / "diagram.svg").read_text().replace('id="edge-E1"', 'id="edge-E1"').replace('d="M ', 'd="M 0 0 L 900 900 '), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(co / "case.json"), "--out-dir", str(out_co), "--work-dir", str(bad_w)]).returncode == 1
+    bad_m = tmp_path / "bad_man"; shutil.copytree(wrk_co, bad_m)
+    wm = json.loads((bad_m / "render_manifest.json").read_text()); wm["edge_crossings"] = 2
+    (bad_m / "render_manifest.json").write_text(json.dumps(wm), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(co / "case.json"), "--out-dir", str(out_co), "--work-dir", str(bad_m)]).returncode == 1
+
+    # 4. Non-dict JSON roots [1,2,3] -> failed with parse_warnings
+    nd = tmp_path / "nondict_g02"; nd.mkdir()
+    (nd / "relations.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (nd / "capability_scope.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (nd / "case.json").write_text(json.dumps({"case_id": "SYN-NONDICT-G02", "output_contract": CONTRACT}), encoding="utf-8")
+    out_nd = tmp_path / "out_nd"
+    assert run_cli(RENDER, ["--case-json", str(nd / "case.json"), "--out-dir", str(out_nd)]).returncode == 0
+    rnd = json.loads((out_nd / "result.json").read_text(encoding="utf-8"))
+    assert rnd["status"] == "failed" and len(rnd["uncertainties"]) >= 2
+    assert run_cli(AUDIT, ["--case-json", str(nd / "case.json"), "--out-dir", str(out_nd)]).returncode == 0
+
+    # 5. Mermaid G02-2B (A->C, B->C, A->D, B->E, C->D, C->E, E-.->A) zero edge crossings + sabotaged manifest/SVG unattributed path
+    m2b = tmp_path / "mmd_2b"; m2b.mkdir()
+    (m2b / "task.md").write_text("```mermaid\nflowchart TD\n  A-->C\n  B-->C\n  A-->D\n  B-->E\n  C-->D\n  C-->E\n  E-.->A\n```", encoding="utf-8")
+    (m2b / "case.json").write_text(json.dumps({"case_id": "SYN-G02-2B", "output_contract": CONTRACT}), encoding="utf-8")
+    out_2b, wrk_2b = tmp_path / "out_2b", tmp_path / "wrk_2b"
+    assert run_cli(RENDER, ["--case-json", str(m2b / "case.json"), "--out-dir", str(out_2b), "--work-dir", str(wrk_2b)]).returncode == 0
+    assert run_cli(AUDIT, ["--case-json", str(m2b / "case.json"), "--out-dir", str(out_2b), "--work-dir", str(wrk_2b)]).returncode == 0
+    r2b = json.loads((out_2b / "result.json").read_text(encoding="utf-8"))
+    assert r2b["status"] == "success" and r2b["result"]["verification"]["edge_crossings"] == 0 and r2b["result"]["verification"]["collision_free"] is True
+
+    # Sabotaged work/render_manifest.json with edge_crossings=0 but crossing edges[].pts MUST fail audit
+    bad_wm = tmp_path / "bad_wm"; shutil.copytree(wrk_2b, bad_wm)
+    wm = json.loads((bad_wm / "render_manifest.json").read_text())
+    wm["edge_crossings"] = 0
+    wm["edges"][0]["pts"] = [[100.0, 200.0], [500.0, 600.0]]; wm["edges"][1]["pts"] = [[500.0, 200.0], [100.0, 600.0]]
+    (bad_wm / "render_manifest.json").write_text(json.dumps(wm), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(m2b / "case.json"), "--out-dir", str(out_2b), "--work-dir", str(bad_wm)]).returncode == 1
+
+    # Unattributed crossing <path> in work/diagram.svg MUST fail audit
+    bad_ws = tmp_path / "bad_ws"; shutil.copytree(wrk_2b, bad_ws)
+    svg_txt = (bad_ws / "diagram.svg").read_text(encoding="utf-8")
+    (bad_ws / "diagram.svg").write_text(svg_txt.replace("</svg>", '<path id="edge-fake1" d="M 50 50 L 550 750" fill="none" stroke="#000"/></svg>'), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(m2b / "case.json"), "--out-dir", str(out_2b), "--work-dir", str(bad_ws)]).returncode == 1

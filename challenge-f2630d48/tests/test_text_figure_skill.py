@@ -66,7 +66,7 @@ def test_harbor_compliance() -> None:
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert gh == ["https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-f2630d48"]
     py_lines = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in (SKILL_DIR / "scripts").glob("*.py"))
-    assert py_lines <= 880, f"scripts/*.py total lines={py_lines} > 880"
+    assert py_lines <= 835, f"scripts/*.py total lines={py_lines} > 835"
 
 
 def test_hidden_only_input_fallback_and_en_lock(tmp_path: Path) -> None:
@@ -205,6 +205,111 @@ def test_atomic_units_and_prompt_hijack_regressions(tmp_path: Path) -> None:
     assert itfc.detect_language_policy("请勿输出中文版本，保持原图内容不变", None) == "en"
     assert itfc.detect_language_policy("不要输出中文，请输出中英双语对照", None) == "bilingual"
     assert itfc.detect_language_policy("请输出中文版本，不要保留英文", None) == "zh"
+
+
+def test_svg_bilingual_typography_overlaps_dishonesty_and_corrupt_guards(tmp_path: Path) -> None:
+    svg_dir = tmp_path / "svg_case"
+    svg_dir.mkdir()
+    (svg_dir / ".hidden").mkdir()
+    (svg_dir / ".hidden" / "trap.json").write_text("{corrupt", encoding="utf-8")
+    svg_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" width="720" height="360">\n'
+        '  <rect x="420" y="40" width="240" height="120" fill="#f8fafc" stroke="#1e293b" data-obstacle="true"/>\n'
+        '  <text id="T_TITLE" x="24" y="42" font-size="16" font-family="Helvetica" data-max-width="320">Old Assay 10mg/mL</text>\n'
+        '  <text id="T_KEEP" x="440" y="220" font-size="14" font-family="Arial">Control Reference</text>\n'
+        '</svg>\n'
+    )
+    (svg_dir / "original.svg").write_text(svg_xml, encoding="utf-8")
+    (svg_dir / "terms.json").write_text(json.dumps({"terms": [{"en": "Assay", "zh": "检测浓度", "forbidden": ["旧测定"]}]}, ensure_ascii=False), encoding="utf-8")
+    (svg_dir / "task.md").write_text("输出中英双语标注，规范 10mg/mL 单位间距与连字符。", encoding="utf-8")
+    (svg_dir / "case.json").write_text(json.dumps({"case_id": "SYN-G04-SVG", "output_contract": CONTRACT}), encoding="utf-8")
+
+    work, out = tmp_path / "work", tmp_path / "output"
+    insp_p = work / "inspection.json"
+    assert run_cli(INSPECT, ["--case-json", str(svg_dir / "case.json"), "--out", str(insp_p)]).returncode == 0
+    insp = json.loads(insp_p.read_text(encoding="utf-8"))
+    assert insp["input_mode"] == "svg" and insp["language_policy"] == "bilingual" and insp["corrupt_inputs"] == []
+    assert "10mg/mL" in insp["typography_diagnostics"]["unit_spacing_issues"]
+
+    plan_p = work / "edit_plan.json"
+    plan_p.write_text(json.dumps({
+        "case_id": "SYN-G04-SVG",
+        "language_policy": "bilingual",
+        "normalize_typography": True,
+        "strict_typography": True,
+        "patches": [{"id": "T_TITLE", "action": "translate", "original_text": "Old Assay 10mg/mL", "target_text": "Assay 10mg/mL\n检测浓度(10-20)", "bbox": [24, 24, 344, 150]}],
+    }, ensure_ascii=False), encoding="utf-8")
+    assert run_cli(APPLY, ["--case-json", str(svg_dir / "case.json"), "--plan-json", str(plan_p), "--out-dir", str(out)]).returncode == 0
+    assert run_cli(AUDIT, ["--case-json", str(svg_dir / "case.json"), "--plan-json", str(plan_p), "--out-dir", str(out)]).returncode == 0
+    assert sorted(p.name for p in out.iterdir() if p.is_file()) == ["figure.png", "labels_check.json", "result.json"]
+    assert (work / "bilingual_terms_table.json").is_file() and (work / "typography_diff_trace.json").is_file()
+    lbls = json.loads((out / "labels_check.json").read_text(encoding="utf-8"))
+    assert "10 mg/mL" in lbls["labels"][0]["target_text"] and "检测浓度（10–20）" in lbls["labels"][0]["target_text"]
+    assert "Noto Sans CJK" in lbls["labels"][0]["font_family"]
+    assert "Control Reference" in (work / "figure.svg").read_text(encoding="utf-8")
+
+    # Negative: dishonest fits_bbox / truncation, non-CJK font, glossary drift, SVG obstacle overlap, corrupt inputs
+    def _audit_copy(tag: str, mut) -> int:
+        nd = tmp_path / f"neg_svg_{tag}" / "output"
+        shutil.copytree(out, nd)
+        nw = nd.parent / "work"
+        nw.mkdir(exist_ok=True)
+        shutil.copy2(work / "figure.svg", nw / "figure.svg")
+        mut(nd, nw)
+        return run_cli(AUDIT, ["--case-json", str(svg_dir / "case.json"), "--plan-json", str(plan_p), "--out-dir", str(nd)]).returncode
+
+    def _mut_lbl(d: Path, fn) -> None:
+        o = json.loads((d / "labels_check.json").read_text(encoding="utf-8"))
+        fn(o)
+        (d / "labels_check.json").write_text(json.dumps(o, ensure_ascii=False), encoding="utf-8")
+
+    assert _audit_copy("dishonest_fit", lambda d, _w: _mut_lbl(d, lambda o: o["labels"][0].update({"bbox": [0, 0, 25, 16], "fits_bbox": True}))) == 1
+    assert _audit_copy("truncated_lines", lambda d, _w: _mut_lbl(d, lambda o: o["labels"][0].__setitem__("wrapped_lines", ["Assay"]))) == 1
+    assert _audit_copy("latin_only_font", lambda d, _w: _mut_lbl(d, lambda o: o["labels"][0].__setitem__("font_family", "Helvetica"))) == 1
+    assert _audit_copy("glossary_drift", lambda d, _w: _mut_lbl(d, lambda o: o["labels"][0].update({"target_text": "Assay\n旧测定检测浓度", "wrapped_lines": ["Assay", "旧测定检测浓度"]}))) == 1
+    assert _audit_copy("svg_overlap", lambda _d, w: (w / "figure.svg").write_text(svg_xml.replace('x="24"', 'x="430"').replace("Old Assay 10mg/mL", "中文标签"), encoding="utf-8")) == 1
+
+    bad_dir = tmp_path / "corrupt_case"
+    bad_dir.mkdir()
+    (bad_dir / "original.svg").write_text("<svg><broken", encoding="utf-8")
+    (bad_dir / "case.json").write_text("{corrupt", encoding="utf-8")
+    assert run_cli(INSPECT, ["--case-json", str(bad_dir / "case.json")]).returncode == 1
+    assert run_cli(AUDIT, ["--case-json", str(bad_dir / "case.json"), "--out-dir", str(out)]).returncode == 1
+
+    # Regressions: non-dict JSON root [1,2,3], multi-line <tspan> bbox, overlapping SVG <text> nudging, output_contract.figure_svg
+    nd_dir = tmp_path / "nondict_g04"
+    nd_dir.mkdir()
+    (nd_dir / "case.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (nd_dir / "font_rules.json").write_text("[1, 2, 3]", encoding="utf-8")
+    r_nd = run_cli(INSPECT, ["--case-json", str(nd_dir / "case.json")])
+    assert r_nd.returncode == 1 and len(json.loads(r_nd.stdout)["corrupt_inputs"]) >= 2
+    assert run_cli(AUDIT, ["--case-json", str(nd_dir / "case.json"), "--out-dir", str(out)]).returncode == 1
+
+    ov_dir = tmp_path / "ov_svg_case"
+    ov_dir.mkdir()
+    (ov_dir / "original.svg").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 320" width="600" height="320">\n'
+        '  <text id="T_TOP" x="24" y="42" font-size="14" font-family="Helvetica" data-max-width="140">Short Top</text>\n'
+        '  <text id="T_BOT" x="24" y="48" font-size="14" font-family="Arial">Untouched Below</text>\n'
+        '</svg>\n',
+        encoding="utf-8",
+    )
+    (ov_dir / "task.md").write_text("输出中英双语标签，保证多行 tspan 不重叠。", encoding="utf-8")
+    (ov_dir / "case.json").write_text(json.dumps({"case_id": "SYN-G04-NUDGE", "output_contract": {**CONTRACT, "figure_svg": {"type": "path", "required": True, "value": "figure.svg"}}}), encoding="utf-8")
+    ov_plan = tmp_path / "ov_work" / "edit_plan.json"
+    ov_plan.parent.mkdir(parents=True)
+    ov_plan.write_text(json.dumps({
+        "case_id": "SYN-G04-NUDGE", "language_policy": "bilingual",
+        "patches": [{"id": "T_TOP", "action": "translate", "original_text": "Short Top", "target_text": "Wrapped Long Label\n中文长标签换行", "max_width": 140}],
+    }, ensure_ascii=False), encoding="utf-8")
+    ov_out = tmp_path / "ov_out"
+    assert run_cli(APPLY, ["--case-json", str(ov_dir / "case.json"), "--plan-json", str(ov_plan), "--out-dir", str(ov_out)]).returncode == 0
+    assert json.loads((ov_out / "result.json").read_text(encoding="utf-8")).get("figure_svg") == "figure.svg"
+    assert run_cli(AUDIT, ["--case-json", str(ov_dir / "case.json"), "--plan-json", str(ov_plan), "--out-dir", str(ov_out)]).returncode == 0
+    r_ov_ins = run_cli(INSPECT, ["--input-dir", str(ov_out)])
+    assert json.loads(r_ov_ins.stdout)["svg_dom"]["overlaps"] == []
 
 
 def _flip_pixel(p: Path, x: int, y: int) -> None:

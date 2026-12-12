@@ -70,7 +70,7 @@ def test_harbor_compliance() -> None:
     gh = (SKILL_DIR / "GITHUB_URL.txt").read_text(encoding="utf-8").splitlines()
     assert gh == ["https://github.com/liruirui321/bohr-academic-skills-2026-12/tree/main/challenge-0000dcf9"]
     py_lines = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in (SKILL_DIR / "scripts").glob("*.py"))
-    assert py_lines <= 880, f"scripts/*.py total lines={py_lines} > 880"
+    assert py_lines <= 835, f"scripts/*.py total lines={py_lines} > 835"
 
 
 def test_hidden_only_input_fallback_and_zero_sidecars(tmp_path: Path) -> None:
@@ -213,6 +213,93 @@ def test_archetypes_and_negative_qa(tmp_path: Path) -> None:
     assert run_cli(APPLY, ["--case-json", str(c3 / "case.json"), "--plan-json", str(ov_plan2), "--out-dir", str(out_prot_guard)]).returncode == 0
     assert Image.open(c3 / "current.png").crop((290, 140, 450, 390)).tobytes() == Image.open(out_prot_guard / "figure.png").crop((290, 140, 450, 390)).tobytes()
     assert run_cli(AUDIT, ["--case-json", str(c3 / "case.json"), "--plan-json", str(ov_plan2), "--out-dir", str(out_prot_guard)]).returncode == 1
+
+
+def test_svg_dom_multiturn_dishonesty_and_corrupt_guards(tmp_path: Path) -> None:
+    # 1. SVG DOM surgical edit + freeze-zone guard + v1->v2->v3 chain + rollback snapshot
+    c_svg = tmp_path / "c_svg"
+    c_svg.mkdir()
+    v1_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="600" height="400"><defs><style>.lbl{font-size:14px}</style></defs><rect id="bg_panel" x="10" y="10" width="580" height="380" fill="#F8FAFC" stroke="#CBD5E1"/><rect id="hdr_v1" x="20" y="20" width="300" height="40" fill="#1E40AF"/><circle id="target_node" cx="180" cy="200" r="50" fill="#DC2626" stroke="#0F172A" stroke-width="2"/><text id="locked_lbl" x="340" y="200" font-size="14" fill="#0F172A">Protected</text></svg>'
+    (c_svg / "v1.svg").write_text(v1_svg, encoding="utf-8")
+    (c_svg / "v2.svg").write_text(v1_svg, encoding="utf-8")
+    (c_svg / "versions.json").write_text(json.dumps({
+        "base_version": "v2", "base_image": "v2.svg", "locked_ids": ["locked_lbl"],
+        "versions": [{"id": "v1", "file": "v1.svg", "confirmed_edits": [{"id": "R1_HDR", "round": 1, "target_id": "hdr_v1", "description": "Blue header"}]}],
+    }), encoding="utf-8")
+    (c_svg / "task.md").write_text("基于 v2.svg 仅将 target_node 改为翠绿 #10B981，locked_lbl 与 hdr_v1 禁止改动。", encoding="utf-8")
+    (c_svg / "case.json").write_text(json.dumps({"case_id": "SYN-G03-SVG", "output_contract": CONTRACT}), encoding="utf-8")
+    plan_svg = c_svg / "plan_svg.json"
+    plan_svg.write_text(json.dumps({
+        "case_id": "SYN-G03-SVG", "base_version": "v2", "base_image": "v2.svg", "locked_ids": ["locked_lbl"],
+        "edits": [{"id": "E_SVG_COL", "action": "recolor", "target_ids": ["target_node"], "target_color": "#10B981", "description": "Recolor node"}],
+    }), encoding="utf-8")
+    out_svg = tmp_path / "out_svg"
+    assert run_cli(APPLY, ["--case-json", str(c_svg / "case.json"), "--plan-json", str(plan_svg), "--out-dir", str(out_svg)]).returncode == 0
+    assert run_cli(AUDIT, ["--case-json", str(c_svg / "case.json"), "--plan-json", str(plan_svg), "--out-dir", str(out_svg)]).returncode == 0
+    assert (tmp_path / "work" / "rollback_snapshot.svg").is_file()
+    diff_rep = json.loads((tmp_path / "work" / "version_diff_report.json").read_text(encoding="utf-8"))
+    assert diff_rep["dom_diff"]["modified_ids"] == ["target_node"]
+    assert diff_rep["dom_diff"]["locked_ids_intact"] is True
+    assert diff_rep["dom_diff"]["global_invariants_preserved"] is True
+
+    # Negative: unauthorized mutation of non-target node in revised.svg must fail audit
+    bad_svg = tmp_path / "work" / "revised.svg"
+    orig_rev = bad_svg.read_text(encoding="utf-8")
+    bad_svg.write_text(orig_rev.replace('fill="#0F172A"', 'fill="#999999"'), encoding="utf-8")
+    assert run_cli(AUDIT, ["--case-json", str(c_svg / "case.json"), "--plan-json", str(plan_svg), "--out-dir", str(out_svg)]).returncode == 1
+    bad_svg.write_text(orig_rev, encoding="utf-8")
+
+    # Negative: dishonest preserved=true when v1 prior edit drifted
+    bad_svg.write_text(orig_rev.replace('fill="#1E40AF"', 'fill="#000000"'), encoding="utf-8")
+    r_dish = run_cli(AUDIT, ["--case-json", str(c_svg / "case.json"), "--plan-json", str(plan_svg), "--out-dir", str(out_svg)])
+    assert r_dish.returncode == 1 and "Dishonest preserved=true" in r_dish.stdout
+
+    # 2. Corrupt XML/JSON guard (must fail cleanly without crash)
+    bad_dir = tmp_path / "corrupt_case"
+    bad_dir.mkdir()
+    (bad_dir / "versions.json").write_text("{bad json", encoding="utf-8")
+    (bad_dir / "case.json").write_text(json.dumps({"case_id": "BAD-JSON", "output_contract": CONTRACT}), encoding="utf-8")
+    r_cor = run_cli(APPLY, ["--case-json", str(bad_dir / "case.json"), "--plan-json", str(plan_svg), "--out-dir", str(tmp_path / "out_bad")])
+    assert r_cor.returncode == 1
+    assert "Corrupt" in r_cor.stderr or "versions.json" in r_cor.stderr
+
+    # 3. Regression: corrupt SVG KeyError('width'), missing base_image, non-dict JSON root [1,2,3], output_contract.figure_svg
+    bad_svg_dir = tmp_path / "corrupt_svg_case"
+    bad_svg_dir.mkdir()
+    (bad_svg_dir / "v_prev.svg").write_text("<svg><broken", encoding="utf-8")
+    (bad_svg_dir / "case.json").write_text(json.dumps({"case_id": "BAD-SVG", "output_contract": CONTRACT}), encoding="utf-8")
+    r_ins = run_cli(INSPECT, ["--case-json", str(bad_svg_dir / "case.json")])
+    assert r_ins.returncode == 0 and json.loads(r_ins.stdout)["images"]["v_prev.svg"]["width"] is None
+    assert run_cli(AUDIT, ["--case-json", str(bad_svg_dir / "case.json"), "--out-dir", str(out_svg)]).returncode == 1
+
+    miss_dir = tmp_path / "missing_base_case"
+    miss_dir.mkdir()
+    (miss_dir / "case.json").write_text(json.dumps({"case_id": "MISS-BASE", "output_contract": CONTRACT}), encoding="utf-8")
+    miss_plan = tmp_path / "miss_plan.json"
+    miss_plan.write_text(json.dumps({"base_image": "does_not_exist.png", "edits": []}), encoding="utf-8")
+    r_miss = run_cli(APPLY, ["--case-json", str(miss_dir / "case.json"), "--plan-json", str(miss_plan), "--out-dir", str(tmp_path / "out_miss")])
+    assert r_miss.returncode == 1 and json.loads(r_miss.stderr)["status"] == "failed"
+
+    list_plan = tmp_path / "list_plan.json"
+    list_plan.write_text("[1, 2, 3]", encoding="utf-8")
+    r_lp = run_cli(APPLY, ["--case-json", str(c_svg / "case.json"), "--plan-json", str(list_plan), "--out-dir", str(tmp_path / "out_lp")])
+    assert r_lp.returncode == 1 and json.loads(r_lp.stderr)["status"] == "failed"
+
+    nondict_dir = tmp_path / "nondict_case"
+    nondict_dir.mkdir()
+    (nondict_dir / "case.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (nondict_dir / "versions.json").write_text("[1, 2, 3]", encoding="utf-8")
+    r_nd = run_cli(INSPECT, ["--case-json", str(nondict_dir / "case.json")])
+    assert r_nd.returncode == 0 and len(json.loads(r_nd.stdout)["corrupt_inputs"]) >= 2
+    assert run_cli(AUDIT, ["--case-json", str(nondict_dir / "case.json"), "--out-dir", str(out_svg)]).returncode == 1
+
+    c_fsvg = tmp_path / "c_fsvg"
+    shutil.copytree(c_svg, c_fsvg)
+    (c_fsvg / "case.json").write_text(json.dumps({"case_id": "SYN-G03-FSVG", "output_contract": {**CONTRACT, "figure_svg": {"type": "path", "required": True, "value": "figure.svg"}}}), encoding="utf-8")
+    out_fsvg = tmp_path / "out_fsvg"
+    assert run_cli(APPLY, ["--case-json", str(c_fsvg / "case.json"), "--plan-json", str(plan_svg), "--out-dir", str(out_fsvg)]).returncode == 0
+    assert json.loads((out_fsvg / "result.json").read_text(encoding="utf-8")).get("figure_svg") == "figure.svg"
+    assert run_cli(AUDIT, ["--case-json", str(c_fsvg / "case.json"), "--plan-json", str(plan_svg), "--out-dir", str(out_fsvg)]).returncode == 0
 
 
 def _flip_pixel(p: Path, x: int, y: int) -> None:

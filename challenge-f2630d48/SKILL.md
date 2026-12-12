@@ -1,13 +1,12 @@
 ---
 name: scientific-figure-text-bilingual-editor
-version: 2.0.0
+version: 2.1.0
 description: >-
-  Scientific figure text correction, scientific symbol normalization, and
-  bilingual (ZH/EN) typography layout skill (challenge-f2630d48, G04).
-  Auto-discovers input directories, enforces strict language-version locking
-  and non-target pixel invariance, applies atomic unit/CJK wrapping with
-  collision checks, and emits figure.png, labels_check.json, and symmetric
-  result.json with zero unrequested sidecars.
+  Scientific figure text correction, scientific typography normalization, and
+  bilingual (ZH/EN) layout skill (challenge-f2630d48, G04). Auto-discovers
+  inputs, guards against corrupt JSON/XML/PNG, enforces CJK font stacks,
+  0.55*em/1.0*em width & overlap checks, pixel invariance, and symmetric
+  result.json with synced EN/ZH tables and diff traces.
 ---
 
 # Scientific Figure Text Correction & Bilingual Typography (G04)
@@ -16,7 +15,7 @@ Auto-discovers inputs across `[explicit, case_json.parent, /input, /app/input, .
 
 ---
 
-## Step 1 — Inspect Inputs, Language Policy, Font Rules & Terms
+## Step 1 — Inspect Inputs, Typography Diagnostics, Font Rules & Terms
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/inspect_text_figure_case.py \
@@ -24,36 +23,37 @@ python3 -B /skills/weekly-skill/scripts/inspect_text_figure_case.py \
   --write-plan /app/work/edit_plan.json
 ```
 Verify in `/app/work/inspection.json`:
-- `case_id`, `output_contract` (`figure.png`, `labels_check.json`), and canvas dimensions/orientation of `original.png` (or SVG);
-- `font_rules.json` (CJK/Latin font families, `min_font_size`, `max_font_size`, `padding_px`) and `terms.json` glossary pairs;
-- Strict `language_policy` (`zh`, `en`, `bilingual`, or `preserve_original`)—**never translate an English figure to Chinese merely because `task.md` is in Chinese, and never emit unrequested extra language versions**.
+- `case_id`, `corrupt_inputs`, `output_contract` (`figure.png`, `labels_check.json`), and canvas/SVG DOM dimensions;
+- `typography_diagnostics` (unit spacing `10mg/mL`, mixed CJK/ASCII spacing, full/half-width punctuation, hyphen vs `–`/`−`, glossary drift vs `terms.json`, CJK font-stack gaps vs English-only `Helvetica`);
+- `svg_dom` estimated string widths (`0.55*em` ASCII / `1.0*em` CJK) vs `textLength`/margins and text-to-element overlaps;
+- Strict `language_policy` (`zh`, `en`, `bilingual`, or `preserve_original`)—**never translate an English figure to Chinese merely because `task.md` is in Chinese**.
 
 ---
 
 ## Step 2 — Populate Verified `/app/work/edit_plan.json`
 
-Inspect `original.png` (or SVG `<text>` inventory) together with `task.md` and `terms.json`. Populate `patches[]` in `/app/work/edit_plan.json`:
-- Each patch carries `id`, `action` (`replace` | `translate` | `delete`), `original_text`, `target_text` (retaining 100% of scientific symbols, units like `μm`/`°C`/`±`, and qualifiers—never truncate to fit), and `bbox` `[x1, y1, x2, y2]` (plus optional `required_symbols` / `required_qualifiers`).
-- Confirm all non-target shapes, arrows, colors, and untouched labels lie strictly outside every patch `bbox`.
+Inspect `original.png` or `original.svg` `<text>` inventory alongside `task.md` and `terms.json`. Populate `patches[]`:
+- Each patch carries `id`, `action` (`replace` | `translate` | `normalize` | `delete`), `original_text`, `target_text` (100% of symbols, units like `μm`/`°C`/`±`, and qualifiers retained—never truncate), and `bbox` `[x1, y1, x2, y2]` (plus `required_symbols` / `required_qualifiers` and optional `normalize_typography`).
+- Confirm non-target shapes, arrows, colors, and untouched labels remain outside every patch `bbox` (or untouched SVG DOM nodes).
 
 ---
 
-## Step 3 — Apply Surgical Text Edits, Reflow & Non-Target Lock
+## Step 3 — Apply Surgical Text Edits, Reflow & Synced EN/ZH Tables
 
-### Path A — Deterministic Localized Patching + Typography Reflow (`PIL` / `SVG`)
+### Path A — Deterministic Localized Patching + Bilingual SVG/Raster Reflow
 ```bash
 python3 -B /skills/weekly-skill/scripts/apply_text_and_bilingual_layout.py \
   --plan-json /app/work/edit_plan.json \
   --out-dir /app/output
 ```
-This script samples surrounding border background cleanly, selects CJK/Latin-aware fonts honoring `font_rules.json`, wraps mixed CJK/units atomically (never splitting `37°C` or `100 μm`), auto-fits font size inside `bbox`, bit-locks 100% of pixels outside `patches[].bbox`, keeps intermediate `.svg` out of `/app/output/`, and writes `figure.png`, `labels_check.json`, and symmetric `result.json`.
+Applies typography normalization (`10 mg/mL`, CJK/ASCII spacing, punctuation width, `–`/`−`), guarantees CJK fallback stacks (`Noto Sans CJK SC, SimSun, Arial Unicode MS, Arial`), wraps mixed CJK/units atomically via `<tspan>` or Pillow reflow, auto-renders SVG fallback via `rsvg-convert`/`inkscape`/Pillow, emits `bilingual_terms_table.json` & `typography_diff_trace.json` under `/app/work`, and writes `figure.png`, `labels_check.json`, and `result.json`.
 
 ### Path B — Image-Editing Fallback (Dense In-Scene Diagrams)
-Only when `capability_scope.json` explicitly authorizes a generative image editor and whole-diagram redrawing is required, lock `terms.json` and exact target strings first, preserve all non-target structures/arrows, inspect `figure.png`, and generate honest `labels_check.json` + `result.json` without fabricating checks.
+Only when `capability_scope.json` explicitly authorizes a generative image editor and whole-diagram redrawing is required, lock `terms.json` and exact target strings first, preserve all non-target structures/arrows, and generate honest `labels_check.json` + `result.json` without fabricating `fits_bbox`.
 
 ---
 
-## Step 4 — Run 10-Point Typography, Collision & Contract Audit
+## Step 4 — Run 13-Point Typography, Anti-Dishonesty & Contract Audit
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/audit_text_figure_output.py \
@@ -61,6 +61,6 @@ python3 -B /skills/weekly-skill/scripts/audit_text_figure_output.py \
   --out-dir /app/output \
   --out /app/work/audit_report.json
 ```
-Resolve any non-zero exit (unfixed typo, missing symbol/unit, dropped qualifier, language drift, non-target pixel drift, bbox collision/overflow, unrequested sidecars, copied path-spec keys, or contract errors) until exit code `0`. Visually inspect `/app/output/figure.png` before finishing.
+Resolve any non-zero exit (corrupt input, dishonest `fits_bbox`/truncation, CJK font-stack gap, SVG overflow/overlap, missing symbol/qualifier, glossary drift, language drift, pixel drift, collision, unrequested sidecars, or contract errors) until exit code `0`. Visually inspect `/app/output/figure.png` before finishing.
 
 For typography formulas and font matrices, see [bilingual-typography-playbook.md](references/bilingual-typography-playbook.md).
